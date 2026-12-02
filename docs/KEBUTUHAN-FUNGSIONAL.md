@@ -413,7 +413,7 @@ H. Pengelolaan Pengembalian
 	- Mendekati Jatuh Tempo: tanggal pengembalian mendekati batas waktu (misalnya H-1 atau hari-H jadwal pengembalian).
 	- Terlambat: tanggal jatuh tempo pengembalian telah terlewati dan barang belum dikembalikan, dengan sistem menghitung dan menampilkan jumlah hari keterlambatan secara otomatis.
 4.	Apabila barang telah selesai dikembalikan seluruhnya, status transaksi diperbarui menjadi Sudah Dikembalikan (atau Selesai) dan transaksi tersebut tidak lagi dihitung sebagai penyewaan aktif.
-5.	Sistem menyediakan pencarian data pengembalian berdasarkan kode transaksi, nama pelanggan, dan tanggal pengembalian.
+5.	Sistem menyediakan pencarian data pengembalian berdasarkan kode transaksi, nama pelanggan, barang yang disewa, jenis jaminan fisik, dan tanggal pengembalian.
 6.	Sistem menampilkan informasi barang yang harus dikembalikan berdasarkan transaksi penyewaan.
 7.	Sistem menyediakan pencatatan tanggal dan waktu aktual pengembalian barang ketika barang fisik diserahkan oleh pelanggan di toko.
 8.	Sistem menyediakan pencatatan jumlah barang yang dikembalikan.
@@ -428,7 +428,7 @@ H. Pengelolaan Pengembalian
 17.	Setelah pengembalian selesai, status transaksi, status stok barang, dan laporan terkait diperbarui secara otomatis.
 18.	Sistem mencatat kondisi barang setelah dikembalikan untuk menentukan alur penanganan: Dicuci, Persiapan, Perawatan, atau Rusak.
 19.	Sistem tidak langsung mengubah status barang menjadi Tersedia sebelum barang selesai diperiksa, dibersihkan, dan divalidasi kesiapannya untuk dapat disewakan kembali.
-20.	Sistem mencatat pengembalian jaminan pelanggan setelah seluruh barang selesai diperiksa dan kewajiban pembayaran terkait telah diselesaikan.
+20.	Sistem menampilkan kolom Jaminan pada tabel Pengembalian (baik pada antarmuka Admin maupun monitoring Owner) yang memuat jenis identitas jaminan fisik penyewa beserta status penyimpanannya (`Disimpan di Toko` atau `Dikembalikan`), serta mencatat pengembalian jaminan pelanggan melalui formulir Catat Kembali / Lanjutkan setelah seluruh barang selesai diperiksa dan kewajiban pembayaran terkait telah diselesaikan.
 21.	Sistem menyimpan riwayat pengembalian barang pada transaksi terkait.
 22.	Sistem menyimpan riwayat pencatatan biaya tambahan beserta nominal, alasan, tanggal, dan pengguna yang mencatat.
 23.	Sistem menampilkan rincian barang penyusun Paket Penyewaan yang harus dikembalikan berdasarkan transaksi penyewaan.
@@ -491,20 +491,20 @@ J. Pengelolaan Data Pelanggan
 
 K. Pengelolaan Pengeluaran
 1.	Sistem menyediakan menu Pengeluaran untuk mencatat dan mengelola biaya operasional perusahaan.
-2.	Sistem menyediakan pencatatan pengeluaran yang meliputi nama atau keterangan pengeluaran, kategori, tanggal, nominal, metode pembayaran, dan informasi pendukung lainnya.
-3.	Sistem menyediakan fitur tambah, lihat, dan ubah data pengeluaran sesuai hak akses pengguna.
-4.	Sistem menyediakan pengelompokan pengeluaran berdasarkan kategori.
-5.	Sistem menyediakan pengelolaan kategori pengeluaran yang memungkinkan Owner menambah, mengubah, dan menonaktifkan kategori.
-6.	Sistem memungkinkan Admin memilih kategori yang telah tersedia ketika mencatat pengeluaran.
-7.	Sistem menyediakan pencarian dan penyaringan data pengeluaran berdasarkan kategori dan periode.
-8.	Sistem menampilkan total pengeluaran berdasarkan periode tertentu.
-9.	Sistem menampilkan rincian pengeluaran berdasarkan masing-masing kategori.
-10.	Sistem menyediakan informasi status pembayaran pengeluaran untuk membedakan pengeluaran yang sudah dibayar dan belum dibayar.
-11.	Sistem menyimpan riwayat perubahan data pengeluaran, termasuk informasi perubahan dan pengguna yang melakukan perubahan.
+2.	Sistem menyediakan pencatatan pengeluaran yang meliputi nama atau keterangan pengeluaran, kategori, tanggal pengeluaran, nominal (Rp), status pembayaran, metode pembayaran (Tunai, Transfer, QRIS), tanggal bayar, jatuh tempo (opsional untuk status Belum dibayar), informasi pendukung, serta lampiran bukti/nota opsional (foto atau PDF).
+3.	Sistem menyediakan fitur tambah, lihat, ubah, dan hapus data pengeluaran (dilengkapi fitur pembatalan sesaat/*Urungkan*) sesuai hak akses pengguna.
+4.	Sistem menyediakan pengelompokan pengeluaran berdasarkan kategori serta kartu ringkasan rincian total pengeluaran per kategori sesuai periode yang dipilih.
+5.	Sistem menyediakan pengelolaan kategori pengeluaran (*Kelola Kategori*) yang memungkinkan Admin maupun Owner menambah kategori baru, mengubah nama kategori, mengaktifkan atau menonaktifkan kategori, dan menghapus kategori yang belum dipakai (dilengkapi fitur *Urungkan*). Kategori yang sudah dipakai pengeluaran tidak dapat dihapus demi menjaga keutuhan riwayat, namun dapat dinonaktifkan agar tidak muncul di pilihan formulir pencatatan baru.
+6.	Sistem memungkinkan Admin maupun Owner memilih kategori aktif yang telah tersedia ketika mencatat pengeluaran.
+7.	Sistem menyediakan pencarian keterangan pengeluaran dan penyaringan data pengeluaran berdasarkan rentang tanggal periode (termasuk pintasan periode seperti Bulan ini, Bulan lalu, Okt–Nov, dan Semua), status pembayaran (Semua, Dibayar, Belum dibayar), serta kategori.
+8.	Sistem menampilkan total pengeluaran dan nominal yang masih berstatus Belum dibayar berdasarkan periode tertentu pada kartu ringkasan utama.
+9.	Sistem menampilkan rincian pengeluaran berdasarkan masing-masing kategori pada periode terpilih.
+10.	Sistem menyediakan informasi status pembayaran pengeluaran untuk membedakan pengeluaran yang `Sudah dibayar` dan `Belum dibayar`. Saat membuka formulir pencatatan pengeluaran baru, status default disetel ke `Sudah dibayar` agar pencatatan transaksi tunai/langsung tetap cepat, sementara tagihan yang masih tertunda tetap dapat dipilih sebagai `Belum dibayar` (dengan opsional tanggal jatuh tempo) dan status pembayaran dapat diubah dua arah kapan saja langsung dari tabel (`Tandai dibayar` / `Batalkan bayar`) maupun dari halaman ubah pengeluaran.
+11.	Sistem menyimpan riwayat perubahan data pengeluaran, termasuk ringkasan nilai yang berubah, waktu perubahan, dan pengguna (Admin/Owner) yang melakukan perubahan.
 12.	Sistem menyediakan informasi pengeluaran yang dapat digunakan dalam pemantauan Owner dan penyusunan Laporan Keuangan.
 13.	Sistem menyediakan detail data pengeluaran yang telah dicatat agar dapat ditinjau kembali oleh pengguna sesuai hak aksesnya.
-14.	Sistem menyediakan pengelolaan kategori pengeluaran (Kelola Kategori) yang dapat diakses oleh Admin maupun Owner untuk menambah, mengubah nama, mengaktifkan atau menonaktifkan, dan menghapus kategori, dengan fitur pembatalan penghapusan sesaat setelah kategori dihapus.
-15.	Sistem menyamakan hak akses Admin dan Owner pada menu Pengeluaran, termasuk formulir pencatatan pengeluaran dan tampilan daftar pengeluaran.
+14.	Sistem menyediakan pengelolaan kategori pengeluaran (Kelola Kategori) yang dapat diakses sebagai modal in-place oleh Admin maupun Owner.
+15.	Sistem menyamakan hak akses Admin dan Owner pada menu Pengeluaran, termasuk formulir pencatatan pengeluaran (`/admin/pengeluaran/form` dan `/owner/pengeluaran/form`), modal kelola kategori, dan tampilan daftar pengeluaran dengan sumber data tunggal (*single source of truth*).
 
 L. Pengelolaan Laporan
 1.	Sistem menyediakan menu Laporan yang hanya dapat diakses oleh Owner.

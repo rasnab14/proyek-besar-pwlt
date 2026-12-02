@@ -84,9 +84,9 @@ Muncul di semua layar penuh. Item aktif ditandai sesuai layar. Grup (*Transaksi*
 | Pengembalian | `Pengembalian` | `/admin/pengembalian` | Admin | Halaman | Dashboard Admin, Form Pengembalian |
 | Form Pengembalian | `FormKembali` | `/admin/pengembalian/[trx]` | Admin | Halaman | Dashboard Admin, Detail Transaksi, Form Biaya Tambahan, Pengembalian, Transaksi Penyewaan |
 | Form Biaya Tambahan | `FormBiaya` | `/admin/pengembalian/[trx]/biaya` | Admin | Modal di atas Form Pengembalian | Form Pengembalian |
-| Pengeluaran | `Pengeluaran` | `/admin/pengeluaran` | Admin | Halaman | Dashboard Admin, Admin · Kelola Kategori Pengeluaran, Form Pengeluaran |
+| Pengeluaran | `Pengeluaran` | `/admin/pengeluaran` | Admin | Halaman | Dashboard Admin, Form Pengeluaran |
 | Form Pengeluaran | `FormPengeluaran` | `/admin/pengeluaran/form` | Admin | Halaman | Pengeluaran |
-| Admin · Kelola Kategori Pengeluaran | `FormKategoriBiaya` | `/admin/pengeluaran/kategori` | Admin | Modal di atas Pengeluaran | Pengeluaran |
+| Admin · Kelola Kategori Pengeluaran | `FormKategoriBiaya` | Modal in-place di `/admin/pengeluaran` | Admin | Modal di atas Pengeluaran | Pengeluaran |
 | Riwayat Aktivitas | `Riwayat` | `/admin/riwayat` | Admin | Halaman | Detail Riwayat Aktivitas |
 | Detail Riwayat Aktivitas | `DetailRiwayat` | `/admin/riwayat/[id]` | Admin | Halaman | Riwayat Aktivitas |
 | Profil Akun | `Profil` | `/admin/profil` | Admin | Halaman | (sidebar) |
@@ -109,9 +109,9 @@ Muncul di semua layar penuh. Item aktif ditandai sesuai layar. Grup (*Transaksi*
 | Owner · Stok Barang Jual | `OwStokJual` | `/owner/stok/jual` | Owner | Halaman | Owner · Stok dan Ketersediaan |
 | Owner · Data Pelanggan | `OwPelanggan` | `/owner/pelanggan` | Owner | Halaman | (sidebar) |
 | Owner · Detail Pelanggan | `OwDetailPelanggan` | `/owner/pelanggan/[id]` | Owner | Halaman | Laporan Pelanggan, Owner · Data Pelanggan |
-| Owner · Pengeluaran | `OwPengeluaran` | `/owner/pengeluaran` | Owner | Halaman | Owner · Kelola Kategori Pengeluaran, Owner · Form Pengeluaran |
+| Owner · Pengeluaran | `OwPengeluaran` | `/owner/pengeluaran` | Owner | Halaman | Owner · Form Pengeluaran |
 | Owner · Form Pengeluaran | `OwFormPengeluaran` | `/owner/pengeluaran/form` | Owner | Halaman | Owner · Pengeluaran |
-| Owner · Kelola Kategori Pengeluaran | `OwFormKategoriBiaya` | `/owner/pengeluaran/kategori` | Owner | Modal di atas Owner · Pengeluaran | Owner · Pengeluaran |
+| Owner · Kelola Kategori Pengeluaran | `OwFormKategoriBiaya` | Modal in-place di `/owner/pengeluaran` | Owner | Modal di atas Owner · Pengeluaran | Owner · Pengeluaran |
 | Laporan Keuangan | `LapKeuangan` | `/owner/laporan/keuangan` | Owner | Halaman | Dashboard Owner, Detail Laporan |
 | Laporan Penyewaan | `LapSewa` | `/owner/laporan/penyewaan` | Owner | Halaman | (sidebar) |
 | Laporan Penjualan | `LapJual` | `/owner/laporan/penjualan` | Owner | Halaman | (sidebar) |
@@ -546,39 +546,48 @@ Dibuka dari: Form Pengembalian (“+ Tambah biaya”).
 
 #### Pengeluaran  `Pengeluaran` → `/admin/pengeluaran`
 
+
 *Komponen di dalamnya: `PengeluaranList` (§5).*
+
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Header halaman / isi | **Kelola kategori** | Admin · Kelola Kategori Pengeluaran → `/admin/pengeluaran/kategori` |
+| Header halaman / isi | **Kelola kategori** | Membuka Modal Kelola Kategori Pengeluaran secara in-place |
 | Header halaman / isi | **+ Catat pengeluaran** | Form Pengeluaran → `/admin/pengeluaran/form` |
-| Komponen `PengeluaranList` | Tombol tambah/ubah | Form Pengeluaran → `/admin/pengeluaran/form` |
+| Komponen `PengeluaranList` | **Tandai dibayar** / **Batalkan bayar** | Mengubah status pembayaran di tempat + mencatat riwayat |
+| Komponen `PengeluaranList` | **Ubah** | Form Pengeluaran → `/admin/pengeluaran/form?id=...` |
+| Komponen `PengeluaranList` | **Hapus** | Menghapus pengeluaran dengan toast **Urungkan** |
 
-- Isi halaman komponen **PengeluaranList** (§5.7). **Tambah** → Form Pengeluaran (`form-href`). **Kelola kategori** membuka modal Form Kategori Biaya.
+- Isi halaman komponen **PengeluaranList** (§5.7). **+ Catat pengeluaran** / **Ubah** → Form Pengeluaran (`/admin/pengeluaran/form`). **Kelola kategori** membuka modal in-place Kelola Kategori Pengeluaran.
 
-Dibuka dari: Dashboard Admin (“Semua”); Admin · Kelola Kategori Pengeluaran (“Tutup”); Form Pengeluaran (“back-href”).
+Dibuka dari: Dashboard Admin (“Semua”); Form Pengeluaran (“← Kembali ke daftar” / “Batal”); sidebar.
 
 #### Form Pengeluaran  `FormPengeluaran` → `/admin/pengeluaran/form`
 
+
 *Komponen di dalamnya: `FormPengeluaranIsi` (§5).*
 
+
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Komponen `FormPengeluaranIsi` | Tombol kembali/Batal | Pengeluaran → `/admin/pengeluaran` |
+| Header / footer form | **← Kembali ke daftar** / **Batal** | Pengeluaran → `/admin/pengeluaran` |
+| Footer form | **Hapus pengeluaran** (konfirmasi) | Menghapus pengeluaran & kembali ke `/admin/pengeluaran` |
 
-- Isi halaman komponen **FormPengeluaranIsi** (§5.8). Batal, simpan, dan hapus kembali ke daftar Pengeluaran.
+- Isi halaman komponen **FormPengeluaranIsi** (§5.8). Mendukung mode Catat Baru (default `Sudah dibayar`) dan Ubah (`?id=...`), serta menampilkan panel **Riwayat perubahan**.
 
-Dibuka dari: Pengeluaran (“+ Catat pengeluaran”).
+Dibuka dari: Pengeluaran (“+ Catat pengeluaran”, “Ubah”).
 
-#### Admin · Kelola Kategori Pengeluaran  `FormKategoriBiaya` → `/admin/pengeluaran/kategori`
+#### Admin · Kelola Kategori Pengeluaran  `FormKategoriBiaya` → Modal di atas `/admin/pengeluaran`
 
-*Modal di atas **Pengeluaran** (`/admin/pengeluaran`).*  
+
+*Modal in-place di atas **Pengeluaran** (`/admin/pengeluaran`).*
 *Komponen di dalamnya: `KategoriBiayaIsi` (§5).*
 
+
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Header halaman / isi | **Tutup** | Pengeluaran → `/admin/pengeluaran` |
-| Komponen `KategoriBiayaIsi` | Tombol kembali/Batal | Pengeluaran → `/admin/pengeluaran` |
+| Header / footer modal | **Tutup** / **Selesai** | Menutup modal kembali ke Pengeluaran (`/admin/pengeluaran`) |
+| Baris kategori | **Aktif/Nonaktif**, **Ubah**, **Hapus** | Mengelola kategori pengeluaran (dengan toast **Urungkan** saat hapus) |
 
 - Modal di atas daftar Pengeluaran berisi komponen **KategoriBiayaIsi** (§5.9). **Tutup** dan **Selesai** → Pengeluaran.
 
@@ -871,35 +880,44 @@ Dibuka dari: Laporan Pelanggan (“Detail”); Owner · Data Pelanggan (“Detai
 
 #### Owner · Pengeluaran  `OwPengeluaran` → `/owner/pengeluaran`
 
+
 *Komponen di dalamnya: `PengeluaranList` (§5).*
+
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Header halaman / isi | **Kelola kategori** | Owner · Kelola Kategori Pengeluaran → `/owner/pengeluaran/kategori` |
+| Header halaman / isi | **Kelola kategori** | Membuka Modal Kelola Kategori Pengeluaran secara in-place |
 | Header halaman / isi | **+ Catat pengeluaran** | Owner · Form Pengeluaran → `/owner/pengeluaran/form` |
-| Komponen `PengeluaranList` | Tombol tambah/ubah | Owner · Form Pengeluaran → `/owner/pengeluaran/form` |
+| Komponen `PengeluaranList` | **Tandai dibayar** / **Batalkan bayar** | Mengubah status pembayaran di tempat + mencatat riwayat |
+| Komponen `PengeluaranList` | **Ubah** | Owner · Form Pengeluaran → `/owner/pengeluaran/form?id=...` |
+| Komponen `PengeluaranList` | **Hapus** | Menghapus pengeluaran dengan toast **Urungkan** |
 
-Dibuka dari: Owner · Kelola Kategori Pengeluaran (“Tutup”); Owner · Form Pengeluaran (“back-href”).
+Dibuka dari: Owner · Form Pengeluaran (“← Kembali ke daftar” / “Batal”); sidebar.
 
 #### Owner · Form Pengeluaran  `OwFormPengeluaran` → `/owner/pengeluaran/form`
 
+
 *Komponen di dalamnya: `FormPengeluaranIsi` (§5).*
 
+
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Komponen `FormPengeluaranIsi` | Tombol kembali/Batal | Owner · Pengeluaran → `/owner/pengeluaran` |
+| Header / footer form | **← Kembali ke daftar** / **Batal** | Owner · Pengeluaran → `/owner/pengeluaran` |
+| Footer form | **Hapus pengeluaran** (konfirmasi) | Menghapus pengeluaran & kembali ke `/owner/pengeluaran` |
 
-Dibuka dari: Owner · Pengeluaran (“+ Catat pengeluaran”).
+Dibuka dari: Owner · Pengeluaran (“+ Catat pengeluaran”, “Ubah”).
 
-#### Owner · Kelola Kategori Pengeluaran  `OwFormKategoriBiaya` → `/owner/pengeluaran/kategori`
+#### Owner · Kelola Kategori Pengeluaran  `OwFormKategoriBiaya` → Modal di atas `/owner/pengeluaran`
 
-*Modal di atas **Owner · Pengeluaran** (`/owner/pengeluaran`).*  
+
+*Modal in-place di atas **Owner · Pengeluaran** (`/owner/pengeluaran`).*
 *Komponen di dalamnya: `KategoriBiayaIsi` (§5).*
 
+
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Header halaman / isi | **Tutup** | Owner · Pengeluaran → `/owner/pengeluaran` |
-| Komponen `KategoriBiayaIsi` | Tombol kembali/Batal | Owner · Pengeluaran → `/owner/pengeluaran` |
+| Header / footer modal | **Tutup** / **Selesai** | Menutup modal kembali ke Owner · Pengeluaran (`/owner/pengeluaran`) |
+| Baris kategori | **Aktif/Nonaktif**, **Ubah**, **Hapus** | Mengelola kategori pengeluaran (dengan toast **Urungkan** saat hapus) |
 
 Dibuka dari: Owner · Pengeluaran (“Kelola kategori”).
 

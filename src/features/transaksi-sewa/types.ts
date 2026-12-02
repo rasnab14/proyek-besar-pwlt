@@ -63,6 +63,7 @@ export interface TransaksiSewaRecord {
   biayaTambahan?: number; // misal 100000
   biayaTambahanKet?: string; // misal "(denda)"
   jaminanFisik?: string; // Ditulis manual oleh Admin, tanpa nomor jaminan (misal: "KTP Asli Rizky Ananda")
+  statusJaminan?: "disimpan" | "dikembalikan";
   metodePelunasan?: MetodePembayaran;
   waktuPengambilanAktual?: string; // YYYY-MM-DD HH:mm
   dibuatOleh: string;
