@@ -87,8 +87,8 @@ Muncul di semua layar penuh. Item aktif ditandai sesuai layar. Grup (*Transaksi*
 | Pengeluaran | `Pengeluaran` | `/admin/pengeluaran` | Admin | Halaman | Dashboard Admin, Form Pengeluaran |
 | Form Pengeluaran | `FormPengeluaran` | `/admin/pengeluaran/form` | Admin | Halaman | Pengeluaran |
 | Admin · Kelola Kategori Pengeluaran | `FormKategoriBiaya` | Modal in-place di `/admin/pengeluaran` | Admin | Modal di atas Pengeluaran | Pengeluaran |
-| Riwayat Aktivitas | `Riwayat` | `/admin/riwayat` | Admin | Halaman | Detail Riwayat Aktivitas |
-| Detail Riwayat Aktivitas | `DetailRiwayat` | `/admin/riwayat/[id]` | Admin | Halaman | Riwayat Aktivitas |
+| Riwayat Aktivitas | `Riwayat` | `/admin/riwayat` | Admin | Halaman | (sidebar) |
+| Detail Riwayat Aktivitas | `DetailRiwayat` | Modal in-place di `/admin/riwayat` | Admin | Modal di atas Riwayat Aktivitas | Riwayat Aktivitas |
 | Profil Akun | `Profil` | `/admin/profil` | Admin | Halaman | (sidebar) |
 | Dashboard Owner | `DashOwner` | `/owner/dashboard` | Owner | Halaman | Login |
 | Monitoring Booking | `MonBooking` | `/owner/booking` | Owner | Halaman | Owner · Detail Booking |
@@ -118,8 +118,8 @@ Muncul di semua layar penuh. Item aktif ditandai sesuai layar. Grup (*Transaksi*
 | Laporan Stok | `LapStok` | `/owner/laporan/stok` | Owner | Halaman | (sidebar) |
 | Laporan Pelanggan | `LapPelanggan` | `/owner/laporan/pelanggan` | Owner | Halaman | (sidebar) |
 | Detail Laporan | `DetailLaporan` | `/owner/laporan/detail` | Owner | Halaman | Laporan Penjualan, Laporan Keuangan, Laporan Penyewaan, Laporan Stok |
-| Owner · Riwayat Aktivitas | `OwRiwayat` | `/owner/riwayat` | Owner | Halaman | Dashboard Owner, Owner · Detail Riwayat Aktivitas |
-| Owner · Detail Riwayat Aktivitas | `OwDetailRiwayat` | `/owner/riwayat/[id]` | Owner | Halaman | Owner · Riwayat Aktivitas |
+| Owner · Riwayat Aktivitas | `OwRiwayat` | `/owner/riwayat` | Owner | Halaman | Dashboard Owner |
+| Owner · Detail Riwayat Aktivitas | `OwDetailRiwayat` | Modal in-place di `/owner/riwayat` | Owner | Modal di atas Owner · Riwayat Aktivitas | Owner · Riwayat Aktivitas |
 | Daftar Pengguna | `Pengguna` | `/owner/pengguna` | Owner | Halaman | Form Pengguna |
 | Form Pengguna | `FormPengguna` | `/owner/pengguna/form` | Owner | Halaman | Daftar Pengguna |
 | Hak Akses | `HakAkses` | `/owner/hak-akses` | Owner | Halaman | Form Hak Akses |
@@ -598,21 +598,26 @@ Dibuka dari: Pengeluaran (“Kelola kategori”).
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Baris tabel | **Detail** (per baris, mis. 2, 1) | Detail Riwayat Aktivitas → `/admin/riwayat/[id]` |
+| Filter bar | **Semua pengguna**, **Semua aktivitas**, **Periode**, kotak cari | Menyaring daftar log aktivitas secara instan |
+| Baris tabel | **Detail** (per baris aktivitas) | Membuka Modal Detail Riwayat Aktivitas secara in-place |
+| Footer tabel | **Sebelumnya** / **Berikutnya** | Paginasi daftar riwayat aktivitas |
 
-- **Detail** per baris → Detail Riwayat.
+- Bersifat hanya-lihat (*read-only*, tanpa tombol ubah atau hapus). **Detail** per baris membuka modal popup *in-place* tanpa berpindah halaman.
 
-Dibuka dari: Detail Riwayat Aktivitas (“Kembali”).
+Dibuka dari: sidebar.
 
-#### Detail Riwayat Aktivitas  `DetailRiwayat` → `/admin/riwayat/[id]`
+#### Detail Riwayat Aktivitas  `DetailRiwayat` → Modal di atas `/admin/riwayat`
+
+
+*Modal in-place di atas **Riwayat Aktivitas** (`/admin/riwayat`).*
 
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Header halaman / isi | **Kembali** | Riwayat Aktivitas → `/admin/riwayat` |
-| Informasi aktivitas | **BK-0239** | Detail Booking → `/admin/booking/[id]` |
+| Header / footer modal | **✕** / **Tutup** | Menutup modal kembali ke Riwayat Aktivitas (`/admin/riwayat`) |
+| Informasi aktivitas | **Data terkait** (mis. `TJ-0127`, `TS-0416`, `BK-0239`) | Halaman modul terkait (bila data belum dihapus) |
 
-- Tautan ke Detail Booking atau Riwayat Aktivitas.
+- Menampilkan metadata lengkap, alasan (untuk pembatalan/hapus), serta tabel perbandingan data *Sebelum* vs *Sesudah*. Data yang sudah dihapus tetap menampilkan riwayat tanpa tautan aktif.
 
 Dibuka dari: Riwayat Aktivitas (“Detail”).
 
@@ -992,19 +997,24 @@ Dibuka dari: Laporan Penjualan (“Detail laporan”); Laporan Keuangan (“Deta
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Baris tabel | **Detail** (per baris, mis. 2, 1) | Owner · Detail Riwayat Aktivitas → `/owner/riwayat/[id]` |
-| Header halaman / isi | **Sebelumnya** | Owner · Riwayat Aktivitas → `/owner/riwayat` |
-| Header halaman / isi | **Berikutnya** | Owner · Riwayat Aktivitas → `/owner/riwayat` |
+| Filter bar | **Semua pengguna**, **Semua aktivitas**, **Periode**, kotak cari | Menyaring daftar log aktivitas secara instan |
+| Baris tabel | **Detail** (per baris aktivitas) | Membuka Modal Owner · Detail Riwayat Aktivitas secara in-place |
+| Footer tabel | **Sebelumnya** / **Berikutnya** | Paginasi daftar riwayat aktivitas |
 
-Dibuka dari: Dashboard Owner (“Semua”); Owner · Detail Riwayat Aktivitas (“Kembali”).
+- Bersifat hanya-lihat (*read-only*, tanpa tombol ubah atau hapus).
 
-#### Owner · Detail Riwayat Aktivitas  `OwDetailRiwayat` → `/owner/riwayat/[id]`
+Dibuka dari: sidebar.
+
+#### Owner · Detail Riwayat Aktivitas  `OwDetailRiwayat` → Modal di atas `/owner/riwayat`
+
+
+*Modal in-place di atas **Owner · Riwayat Aktivitas** (`/owner/riwayat`).*
 
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Header halaman / isi | **Kembali** | Owner · Riwayat Aktivitas → `/owner/riwayat` |
-| Informasi aktivitas | **BK-0239** | Owner · Detail Booking → `/owner/booking/[id]` |
+| Header / footer modal | **✕** / **Tutup** | Menutup modal kembali ke Owner · Riwayat Aktivitas (`/owner/riwayat`) |
+| Informasi aktivitas | **Data terkait** (mis. `TJ-0127`, `TS-0416`, `BK-0239`) | Halaman monitoring modul terkait (bila data belum dihapus) |
 
 Dibuka dari: Owner · Riwayat Aktivitas (“Detail”).
 

@@ -594,20 +594,20 @@ L. Pengelolaan Laporan
 12.	Sistem membatasi akses Laporan Pelanggan hanya kepada Owner sesuai dengan hak akses yang ditetapkan.
 
 M. Pengelolaan Riwayat Aktivitas
-1.	Sistem menyediakan menu Riwayat Aktivitas untuk mencatat aktivitas pengguna selama menggunakan sistem.
-2.	Sistem mencatat aktivitas penambahan, perubahan, dan penghapusan data.
-3.	Sistem menyimpan informasi jenis aktivitas, pengguna yang melakukan aktivitas, waktu aktivitas, dan data yang terkait.
-4.	Sistem menyimpan informasi perubahan data sebelum dan sesudah dilakukan perubahan.
-5.	Sistem mewajibkan pengguna mengisi alasan ketika melakukan penghapusan data tertentu.
-6.	Sistem menyimpan riwayat penghapusan beserta alasan yang diberikan pengguna.
-7.	Sistem menyediakan pencarian dan penyaringan riwayat aktivitas berdasarkan pengguna, jenis aktivitas, dan periode.
-8.	Sistem menyediakan akses riwayat aktivitas bagi Admin dan Owner sesuai hak aksesnya.
-9.	Sistem mempertahankan riwayat aktivitas meskipun data tertentu telah dihapus dari tampilan operasional.
+1.	Sistem menyediakan menu Riwayat Aktivitas untuk mencatat aktivitas pengguna selama menggunakan sistem (sebagai audit trail permanen yang hanya dapat dilihat).
+2.	Sistem mencatat aktivitas operasional standar meliputi: `Tambah`, `Ubah`, `Ubah status`, `Ubah kondisi`, `Pembatalan`, `Hapus`, `Login`, dan `Logout`.
+3.	Sistem menyimpan dan menampilkan pada tabel daftar riwayat: informasi waktu aktivitas (`WAKTU`), pengguna pelaku (`PENGGUNA`), jenis aktivitas dalam bentuk lencana berwarna (`AKTIVITAS`), kode data atau entitas terkait (`DATA TERKAIT`), keterangan ringkas (`KETERANGAN`), serta tombol aksi `Detail`.
+4.	Sistem menyimpan informasi perubahan data sebelum dan sesudah dilakukan perubahan untuk ditampilkan dalam bentuk tabel perbandingan pada halaman detail riwayat.
+5.	Sistem mewajibkan pengguna mengisi alasan ketika melakukan penghapusan atau pembatalan data tertentu (seperti pembatalan atau penghapusan booking dan transaksi).
+6.	Sistem menyimpan riwayat penghapusan dan pembatalan beserta alasan yang diberikan pengguna.
+7.	Sistem menyediakan pencarian kata kunci (kode data, pengguna, keterangan, modul, maupun alasan), penyaringan berdasarkan pengguna, jenis aktivitas, dan periode (termasuk rentang tanggal kustom dengan validasi tanggal selesai tidak boleh lebih awal dari tanggal mulai), serta navigasi paginasi (*Menampilkan X–Y dari Z aktivitas*, tombol *Sebelumnya* & *Berikutnya*).
+8.	Sistem menyediakan akses Riwayat Aktivitas bagi Admin (`/admin/riwayat`) dan Owner (`/owner/riwayat`) dengan sifat hanya-lihat (*read-only*) yang bersumber dari catatan audit tunggal (*single source of truth*), disertai pembatasan cakupan peran: Admin hanya dapat melihat riwayat aktivitas peran Admin (tidak dapat melihat aktivitas Owner), sedangkan Owner dapat memantau seluruh riwayat aktivitas miliknya sendiri sekaligus aktivitas seluruh Admin.
+9.	Sistem mempertahankan riwayat aktivitas meskipun data terkait (seperti booking Draft) telah dihapus dari tampilan operasional, disertai penanda bahwa data sumber telah dihapus.
 10.	Sistem menerapkan mekanisme penghapusan yang tidak langsung menghilangkan riwayat data penting, khususnya pada booking dan transaksi.
-11.	Sistem mencatat aktivitas pembatalan booking dan transaksi beserta alasan serta pengguna yang melakukan tindakan tersebut.
-12.	Sistem mencatat aktivitas perubahan status penting, seperti perubahan status booking, penyewaan, pengembalian, dan kondisi barang.
-13.	Sistem menyediakan detail riwayat aktivitas agar pengguna yang memiliki hak akses dapat melihat informasi aktivitas secara lebih lengkap.
-14.	Sistem melindungi riwayat aktivitas agar tidak dapat diubah atau dihapus secara sembarangan oleh pengguna.
+11.	Sistem mencatat aktivitas pembatalan booking dan transaksi beserta alasan, informasi DP (jika hangus), serta pengguna yang melakukan tindakan tersebut.
+12.	Sistem mencatat aktivitas perubahan status dan perubahan data penting, termasuk perubahan status booking, penyewaan, pengembalian, kondisi unit barang, serta pencatatan/perubahan pengeluaran.
+13.	Sistem menyediakan modal popup Detail Riwayat Aktivitas secara *in-place* di atas daftar `/admin/riwayat` dan `/owner/riwayat` (tanpa berpindah halaman) yang menampilkan waktu lengkap, nama dan peran pengguna, jenis aktivitas, modul/entitas, tautan aman ke modul data terkait (bila belum dihapus), ringkasan keterangan, kotak alasan tindakan (khusus pembatalan/hapus), tabel perbandingan data sebelum dan sesudah, serta penanda bahwa riwayat bersifat permanen. Pengguna dapat menutup modal dengan tombol `Tutup`, ikon `✕`, tombol `Escape`, atau mengklik latar belakang modal.
+14.	Sistem melindungi riwayat aktivitas agar tidak dapat diubah atau dihapus oleh pengguna mana pun (tanpa tombol ubah/hapus pada antarmuka serta proteksi log append-only).
 15.	Sistem mencatat aktivitas login dan logout pengguna sebagai bagian dari pemantauan penggunaan sistem.
 
 N. Pengelolaan Pengguna dan Hak Akses
