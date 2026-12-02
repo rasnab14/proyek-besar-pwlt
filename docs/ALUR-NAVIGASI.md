@@ -62,7 +62,7 @@ Muncul di semua layar penuh. Item aktif ditandai sesuai layar. Grup (*Transaksi*
 | Detail Booking | `DetailBooking` | `/admin/booking/[id]` | Admin | Halaman | Booking, Detail Riwayat Aktivitas |
 | Transaksi Penyewaan | `TrxSewa` | `/admin/transaksi/sewa` | Admin | Halaman | Booking, Dashboard Admin, Pelunasan Berhasil, Transaksi Penyewaan Langsung |
 | Transaksi Penyewaan Langsung | `SewaBaru` | `/admin/transaksi/sewa/baru` | Admin | Halaman | Booking, Cek Ketersediaan, Detail Booking, Transaksi Penyewaan |
-| Detail Transaksi | `DetailTrx` | `/admin/transaksi/sewa/[id]` | Admin | Halaman | Detail Pelanggan, Form Pembayaran, Pelunasan Berhasil, Pengembalian, Transaksi Penyewaan |
+| Detail Transaksi | `DetailTrx` | `/admin/transaksi/sewa/[id]` | Admin | Halaman | Form Pembayaran, Pelunasan Berhasil, Pengembalian, Transaksi Penyewaan |
 | Form Pembayaran | `FormBayar` | `/admin/transaksi/sewa/[id]/bayar` | Admin | Modal di atas Detail Transaksi | Detail Transaksi, Form Pengembalian, Transaksi Penjualan |
 | Pelunasan Berhasil | `PelunasanBerhasil` | `/admin/transaksi/sewa/[id]/lunas` | Admin | Halaman | Form Pembayaran |
 | Transaksi Penjualan | `TrxJual` | `/admin/transaksi/jual` | Admin | Halaman | Detail Penjualan |
@@ -94,7 +94,7 @@ Muncul di semua layar penuh. Item aktif ditandai sesuai layar. Grup (*Transaksi*
 | Monitoring Booking | `MonBooking` | `/owner/booking` | Owner | Halaman | Owner · Detail Booking |
 | Owner · Detail Booking | `OwDetailBooking` | `/owner/booking/[id]` | Owner | Halaman | Monitoring Booking, Owner · Detail Riwayat Aktivitas |
 | Monitoring Penyewaan | `MonSewa` | `/owner/transaksi/sewa` | Owner | Halaman | Monitoring Penjualan, Owner · Detail Transaksi |
-| Owner · Detail Transaksi | `OwDetailTrx` | `/owner/transaksi/sewa/[id]` | Owner | Halaman | Monitoring Penyewaan, Owner · Detail Pelanggan |
+| Owner · Detail Transaksi | `OwDetailTrx` | `/owner/transaksi/sewa/[id]` | Owner | Halaman | Monitoring Penyewaan |
 | Monitoring Penjualan | `MonJual` | `/owner/transaksi/jual` | Owner | Halaman | Monitoring Penyewaan, Owner · Detail Penjualan |
 | Owner · Detail Penjualan | `OwDetailJual` | `/owner/transaksi/jual/[id]` | Owner | Halaman | Monitoring Penjualan |
 | Owner · Semua Barang | `OwBarang` | `/owner/barang` | Owner | Halaman | Owner · Form Barang |
@@ -255,7 +255,7 @@ Dibuka dari: Booking (“Proses sewa”); Cek Ketersediaan (“sewa-href”); De
 - **Catat pembayaran** membuka modal Form Bayar di atas halaman ini. **Catat pengembalian** membuka Form Pengembalian.
 - Tombol **Cetak bukti** (komponen StrukModal) membuka popup pengaturan struk, bukan halaman baru (lihat §5.3).
 
-Dibuka dari: Detail Pelanggan (“TS-0413”); Form Pembayaran (“Tutup”); Pelunasan Berhasil (“detail-href”); Pengembalian (“Detail”); Transaksi Penyewaan (“TS-0413”).
+Dibuka dari: Form Pembayaran (“Tutup”); Pelunasan Berhasil (“detail-href”); Pengembalian (“Detail”); Transaksi Penyewaan (“TS-0413”).
 
 #### Form Pembayaran  `FormBayar` → `/admin/transaksi/sewa/[id]/bayar`
 
@@ -481,9 +481,12 @@ Dibuka dari: Stok dan Ketersediaan (“Barang Jual”).
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
+| Header halaman / isi | **Cari kode, nama, atau nomor telepon** | Filter tabel pelanggan secara instan |
+| Header halaman / isi | **Sebelumnya** | Paginasi halaman sebelumnya |
+| Header halaman / isi | **Berikutnya** | Paginasi halaman berikutnya |
 | Baris tabel | **Detail** (per baris, mis. PLG-0001, PLG-0002, PLG-0003, PLG-0004) | Detail Pelanggan → `/admin/pelanggan/[id]` |
 
-- Tombol **Detail** per baris → Detail Pelanggan.
+- Tabel memuat kolom KODE, NAMA, NO. TELEPON, ALAMAT, TRANSAKSI SEWA, TRANSAKSI JUAL, tombol aksi Detail, kontrol paginasi, serta banner informatif *"Satu booking yang dilanjutkan menjadi transaksi penyewaan dihitung sebagai satu transaksi."*
 
 Dibuka dari: sidebar.
 
@@ -492,11 +495,12 @@ Dibuka dari: sidebar.
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Baris tabel | **TS-0413** (baris TS-0413) | Detail Transaksi → `/admin/transaksi/sewa/[id]` |
-| Baris tabel | **TJ-0119** (baris TJ-0119) | Detail Transaksi → `/admin/transaksi/sewa/[id]` |
-| Baris tabel | **TS-0377** (baris TS-0377) | Detail Transaksi → `/admin/transaksi/sewa/[id]` |
+| Header halaman / isi | **← Kembali ke Data Pelanggan** | Data Pelanggan → `/admin/pelanggan` |
+| Baris tabel | **Kode Transaksi** (mis. TS-0413, TJ-0119, TS-0377, TS-0341) | Modal Ringkasan Transaksi (popup rincian item & biaya) |
+| Baris tabel | **Detail** (per baris transaksi) | Modal Ringkasan Transaksi (popup rincian item & biaya) |
+| Modal Ringkasan Transaksi | **✕** / **Tutup Ringkasan** | Menutup modal kembali ke Detail Pelanggan |
 
-- Daftar transaksi pelanggan; kode transaksi → Detail Transaksi.
+- Menampilkan profil lengkap pelanggan, 4 KPI analitik loyalitas pelanggan, filter tab riwayat transaksi (Semua, Sewa, Jual), serta tabel riwayat transaksi pelanggan lengkap. Aksi "Detail" atau klik kode transaksi membuka modal popup ringkasan transaksi secara in-place tanpa mengalihkan halaman.
 
 Dibuka dari: Data Pelanggan (“Detail”).
 
@@ -671,7 +675,7 @@ Dibuka dari: Monitoring Penjualan (“Penyewaan”); Owner · Detail Transaksi (
 |---|---|---|
 | Header halaman / isi | **Kembali ke monitoring** | Monitoring Penyewaan → `/owner/transaksi/sewa` |
 
-Dibuka dari: Monitoring Penyewaan (“TS-0398”); Owner · Detail Pelanggan (“TS-0413”).
+Dibuka dari: Monitoring Penyewaan (“TS-0398”).
 
 #### Monitoring Penjualan  `MonJual` → `/owner/transaksi/jual`
 
@@ -842,9 +846,12 @@ Dibuka dari: Owner · Stok dan Ketersediaan (“Barang Jual”).
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
+| Header halaman / isi | **Cari kode, nama, atau nomor telepon** | Filter tabel pelanggan secara instan |
+| Header halaman / isi | **Sebelumnya** | Paginasi halaman sebelumnya |
+| Header halaman / isi | **Berikutnya** | Paginasi halaman berikutnya |
 | Baris tabel | **Detail** (per baris, mis. PLG-0001, PLG-0002, PLG-0003, PLG-0004) | Owner · Detail Pelanggan → `/owner/pelanggan/[id]` |
-| Header halaman / isi | **Sebelumnya** | Owner · Data Pelanggan → `/owner/pelanggan` |
-| Header halaman / isi | **Berikutnya** | Owner · Data Pelanggan → `/owner/pelanggan` |
+
+- Tabel memuat kolom KODE, NAMA, NO. TELEPON, ALAMAT, TRANSAKSI SEWA, TRANSAKSI JUAL, tombol aksi Detail, kontrol paginasi, serta banner informatif *"Satu booking yang dilanjutkan menjadi transaksi penyewaan dihitung sebagai satu transaksi."*
 
 Dibuka dari: sidebar.
 
@@ -853,9 +860,12 @@ Dibuka dari: sidebar.
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Baris tabel | **TS-0413** (baris TS-0413) | Owner · Detail Transaksi → `/owner/transaksi/sewa/[id]` |
-| Baris tabel | **TJ-0119** (baris TJ-0119) | Owner · Detail Transaksi → `/owner/transaksi/sewa/[id]` |
-| Baris tabel | **TS-0377** (baris TS-0377) | Owner · Detail Transaksi → `/owner/transaksi/sewa/[id]` |
+| Header halaman / isi | **← Kembali ke Data Pelanggan** | Owner · Data Pelanggan → `/owner/pelanggan` |
+| Baris tabel | **Kode Transaksi** (mis. TS-0413, TJ-0119, TS-0377, TS-0341) | Modal Ringkasan Transaksi (popup rincian item & biaya) |
+| Baris tabel | **Detail** (per baris transaksi) | Modal Ringkasan Transaksi (popup rincian item & biaya) |
+| Modal Ringkasan Transaksi | **✕** / **Tutup Ringkasan** | Menutup modal kembali ke Detail Pelanggan |
+
+- Menampilkan profil lengkap pelanggan, 4 KPI analitik loyalitas pelanggan, filter tab riwayat transaksi (Semua, Sewa, Jual), serta tabel riwayat transaksi pelanggan lengkap. Aksi "Detail" atau klik kode transaksi membuka modal popup ringkasan transaksi secara in-place tanpa mengalihkan halaman.
 
 Dibuka dari: Laporan Pelanggan (“Detail”); Owner · Data Pelanggan (“Detail”).
 

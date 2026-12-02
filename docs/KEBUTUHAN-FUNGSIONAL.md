@@ -463,14 +463,27 @@ J. Pengelolaan Data Pelanggan
 •	Nomor identitas seperti KTP atau SIM tidak diperlukan dan tidak dicatat pada data maupun formulir pelanggan.
 •	Informasi tambahan lainnya seperti alamat domisili atau asal kampus/instansi bersifat opsional dan tidak diwajibkan pada formulir tambah pelanggan.
 •	Jaminan penyewaan tidak dicatat pada formulir tambah pelanggan dan tidak menjadi bagian dari data identitas pelanggan. Pencatatan jaminan fisik dilakukan secara eksklusif pada menu Transaksi saat serah terima barang sewa dengan menuliskan Jenis Identitas Jaminan secara manual tanpa memerlukan nomor identitas jaminan.
-5.	Sistem menampilkan informasi pelanggan yang meliputi kode pelanggan, nama, dan nomor telepon, serta informasi opsional lainnya jika tersedia.
-6.	Sistem menyediakan pencarian pelanggan berdasarkan kode pelanggan, nama, dan nomor telepon.
+5.	Sistem menampilkan informasi pelanggan dalam bentuk tabel interaktif yang meliputi:
+•	Kolom KODE: Kode identifikasi unik pelanggan yang digenerate otomatis oleh sistem (misalnya `PLG-0001`, `PLG-0002`, dst.).
+•	Kolom NAMA: Nama lengkap pelanggan (ditampilkan tebal).
+•	Kolom NO. TELEPON: Nomor WhatsApp / telepon aktif pelanggan untuk konfirmasi booking dan pengembalian.
+•	Kolom ALAMAT: Alamat domisili pelanggan (atau tanda strip `-` jika tidak diisi saat registrasi).
+•	Kolom TRANSAKSI SEWA: Akumulasi jumlah transaksi penyewaan yang pernah diselesaikan oleh pelanggan.
+•	Kolom TRANSAKSI JUAL: Akumulasi jumlah transaksi pembelian/penjualan barang yang pernah dilakukan oleh pelanggan.
+•	Kolom AKSI: Tombol "Detail" untuk membuka halaman Detail Pelanggan (`/admin/pelanggan/[id]` dan `/owner/pelanggan/[id]`).
+•	Navigasi Paginasi: Menampilkan kontrol paginasi dengan indikator teks (misal *Menampilkan 1-4 dari 128 pelanggan*) serta tombol "Sebelumnya" dan "Berikutnya".
+•	Banner Catatan Perhitungan: Sistem menampilkan banner informatif di bawah tabel: *"Satu booking yang dilanjutkan menjadi transaksi penyewaan dihitung sebagai satu transaksi."*
+6.	Sistem menyediakan pencarian pelanggan berdasarkan kode pelanggan, nama, nomor telepon, maupun alamat domisili.
 7.	Sistem menampilkan jumlah transaksi yang pernah dilakukan setiap pelanggan dengan menghitung satu rangkaian booking yang dilanjutkan menjadi transaksi penyewaan sebagai satu transaksi penyewaan.
 8.	Sistem menampilkan riwayat transaksi penyewaan dan penjualan setiap pelanggan.
 9.	Sistem menghubungkan data pelanggan dengan booking dan transaksi terkait.
-10.	Sistem mencegah pencatatan pelanggan yang sama secara berulang apabila data pelanggan tersebut telah tersedia.
+10.	Sistem mencegah pencatatan pelanggan yang sama secara berulang apabila data pelanggan tersebut telah tersedia (berdasarkan nomor telepon/WhatsApp).
 11.	Sistem memungkinkan Admin memilih data pelanggan yang telah terdaftar ketika mencatat booking atau transaksi tanpa perlu memasukkan ulang informasi pelanggan.
-12.	Sistem menyediakan detail informasi pelanggan beserta riwayat transaksinya.
+12.	Sistem menyediakan halaman Detail Pelanggan (`/admin/pelanggan/[id]` dan `/owner/pelanggan/[id]`) yang memuat:
+•	Profil Lengkap Pelanggan: Avatar inisial nama, Nama Lengkap, Kode Pelanggan, Status Pelanggan Aktif, Tanggal Terdaftar, Instansi/Asal Kampus, Nomor WhatsApp/Telepon, Alamat Domisili, dan Catatan Khusus.
+•	4 Kartu KPI Metrik Pelanggan: Total Transaksi, Transaksi Sewa, Transaksi Jual, dan Tingkat Loyalitas (Prioritas Utama, Reguler Aktif, Pelanggan Baru).
+•	Tabel Riwayat Transaksi Pelanggan: Daftar seluruh transaksi penyewaan dan penjualan pelanggan tersebut, dilengkapi filter pil (Semua, Sewa, Jual), kode transaksi, tanggal transaksi, rincian item barang, total biaya, status transaksi, serta tombol aksi Detail. Mengklik kode transaksi maupun tombol aksi Detail TIDAK mengalihkan pengguna ke halaman transaksi penuh, melainkan memunculkan Modal Popup Ringkasan Transaksi secara in-place di atas layar. Modal ringkasan ini memuat data ringkas dan terstruktur meliputi kode transaksi, tipe transaksi, status transaksi, identitas pelanggan, periode sewa/tanggal pembelian, durasi, petugas kasir, rincian item barang beserta jumlah dan tarif/harganya, metode pembayaran, identitas jaminan fisik (untuk sewa), uang muka DP, total biaya akhir, serta catatan transaksi. Pengguna dapat menutup popup kapan saja menggunakan tombol '✕', tombol 'Tutup Ringkasan', tombol Escape keyboard, atau mengklik di luar area modal untuk tetap berada di halaman Detail Pelanggan.
+•	Tombol Navigasi Kembali: Tombol "← Kembali ke Data Pelanggan" untuk kembali ke daftar utama.
 13.	Sistem menjamin sinkronisasi data pelanggan antara Admin dan Owner:
 •	Data pelanggan yang digunakan pada modul Booking, Transaksi, dan Laporan mengacu pada sumber data yang sama (single source of truth).
 •	Nama dan nomor WhatsApp / telepon pelanggan ditampilkan secara konsisten pada seluruh antarmuka operasional Admin serta antarmuka pemantauan dan laporan Owner.
