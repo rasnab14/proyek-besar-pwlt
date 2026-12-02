@@ -2,10 +2,16 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useSyncExternalStore } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/browser";
 import { ICONS, NAV, ROLE_INFO, type Role, type NavItem } from "@/lib/nav-config";
+import {
+  getInitials,
+  getProfilServerSnapshot,
+  getProfilSnapshot,
+  subscribeProfil,
+} from "@/features/profil/profilStore";
 import "./sidebar.css";
 
 function Icon({ name }: { name: keyof typeof ICONS }) {
@@ -58,6 +64,14 @@ export default function Sidebar({ role, userName, onLogout }: Props) {
   const pathname = usePathname();
   const router = useRouter();
   const info = ROLE_INFO[role];
+  const profilMap = useSyncExternalStore(
+    subscribeProfil,
+    getProfilSnapshot,
+    getProfilServerSnapshot
+  );
+  const profilAktif = profilMap[role];
+  const displayName = userName ?? profilAktif.namaLengkap ?? info.name;
+  const displayInitial = getInitials(displayName, role);
 
   // State ekspansi: hover di desktop atau pin manual (tablet/desktop)
   const [isHovered, setIsHovered] = useState(false);
@@ -337,10 +351,19 @@ export default function Sidebar({ role, userName, onLogout }: Props) {
           {/* Expanded Mode Profile Card */}
           <div className="side-profile">
             <div className="side-profile-avatar" aria-hidden="true">
-              {info.initial}
+              {profilAktif.fotoDataUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={profilAktif.fotoDataUrl}
+                  alt={displayName}
+                  style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                />
+              ) : (
+                displayInitial
+              )}
             </div>
             <div className="side-profile-meta">
-              <b className="side-profile-name">{userName ?? info.name}</b>
+              <b className="side-profile-name">{displayName}</b>
               <span className="side-profile-role">{info.label}</span>
             </div>
             <button

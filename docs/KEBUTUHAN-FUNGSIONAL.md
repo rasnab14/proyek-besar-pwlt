@@ -630,16 +630,16 @@ N. Pengelolaan Pengguna dan Hak Akses
 17.	Sistem menyediakan dialog konfirmasi keluar akun (logout) saat pengguna menekan tombol Keluar baik pada kartu profil desktop sidebar yang diperluas, tombol ikon logout di bagian bawah sidebar mode kuncup/collapsed (lebar kompak 62px dengan pembatas garis), maupun navigasi mobile, untuk mencegah sesi berakhir secara tidak sengaja di tengah operasional kasir.
 
 O. Profil Akun
-1.	Sistem menyediakan menu Profil Akun bagi setiap pengguna yang telah login.
+1.	Sistem menyediakan menu Profil Akun bagi setiap pengguna yang telah login (`/admin/profil` untuk Admin dan `/owner/profil` untuk Owner).
 2.	Sistem menampilkan informasi akun pengguna yang sedang login.
-3.	Sistem menyediakan fitur mengubah informasi profil sesuai kebutuhan.
+3.	Sistem menyediakan fitur mengubah informasi profil secara fleksibel, meliputi foto profil (unggah/ganti/hapus foto JPG/PNG/WEBP atau pemilihan warna aksen avatar inisial), nama lengkap, nama pengguna, email (opsional), nomor WhatsApp/telepon (opsional), cabang/lokasi, serta catatan/bio singkat.
 4.	Sistem menyediakan fitur mengubah password akun.
-5.	Sistem memastikan setiap pengguna hanya dapat mengelola profil akunnya sendiri.
-6.	Sistem menampilkan informasi akun yang meliputi nama pengguna, nama lengkap, dan peran pengguna.
-7.	Sistem menyediakan fitur melihat password baru yang sedang dimasukkan untuk membantu pengguna memastikan ketepatan pengetikan.
-8.	Sistem mewajibkan pengguna memasukkan password lama sebelum melakukan perubahan password.
+5.	Sistem memastikan setiap pengguna hanya dapat mengelola profil akunnya sendiri (peran tetap read-only dan hanya dapat diubah oleh Owner melalui manajemen pengguna).
+6.	Sistem menampilkan informasi akun yang meliputi foto/avatar inisial, nama pengguna, nama lengkap, email, nomor WhatsApp/telepon, cabang, peran pengguna, serta ringkasan status akun dan waktu aktivitas keamanan terakhir (terakhir masuk, terakhir ubah profil, terakhir ubah password).
+7.	Sistem menyediakan fitur melihat password (lama, baru, dan konfirmasi) dengan tombol `Lihat`/`Sembunyi` serta indikator kekuatan password (Lemah, Sedang, Kuat) dan pencocokan konfirmasi untuk membantu pengguna memastikan ketepatan dan keamanan pengetikan.
+8.	Sistem mewajibkan pengguna memasukkan password lama sebelum melakukan perubahan password (minimal 8 karakter dan berbeda dari password lama).
 9.	Sistem menyediakan fitur konfirmasi password baru untuk memastikan kesesuaian password yang dimasukkan.
-10.	Sistem menampilkan informasi perubahan profil setelah berhasil disimpan.
+10.	Sistem menampilkan notifikasi perubahan profil/password setelah berhasil disimpan serta menyinkronkan foto profil, inisial, dan nama lengkap langsung ke kartu pengguna pada sidebar.
 
 P. Audit Hubungan Antar-Menu dan Matriks Sinkronisasi Admin-Owner
 
