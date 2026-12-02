@@ -1,5 +1,5 @@
 // components/pengembalian/pengembalianStore.ts
-import { TransaksiSewaRecord, StatusPengembalian } from "@/features/transaksi-sewa/types";
+import { StatusPengembalian } from "@/features/transaksi-sewa/types";
 import { getStoredTransaksiSewa, saveOrUpdateTransaksiSewa } from "@/features/transaksi-sewa/sewaStore";
 import { StatusMasaSewa } from "./types";
 
@@ -80,6 +80,7 @@ export function selesaikanPengembalian(
   if (!tx) return null;
 
   tx.statusPengembalian = data.statusPengembalian;
+  tx.statusJaminan = data.kembalikanJaminan ? "dikembalikan" : "disimpan";
   if (data.biayaTambahan !== undefined && data.biayaTambahan > 0) {
     tx.biayaTambahan = (tx.biayaTambahan || 0) + data.biayaTambahan;
     tx.biayaTambahanKet = data.biayaTambahanKet || "Biaya keterlambatan/kerusakan";
@@ -91,14 +92,14 @@ export function selesaikanPengembalian(
     tx.riwayat.unshift({
       waktu: new Date().toISOString().replace("T", " ").substring(0, 16),
       user: "Admin Kasir",
-      aksi: `Pengembalian Barang Selesai${data.kembalikanJaminan ? " & Jaminan Dikembalikan" : ""}`,
+      aksi: `Pengembalian Barang Selesai${data.kembalikanJaminan ? " & Jaminan Dikembalikan" : " (Jaminan Masih Disimpan)"}`,
       catatan: data.catatan || "Barang telah selesai diperiksa dan dicatat di menu Pengembalian.",
     });
   } else {
     tx.riwayat.unshift({
       waktu: new Date().toISOString().replace("T", " ").substring(0, 16),
       user: "Admin Kasir",
-      aksi: "Pengembalian Barang Sebagian",
+      aksi: `Pengembalian Barang Sebagian${data.kembalikanJaminan ? " (Jaminan Dikembalikan)" : ""}`,
       catatan: data.catatan || "Sebagian unit telah dikembalikan, sebagian masih berada di pelanggan.",
     });
   }

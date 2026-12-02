@@ -1,9 +1,11 @@
-// components/pengembalian/ProsesKembaliModal.tsx
+// src/features/pengembalian/ProsesKembaliModal.tsx
 "use client";
 
 import React, { useState, useEffect } from "react";
 import { TransaksiSewaRecord, StatusPengembalian } from "@/features/transaksi-sewa/types";
+import "@/features/transaksi-sewa/transaksi.css";
 import { selesaikanPengembalian, hitungMasaSewa } from "./pengembalianStore";
+import "./pengembalian.css";
 
 interface ProsesKembaliModalProps {
   record: TransaksiSewaRecord | null;
@@ -18,33 +20,40 @@ export function ProsesKembaliModal({
   onClose,
   onSuccess,
 }: ProsesKembaliModalProps) {
+  const initialTracking = record
+    ? hitungMasaSewa(record.tglSelesai, record.statusPengembalian)
+    : null;
+
   const [statusKembali, setStatusKembali] = useState<StatusPengembalian>("seluruhnya");
   const [dendaNominal, setDendaNominal] = useState<number>(0);
-  const [dendaKet, setDendaKet] = useState<string>("");
+  const [dendaKet, setDendaKet] = useState<string>(() =>
+    initialTracking?.statusMasaSewa === "terlambat"
+      ? `Denda keterlambatan ${initialTracking.hariTerlambat} hari`
+      : ""
+  );
   const [kembalikanJaminan, setKembalikanJaminan] = useState<boolean>(true);
   const [catatan, setCatatan] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    if (record) {
-      const tracking = hitungMasaSewa(record.tglSelesai, record.statusPengembalian);
-      if (tracking.statusMasaSewa === "terlambat") {
-        const estDenda = tracking.hariTerlambat * 50000;
-        setDendaNominal(estDenda);
-        setDendaKet(`Denda keterlambatan ${tracking.hariTerlambat} hari`);
-      } else {
-        setDendaNominal(0);
-        setDendaKet("");
-      }
-      setStatusKembali("seluruhnya");
-      setKembalikanJaminan(true);
-      setCatatan("");
-    }
-  }, [record]);
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen || !record) return null;
 
   const tracking = hitungMasaSewa(record.tglSelesai, record.statusPengembalian);
+  const isLanjutan = record.statusPengembalian === "sebagian";
+  const jaminanLabel = record.jaminanFisik || "Belum dicatat";
+
+  const handleChangeStatus = (nextStatus: StatusPengembalian) => {
+    setStatusKembali(nextStatus);
+    setKembalikanJaminan(nextStatus === "seluruhnya");
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -65,134 +74,194 @@ export function ProsesKembaliModal({
   };
 
   return (
-    <div className="tx-modal-overlay">
-      <div className="tx-modal-card" style={{ maxWidth: "560px" }}>
+    <div className="tx-modal-overlay" onClick={onClose}>
+      <div
+        className="tx-modal-container"
+        style={{ maxWidth: "580px" }}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="tx-modal-header">
           <div>
-            <h2 className="tx-modal-title">Formulir Pengembalian Barang</h2>
-            <p className="tx-modal-subtitle">
-              Pemeriksaan fisik unit kembali, denda, dan pelepasan jaminan · {record.kode}
+            <h2 className="tx-modal-title">
+              {isLanjutan ? "Lanjutkan Pengembalian Barang" : "Formulir Pengembalian Barang"}
+            </h2>
+            <p className="ret-modal-subtitle">
+              Pemeriksaan fisik unit kembali, biaya tambahan, dan pelepasan jaminan ·{" "}
+              <strong>{record.kode}</strong>
             </p>
           </div>
-          <button type="button" className="tx-modal-close" onClick={onClose}>
-            ×
+          <button
+            type="button"
+            className="tx-modal-close"
+            onClick={onClose}
+            aria-label="Tutup modal pengembalian"
+          >
+            ✕
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="tx-modal-body">
-          {/* Summary Box */}
-          <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: "10px", padding: "14px", marginBottom: "16px" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
-              <span style={{ fontSize: "13px", color: "#64748B" }}>Penyewa:</span>
-              <span style={{ fontSize: "13px", fontWeight: 600 }}>{record.pelanggan.nama} ({record.pelanggan.telepon})</span>
-            </div>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
-              <span style={{ fontSize: "13px", color: "#64748B" }}>Jadwal Kembali:</span>
-              <span style={{ fontSize: "13px", fontWeight: 500 }}>{record.tglKembaliDisplay || record.tglSelesai}</span>
-            </div>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
-              <span style={{ fontSize: "13px", color: "#64748B" }}>Status Waktu:</span>
-              <span className={`tx-dot-badge`}>
-                <span className={`tx-dot ${tracking.badgeClass}`} />
-                {tracking.badgeLabel}
-              </span>
-            </div>
-            <div style={{ display: "flex", justifyContent: "space-between" }}>
-              <span style={{ fontSize: "13px", color: "#64748B" }}>Jaminan Tersimpan:</span>
-              <span style={{ fontSize: "13px", fontWeight: 600, color: "#2563EB" }}>
-                {record.jaminanFisik || "KTP / Identitas Penyewa"}
-              </span>
-            </div>
-          </div>
+        <form onSubmit={handleSubmit} className="ret-modal-form">
+          <div className="tx-modal-body">
+            {isLanjutan && (
+              <div className="ret-partial-banner">
+                <span>
+                  <strong>Pengembalian Bertahap:</strong> Transaksi ini sebelumnya berstatus{" "}
+                  <em>Dikembalikan Sebagian</em>. Periksa sisa unit yang masih berada di pelanggan
+                  untuk menuntaskan pengembalian.
+                  {record.biayaTambahan && record.biayaTambahan > 0
+                    ? ` Biaya tambahan tercatat sebelumnya: Rp ${record.biayaTambahan.toLocaleString("id-ID")}.`
+                    : ""}
+                </span>
+              </div>
+            )}
 
-          {/* Status Pengembalian */}
-          <div style={{ marginBottom: "14px" }}>
-            <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#1E293B", marginBottom: "6px" }}>
-              Kondisi Pengembalian Barang
-            </label>
-            <div style={{ display: "flex", gap: "10px" }}>
-              <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "13px", cursor: "pointer" }}>
+            {/* Ringkasan Penyewa & Jaminan */}
+            <div className="ret-summary-box">
+              <div className="ret-summary-row">
+                <span className="ret-summary-label">Penyewa</span>
+                <span className="ret-summary-val">
+                  {record.pelanggan.nama} ({record.pelanggan.telepon})
+                </span>
+              </div>
+              <div className="ret-summary-row">
+                <span className="ret-summary-label">Barang di Pelanggan</span>
+                <span className="ret-summary-val">
+                  {record.barangDiPelanggan ||
+                    record.items?.map((it) => `${it.nama} ×${it.jumlah}`).join(", ") ||
+                    "-"}
+                </span>
+              </div>
+              <div className="ret-summary-row">
+                <span className="ret-summary-label">Jadwal Kembali</span>
+                <span className="ret-summary-val">
+                  {record.tglKembaliDisplay || record.tglSelesai}
+                </span>
+              </div>
+              <div className="ret-summary-row">
+                <span className="ret-summary-label">Status Waktu</span>
+                <span className="tx-dot-badge">
+                  <span className={`tx-dot ${tracking.badgeClass}`} />
+                  {tracking.badgeLabel}
+                </span>
+              </div>
+              <div className="ret-summary-row">
+                <span className="ret-summary-label">Jaminan Tersimpan</span>
+                <span className="ret-summary-val highlight">{jaminanLabel}</span>
+              </div>
+            </div>
+
+            {/* Kondisi Pengembalian Barang */}
+            <div className="ret-field">
+              <label className="ret-label">Kondisi Pengembalian Barang</label>
+              <div className="ret-radio-group">
+                <label
+                  className={`ret-radio-card ${
+                    statusKembali === "seluruhnya" ? "active" : ""
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="statusKembali"
+                    checked={statusKembali === "seluruhnya"}
+                    onChange={() => handleChangeStatus("seluruhnya")}
+                  />
+                  <div>
+                    <span className="ret-radio-title">Dikembalikan Seluruhnya</span>
+                    <span className="ret-radio-desc">
+                      Semua unit lengkap &amp; transaksi pengembalian selesai.
+                    </span>
+                  </div>
+                </label>
+
+                <label
+                  className={`ret-radio-card ${
+                    statusKembali === "sebagian" ? "active" : ""
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="statusKembali"
+                    checked={statusKembali === "sebagian"}
+                    onChange={() => handleChangeStatus("sebagian")}
+                  />
+                  <div>
+                    <span className="ret-radio-title">Dikembalikan Sebagian</span>
+                    <span className="ret-radio-desc">
+                      Masih ada sisa unit di pelanggan untuk tahap berikutnya.
+                    </span>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            {/* Biaya Tambahan / Denda */}
+            <div className="ret-field">
+              <label className="ret-label">Biaya Tambahan / Denda (Jika Ada)</label>
+              <div className="ret-input-prefix-wrap">
+                <span className="ret-input-prefix">Rp</span>
                 <input
-                  type="radio"
-                  name="statusKembali"
-                  checked={statusKembali === "seluruhnya"}
-                  onChange={() => setStatusKembali("seluruhnya")}
+                  type="number"
+                  min="0"
+                  step="5000"
+                  value={dendaNominal}
+                  onChange={(e) => setDendaNominal(Math.max(0, Number(e.target.value) || 0))}
+                  placeholder="0"
                 />
-                Dikembalikan Seluruhnya (Lengkap)
-              </label>
-              <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "13px", cursor: "pointer" }}>
+              </div>
+              <p className="ret-hint">
+                Masukkan nominal secara manual sesuai ketentuan toko (isi 0 jika tidak ada denda).
+              </p>
+              {dendaNominal > 0 && (
                 <input
-                  type="radio"
-                  name="statusKembali"
-                  checked={statusKembali === "sebagian"}
-                  onChange={() => setStatusKembali("sebagian")}
+                  type="text"
+                  className="tx-input"
+                  value={dendaKet}
+                  onChange={(e) => setDendaKet(e.target.value)}
+                  placeholder="Alasan biaya tambahan (keterlambatan / kerusakan / kehilangan)..."
                 />
-                Dikembalikan Sebagian
-              </label>
+              )}
             </div>
-          </div>
 
-          {/* Biaya Tambahan / Denda */}
-          <div style={{ marginBottom: "14px" }}>
-            <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#1E293B", marginBottom: "6px" }}>
-              Biaya Tambahan / Denda (Jika Ada)
-            </label>
-            <input
-              type="number"
-              min="0"
-              step="5000"
-              className="tx-input"
-              value={dendaNominal}
-              onChange={(e) => setDendaNominal(Number(e.target.value) || 0)}
-              placeholder="0"
-              style={{ width: "100%", marginBottom: "6px" }}
-            />
-            {dendaNominal > 0 ? (
-              <input
-                type="text"
-                className="tx-input"
-                value={dendaKet}
-                onChange={(e) => setDendaKet(e.target.value)}
-                placeholder="Alasan denda (keterlambatan/kerusakan/kotor)..."
-                style={{ width: "100%", fontSize: "12px" }}
-              />
-            ) : null}
-          </div>
-
-          {/* Checkbox Jaminan */}
-          <div style={{ marginBottom: "14px", padding: "10px", background: "#EFF6FF", borderRadius: "8px", border: "1px solid #BFDBFE" }}>
-            <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 500, color: "#1E3A8A", cursor: "pointer" }}>
+            {/* Checkbox Jaminan */}
+            <label className="ret-jaminan-check">
               <input
                 type="checkbox"
                 checked={kembalikanJaminan}
                 onChange={(e) => setKembalikanJaminan(e.target.checked)}
               />
-              Serahkan kembali jaminan fisik ({record.jaminanFisik || "KTP"}) kepada pelanggan
+              <span>
+                Serahkan kembali jaminan fisik (<strong>{jaminanLabel}</strong>) kepada pelanggan
+              </span>
             </label>
+
+            {/* Catatan Pemeriksaan */}
+            <div className="ret-field">
+              <label className="ret-label">Catatan Pemeriksaan Unit (Opsional)</label>
+              <textarea
+                className="tx-input"
+                rows={2}
+                value={catatan}
+                onChange={(e) => setCatatan(e.target.value)}
+                placeholder="Contoh: Unit lengkap, bersih, siap masuk antrean cuci/persiapan..."
+              />
+            </div>
           </div>
 
-          {/* Catatan Pemeriksaan */}
-          <div style={{ marginBottom: "20px" }}>
-            <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#1E293B", marginBottom: "6px" }}>
-              Catatan Pemeriksaan Unit (Opsional)
-            </label>
-            <textarea
-              className="tx-input"
-              rows={2}
-              value={catatan}
-              onChange={(e) => setCatatan(e.target.value)}
-              placeholder="Unit lengkap, bersih, siap masuk antrean cuci/persiapan..."
-              style={{ width: "100%" }}
-            />
-          </div>
-
-          {/* Actions */}
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
-            <button type="button" className="tx-btn-secondary" onClick={onClose} disabled={isSubmitting}>
+          <div className="tx-modal-footer">
+            <button
+              type="button"
+              className="tx-btn-secondary"
+              onClick={onClose}
+              disabled={isSubmitting}
+            >
               Batal
             </button>
             <button type="submit" className="tx-btn-primary" disabled={isSubmitting}>
-              {isSubmitting ? "Menyimpan..." : "Simpan & Selesaikan Pengembalian"}
+              {isSubmitting
+                ? "Menyimpan..."
+                : statusKembali === "sebagian"
+                  ? "Simpan Pengembalian Sebagian"
+                  : "Simpan & Selesaikan Pengembalian"}
             </button>
           </div>
         </form>

@@ -55,7 +55,8 @@ export default function AdminPengembalianPage() {
         const matchKode = r.kode.toLowerCase().includes(q);
         const matchNama = r.pelanggan.nama.toLowerCase().includes(q);
         const matchBarang = (r.barangDiPelanggan || "").toLowerCase().includes(q);
-        if (!matchKode && !matchNama && !matchBarang) return false;
+        const matchJaminan = (r.jaminanFisik || "").toLowerCase().includes(q);
+        if (!matchKode && !matchNama && !matchBarang && !matchJaminan) return false;
       }
 
       const tracking = hitungMasaSewa(r.tglSelesai, r.statusPengembalian);
@@ -178,7 +179,7 @@ export default function AdminPengembalianPage() {
             </svg>
             <input
               type="text"
-              placeholder="Cari kode transaksi, penyewa, atau barang..."
+              placeholder="Cari kode transaksi, penyewa, barang, atau jaminan..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="tx-search-input"
@@ -216,6 +217,7 @@ export default function AdminPengembalianPage() {
 
       {/* Modal Proses Pengembalian */}
       <ProsesKembaliModal
+        key={isProsesOpen && prosesRecord ? prosesRecord.id : "closed"}
         record={prosesRecord}
         isOpen={isProsesOpen}
         onClose={() => setIsProsesOpen(false)}

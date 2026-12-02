@@ -2,9 +2,9 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
 import { TransaksiSewaRecord } from "@/features/transaksi-sewa/types";
 import { hitungMasaSewa } from "./pengembalianStore";
+import "./pengembalian.css";
 
 interface PengembalianTableProps {
   role: "admin" | "owner";
@@ -33,6 +33,7 @@ export function PengembalianTable({
               <th>JATUH TEMPO</th>
               <th>TRACKING MASA SEWA</th>
               <th>PENGEMBALIAN</th>
+              <th>JAMINAN</th>
               <th>BIAYA TAMBAHAN</th>
               <th style={{ textAlign: "right" }}>AKSI</th>
             </tr>
@@ -40,7 +41,7 @@ export function PengembalianTable({
           <tbody>
             {records.length === 0 ? (
               <tr>
-                <td colSpan={8} style={{ textAlign: "center", padding: "40px", color: "#64748B" }}>
+                <td colSpan={9} style={{ textAlign: "center", padding: "40px", color: "#64748B" }}>
                   Tidak ada data penyewaan atau antrean pengembalian aktif.
                 </td>
               </tr>
@@ -58,6 +59,10 @@ export function PengembalianTable({
                   statusKembaliText = "Dikembalikan Seluruhnya";
                   statusKembaliDot = "tx-dot-green";
                 }
+
+                const isJaminanDikembalikan =
+                  r.statusJaminan === "dikembalikan" ||
+                  (r.statusPengembalian === "seluruhnya" && r.statusJaminan !== "disimpan");
 
                 return (
                   <tr key={r.id}>
@@ -115,6 +120,22 @@ export function PengembalianTable({
                         <span className={`tx-dot ${statusKembaliDot}`} />
                         {statusKembaliText}
                       </span>
+                    </td>
+
+                    {/* JAMINAN */}
+                    <td>
+                      <div className="ret-jaminan-cell">
+                        <span className="ret-jaminan-name">
+                          {r.jaminanFisik || "Belum dicatat"}
+                        </span>
+                        <span
+                          className={`ret-jaminan-badge ${
+                            isJaminanDikembalikan ? "dikembalikan" : "disimpan"
+                          }`}
+                        >
+                          {isJaminanDikembalikan ? "Dikembalikan" : "Disimpan di Toko"}
+                        </span>
+                      </div>
                     </td>
 
                     {/* BIAYA TAMBAHAN */}
