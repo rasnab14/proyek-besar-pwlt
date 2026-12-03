@@ -48,7 +48,7 @@ export function PrintReceiptModal({ record, isOpen, onClose }: PrintReceiptModal
 
         <div className="tx-modal-body" style={{ maxHeight: "75vh" }}>
           {/* Pengaturan Kertas & Isi */}
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+          <div className="tx-modal-grid-2">
             <div>
               <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, marginBottom: "4px" }}>
                 Ukuran Kertas

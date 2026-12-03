@@ -749,14 +749,7 @@ export function StokPageContent({ role }: StokPageContentProps) {
                   Cek ketersediaan berdasarkan tanggal dan variasi
                 </h3>
 
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr)) 120px",
-                    gap: "14px",
-                    alignItems: "flex-end",
-                  }}
-                >
+                <div className="brg-stok-check-grid">
                   <div>
                     <label style={{ display: "block", fontSize: "11.5px", color: "#64748B", fontWeight: 600, marginBottom: "5px" }}>
                       Mulai sewa
@@ -920,15 +913,7 @@ export function StokPageContent({ role }: StokPageContentProps) {
               </div>
 
               {/* Filter Bar Lengkap (Search + 6 Dropdown Sesuai Screenshot) */}
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "minmax(220px, 1.5fr) repeat(auto-fit, minmax(130px, 1fr))",
-                  gap: "10px",
-                  marginBottom: "18px",
-                  alignItems: "center",
-                }}
-              >
+              <div className="brg-stok-filter-grid">
                 <input
                   type="text"
                   placeholder="Cari nama produk atau kode unit..."
@@ -1346,7 +1331,7 @@ export function StokPageContent({ role }: StokPageContentProps) {
 
               {/* Search and Filter Pills */}
               <div style={{ display: "flex", alignItems: "center", gap: "14px", flexWrap: "wrap", marginBottom: "20px" }}>
-                <div style={{ position: "relative", minWidth: "280px", maxWidth: "340px", flex: "1 1 280px" }}>
+                <div style={{ position: "relative", minWidth: 0, maxWidth: "340px", flex: "1 1 220px", width: "100%" }}>
                   <input
                     type="text"
                     placeholder="Cari nama produk atau SKU"

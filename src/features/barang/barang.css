@@ -505,3 +505,99 @@ select.tx-select:focus {
   font-size: 12px;
   font-weight: 600;
 }
+
+/* ─── Responsive Helpers untuk Barang, Stok & Pelanggan ─── */
+.brg-stok-check-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)) 120px;
+  gap: 14px;
+  align-items: flex-end;
+}
+
+.brg-stok-filter-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.5fr) repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+  align-items: center;
+}
+
+.brg-modal-grid-2 {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.brg-modal-grid-2-equal {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.brg-modal-grid-1-2 {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.brg-modal-grid-5 {
+  display: grid;
+  grid-template-columns: 2fr 1.3fr 1fr 1fr 1fr;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.brg-card-pad-responsive {
+  padding: 24px 28px;
+}
+
+@media (max-width: 767px) {
+  .brg-card {
+    padding: 16px 14px;
+    border-radius: 12px;
+  }
+
+  .brg-card-pad-responsive {
+    padding: 16px 14px;
+  }
+
+  .brg-title {
+    font-size: 20px;
+  }
+
+  .brg-search-input {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .brg-select {
+    width: 100%;
+  }
+
+  .brg-filter-pills {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .brg-modal-grid-5 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .brg-stok-check-grid,
+  .brg-stok-filter-grid,
+  .brg-modal-grid-2,
+  .brg-modal-grid-2-equal,
+  .brg-modal-grid-1-2,
+  .brg-modal-grid-5 {
+    grid-template-columns: 1fr;
+  }
+
+  .brg-header-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

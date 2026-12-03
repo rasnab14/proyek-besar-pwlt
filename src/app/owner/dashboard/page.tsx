@@ -740,17 +740,7 @@ export default function OwnerDashboardPage() {
               </button>
             </div>
             <div className="modal-body">
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "1fr 1fr",
-                  gap: "12px",
-                  padding: "16px",
-                  background: "#f8fafc",
-                  border: "1px solid #e2e8f0",
-                  borderRadius: "12px",
-                }}
-              >
+              <div className="owner-modal-stat-grid">
                 <div>
                   <div style={{ fontSize: "12px", color: "#64748b" }}>TOTAL PENDAPATAN (NOV)</div>
                   <div style={{ fontSize: "20px", fontWeight: 800, color: "#0ea5e9" }}>
@@ -763,7 +753,7 @@ export default function OwnerDashboardPage() {
                     Rp 4.860.000
                   </div>
                 </div>
-                <div style={{ gridColumn: "span 2", paddingTop: "8px", borderTop: "1px dashed #cbd5e1" }}>
+                <div className="owner-modal-stat-span2">
                   <div style={{ fontSize: "12px", color: "#64748b" }}>LABA BERSIH BERJALAN</div>
                   <div style={{ fontSize: "22px", fontWeight: 800, color: "#16a34a" }}>
                     Rp 14.320.000 (Margin 74.6%)

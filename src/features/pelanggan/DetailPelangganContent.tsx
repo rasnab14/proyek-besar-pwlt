@@ -112,7 +112,7 @@ export function DetailPelangganContent({ id, role }: DetailPelangganContentProps
         </div>
 
         {/* Profil Pelanggan Card */}
-        <div className="brg-card" style={{ width: "100%", padding: "26px 30px" }}>
+        <div className="brg-card brg-card-pad-responsive" style={{ width: "100%" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "18px", marginBottom: "24px", flexWrap: "wrap" }}>
             <div
               style={{

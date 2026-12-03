@@ -530,7 +530,7 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
             </div>
 
             {/* Judul & Detail Spesifikasi */}
-            <div style={{ flex: 1, minWidth: "280px" }}>
+            <div style={{ flex: "1 1 240px", minWidth: 0 }}>
               <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
                 <h2 style={{ fontSize: "16px", fontWeight: 700, color: "#0F172A", margin: 0 }}>
                   {varNameDisplay}
@@ -735,7 +735,7 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
             }}
           >
             {/* Search Input */}
-            <div style={{ position: "relative", minWidth: "220px", flex: "1 1 240px" }}>
+            <div style={{ position: "relative", minWidth: 0, flex: "1 1 200px", width: "100%" }}>
               <input
                 type="text"
                 placeholder="Cari kode unit, mis. JKT012..."
@@ -1190,8 +1190,8 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
               </button>
             </div>
 
-            <div style={{ padding: "24px", display: "flex", flexDirection: "column", gap: "16px" }}>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "14px" }}>
+            <div style={{ padding: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div className="brg-modal-grid-2-equal">
                 <div>
                   <span style={{ fontSize: "11px", color: "#64748B", display: "block", marginBottom: "2px" }}>
                     PRODUK & VARIASI

@@ -258,7 +258,7 @@ export function FormBarangModal({
 
   return (
     <div className="tx-modal-overlay">
-      <div className="tx-modal-card" style={{ maxWidth: "780px", width: "95%", maxHeight: "90vh", overflowY: "auto", padding: "24px 28px" }}>
+      <div className="tx-modal-container" style={{ maxWidth: "780px", width: "95%", maxHeight: "90vh", overflowY: "auto", padding: "24px 28px" }}>
         {/* Header Breadcrumb & Judul Sesuai Gambar */}
         <div style={{ marginBottom: "16px" }}>
           <span className="brg-badge" style={{ marginBottom: "6px" }}>
@@ -424,7 +424,7 @@ export function FormBarangModal({
             </h3>
 
             {/* Row 1: Nama Produk & Kode Produk */}
-            <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: "14px", marginBottom: "14px" }}>
+            <div className="brg-modal-grid-2">
               <div>
                 <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#334155", marginBottom: "5px" }}>
                   Nama produk
@@ -461,7 +461,7 @@ export function FormBarangModal({
             </div>
 
             {/* Row 2: Kategori & Informasi Spesifikasi */}
-            <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: "14px", marginBottom: "14px" }}>
+            <div className="brg-modal-grid-2">
               <div>
                 <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#334155", marginBottom: "5px" }}>
                   Kategori
@@ -790,7 +790,7 @@ export function FormBarangModal({
                         )}
                       </div>
 
-                      <div style={{ display: "grid", gridTemplateColumns: "2fr 1.3fr 1fr 1fr 1fr", gap: "10px", alignItems: "flex-end" }}>
+                      <div className="brg-modal-grid-5">
                         <div>
                           <label style={{ display: "block", fontSize: "11px", color: "#64748B", marginBottom: "4px" }}>
                             Spesifikasi variasi

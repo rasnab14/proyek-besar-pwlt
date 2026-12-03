@@ -315,16 +315,18 @@ export function BookingDetailModal({
                   style={{
                     display: "flex",
                     justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: "8px",
                     paddingBottom: i !== booking.riwayat.length - 1 ? "8px" : "0",
                     borderBottom:
                       i !== booking.riwayat.length - 1 ? "1px solid var(--n200)" : "none",
                   }}
                 >
-                  <div>
+                  <div style={{ minWidth: 0, flex: "1 1 180px" }}>
                     <span style={{ fontWeight: 600, color: "var(--k)" }}>{log.aksi}</span>
                     {log.catatan && <div style={{ color: "var(--n600)" }}>{log.catatan}</div>}
                   </div>
-                  <div style={{ textAlign: "right", color: "var(--n600)", minWidth: "140px" }}>
+                  <div style={{ textAlign: "right", color: "var(--n600)" }}>
                     <div>{log.waktu}</div>
                     <div style={{ fontSize: "11px" }}>oleh {log.user}</div>
                   </div>

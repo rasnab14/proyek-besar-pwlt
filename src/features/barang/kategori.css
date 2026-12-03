@@ -1,0 +1,420 @@
+/* ==========================================================================
+   Data Barang — Kategori Barang (Admin & Owner)
+   Menggunakan design tokens :root dari src/styles/app.css (0 !important)
+   ========================================================================== */
+
+.kat-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+
+.kat-head-left {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kat-breadcrumb {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 4px 10px;
+  border-radius: var(--r-pill);
+  background: var(--acc-s);
+  color: var(--acc-t);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.kat-title {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--k);
+  line-height: 1.2;
+}
+
+.kat-sub {
+  margin: 0;
+  font-size: 13px;
+  color: var(--n600);
+}
+
+.kat-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  border-radius: var(--r-lg);
+  background: var(--st-ok-bg);
+  border: 1px solid #bbf7d0;
+  color: var(--st-ok-t);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.kat-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.kat-banner-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+}
+
+.kat-banner-close:hover {
+  background: rgba(22, 101, 52, 0.08);
+}
+
+/* ─── Card & Table ─── */
+.kat-card {
+  background: var(--w);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  box-shadow: var(--sh);
+  overflow: hidden;
+}
+
+.kat-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+.kat-search {
+  width: 280px;
+  max-width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--n200);
+  border-radius: var(--r-md);
+  background: var(--w);
+  color: var(--k);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+
+.kat-search:focus {
+  border-color: var(--acc);
+  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.14);
+}
+
+.kat-meta {
+  font-size: 12px;
+  color: var(--n600);
+  white-space: nowrap;
+}
+
+.kat-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.kat-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 640px;
+}
+
+.kat-table thead th {
+  padding: 11px 20px;
+  background: var(--n50);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--n600);
+}
+
+.kat-table tbody tr {
+  border-bottom: 1px solid var(--line);
+  transition: background-color 0.12s ease;
+}
+
+.kat-table tbody tr:last-child {
+  border-bottom: none;
+}
+
+.kat-table tbody tr:hover {
+  background: #fafafa;
+}
+
+.kat-table tbody td {
+  padding: 14px 20px;
+  vertical-align: middle;
+  font-size: 13px;
+  color: var(--k);
+}
+
+.kat-name {
+  font-weight: 700;
+  color: var(--k);
+}
+
+.kat-desc {
+  color: var(--n600);
+  line-height: 1.45;
+}
+
+.kat-count-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--r-pill);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.kat-count-pill.is-used {
+  background: var(--acc-s);
+  color: var(--acc-t);
+}
+
+.kat-count-pill.is-empty {
+  background: var(--n100);
+  color: var(--n600);
+}
+
+.kat-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: currentColor;
+}
+
+.kat-actions-cell {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.kat-actions-group {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.kat-empty {
+  padding: 42px 20px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--n600);
+}
+
+.kat-empty h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--k);
+}
+
+.kat-empty p {
+  margin: 0;
+  font-size: 13px;
+}
+
+/* ─── Solid White Modals ─── */
+.kat-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(13, 17, 23, 0.56);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.kat-modal {
+  width: 100%;
+  max-width: 480px;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--w);
+  border: 1px solid var(--line);
+  border-radius: var(--r-modal);
+  box-shadow: var(--sh-modal);
+  overflow: hidden;
+}
+
+.kat-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--line);
+}
+
+.kat-modal-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--k);
+}
+
+.kat-modal-sub {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--n600);
+}
+
+.kat-modal-body {
+  padding: 20px 22px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.kat-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 22px;
+  border-top: 1px solid var(--line);
+  background: var(--n50);
+}
+
+.kat-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kat-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--k);
+}
+
+.kat-req {
+  color: var(--st-er);
+}
+
+.kat-input {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--n200);
+  border-radius: var(--r-md);
+  background: var(--w);
+  color: var(--k);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+
+.kat-textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 10px 12px;
+  border: 1px solid var(--n200);
+  border-radius: var(--r-md);
+  background: var(--w);
+  color: var(--k);
+  font-size: 13px;
+  font-family: inherit;
+  resize: vertical;
+  outline: none;
+  transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+
+.kat-input:focus,
+.kat-textarea:focus {
+  border-color: var(--acc);
+  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.14);
+}
+
+.kat-alert-er {
+  padding: 10px 14px;
+  border-radius: var(--r-md);
+  background: var(--st-er-bg);
+  border: 1px solid #fecaca;
+  color: var(--st-er-t);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.kat-alert-wn {
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--st-wn-bg);
+  border: 1px solid #fde68a;
+  color: var(--st-wn-t);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.kat-confirm-text {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--n800);
+  line-height: 1.55;
+}
+
+/* ─── Responsive ─── */
+@media (max-width: 640px) {
+  .kat-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .kat-toolbar {
+    padding: 14px 16px;
+  }
+
+  .kat-search {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .kat-modal-overlay {
+    padding: 10px;
+  }
+
+  .kat-modal-head,
+  .kat-modal-body,
+  .kat-modal-foot {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .kat-modal-foot {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+}

@@ -145,7 +145,7 @@ export function SelectBookingModal({ isOpen, onClose, onSuccess }: SelectBooking
                       gap: "10px",
                     }}
                   >
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", fontSize: "12.5px" }}>
+                    <div className="tx-modal-grid-2" style={{ gap: "8px", fontSize: "12.5px" }}>
                       <div>
                         <span style={{ color: "#64748B", display: "block" }}>Pelanggan:</span>
                         <strong style={{ color: "#0F172A" }}>{selectedBooking.pelanggan.nama}</strong> ({selectedBooking.pelanggan.telepon})

@@ -53,10 +53,8 @@ export function PrintReceiptJualModal({
 
         {/* Content: 2 Kolom (Pengaturan & Preview Struk) */}
         <div
+          className="tx-modal-grid-2-split"
           style={{
-            display: "grid",
-            gridTemplateColumns: "1.1fr 1fr",
-            gap: "20px",
             padding: "20px 24px",
             maxHeight: "75vh",
             overflowY: "auto",
@@ -67,7 +65,7 @@ export function PrintReceiptJualModal({
             {/* Pilihan Ukuran Kertas */}
             <div>
               <label className="bc-form-label">Ukuran Kertas</label>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "8px" }}>
+              <div className="tx-modal-grid-3">
                 {(["58mm", "80mm", "A4"] as const).map((sz) => (
                   <button
                     key={sz}

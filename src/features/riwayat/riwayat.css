@@ -478,6 +478,22 @@
   .rwy-select,
   .rwy-input {
     max-width: none;
+    min-width: 0;
     width: 100%;
+  }
+
+  .rwy-modal-diff-wrap {
+    overflow-x: auto;
+  }
+
+  .rwy-modal-backdrop {
+    padding: 10px;
+  }
+
+  .rwy-modal-header,
+  .rwy-modal-body,
+  .rwy-modal-footer {
+    padding-left: 16px;
+    padding-right: 16px;
   }
 }

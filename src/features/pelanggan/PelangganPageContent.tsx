@@ -67,7 +67,7 @@ export function PelangganPageContent({ role }: PelangganPageContentProps) {
         </div>
 
         {/* Card Tabel Data Pelanggan */}
-        <div className="brg-card" style={{ width: "100%", padding: "24px 28px" }}>
+        <div className="brg-card brg-card-pad-responsive" style={{ width: "100%" }}>
           {/* Input Pencarian */}
           <div style={{ marginBottom: "20px" }}>
             <input
@@ -94,7 +94,7 @@ export function PelangganPageContent({ role }: PelangganPageContentProps) {
 
           {/* Tabel Pelanggan */}
           <div style={{ overflowX: "auto", border: "1.5px solid #E2E8F0", borderRadius: "10px" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
+            <table style={{ width: "100%", minWidth: "620px", borderCollapse: "collapse", fontSize: "13px" }}>
               <thead>
                 <tr
                   style={{

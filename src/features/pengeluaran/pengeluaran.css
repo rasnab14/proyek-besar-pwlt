@@ -824,6 +824,22 @@
 
   .pgl-search-input {
     max-width: none;
+    min-width: 0;
+    width: 100%;
+  }
+
+  .pgl-date-group {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .pgl-date-group .pgl-input-date {
+    flex: 1 1 130px;
+    min-width: 0;
+  }
+
+  .pgl-modal-overlay {
+    padding: 10px;
   }
 
   .pgl-toast {

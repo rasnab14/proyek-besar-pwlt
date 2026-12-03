@@ -247,11 +247,8 @@ export function DirectRentalModal({ isOpen, onClose, onSuccess }: DirectRentalMo
         <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", flex: 1, overflow: "hidden" }}>
           {/* Main Body - Split 2 Kolom */}
           <div
-            className="tx-modal-body"
+            className="tx-modal-body tx-modal-grid-2-split"
             style={{
-              display: "grid",
-              gridTemplateColumns: "1.1fr 1fr",
-              gap: "20px",
               padding: "18px 22px",
               overflowY: "auto",
               flex: 1,
@@ -264,7 +261,7 @@ export function DirectRentalModal({ isOpen, onClose, onSuccess }: DirectRentalMo
                 <span style={{ fontSize: "12px", fontWeight: 700, color: "#0F172A", textTransform: "uppercase", letterSpacing: "0.04em", display: "block", marginBottom: "10px" }}>
                   1. Data Pelanggan Walk-In
                 </span>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+                <div className="tx-modal-grid-2" style={{ gap: "10px" }}>
                   <div>
                     <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#334155", marginBottom: "4px" }}>
                       Nama Lengkap <span style={{ color: "#DC2626" }}>*</span>
@@ -314,7 +311,7 @@ export function DirectRentalModal({ isOpen, onClose, onSuccess }: DirectRentalMo
                 <span style={{ fontSize: "12px", fontWeight: 700, color: "#0F172A", textTransform: "uppercase", letterSpacing: "0.04em", display: "block", marginBottom: "10px" }}>
                   2. Periode Sewa Langsung
                 </span>
-                <div style={{ display: "grid", gridTemplateColumns: "1.1fr 0.9fr 1.3fr", gap: "10px", alignItems: "end" }}>
+                <div className="tx-modal-grid-dates">
                   <div>
                     <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#334155", marginBottom: "4px" }}>
                       Mulai Sewa

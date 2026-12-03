@@ -242,3 +242,13 @@
     text-align: left;
   }
 }
+
+@media (max-width: 479px) {
+  .ret-modal-header {
+    padding: 16px 16px 12px;
+  }
+
+  .ret-modal-body {
+    padding: 14px 16px 16px;
+  }
+}

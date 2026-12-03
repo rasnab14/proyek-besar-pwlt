@@ -90,7 +90,7 @@ export function SewaDetailModal({
           )}
 
           {/* Customer & Period Grid */}
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", fontSize: "13px" }}>
+          <div className="tx-modal-grid-2" style={{ fontSize: "13px" }}>
             <div style={{ background: "#FFFFFF", border: "1px solid #E2E8F0", padding: "12px", borderRadius: "8px" }}>
               <span style={{ fontSize: "11.5px", color: "#64748B", fontWeight: 600 }}>INFORMASI PELANGGAN</span>
               <div style={{ marginTop: "6px", fontWeight: 700, color: "#0F172A" }}>{record.pelanggan.nama}</div>

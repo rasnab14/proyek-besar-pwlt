@@ -48,7 +48,7 @@ export function JualDetailModal({
         {/* Content */}
         <div style={{ padding: "18px 24px", display: "flex", flexDirection: "column", gap: "16px", maxHeight: "75vh", overflowY: "auto" }}>
           {/* Info Pelanggan & Status */}
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", background: "#F8FAFC", padding: "12px", borderRadius: "8px", border: "1px solid #E2E8F0", fontSize: "12.5px" }}>
+          <div className="tx-modal-grid-2" style={{ gap: "10px", background: "#F8FAFC", padding: "12px", borderRadius: "8px", border: "1px solid #E2E8F0", fontSize: "12.5px" }}>
             <div>
               <span style={{ color: "#64748B", display: "block" }}>Pelanggan:</span>
               <span style={{ fontWeight: 700, color: "#0F172A" }}>

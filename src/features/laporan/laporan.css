@@ -1096,12 +1096,59 @@
     grid-template-columns: 1fr;
   }
 
+  .lp-kpi-value {
+    font-size: clamp(18px, 5.5vw, 22px);
+    overflow-wrap: anywhere;
+  }
+
   .lp-head-actions {
     width: 100%;
   }
 
-  .lp-search {
+  .lp-head-actions > .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .lp-period-ctrl {
     width: 100%;
+  }
+
+  .lp-period-nav {
+    width: 100%;
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .lp-month-select,
+  .lp-date-input {
+    flex: 1 1 0%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .lp-search,
+  .lp-search-wide,
+  .lp-select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .lp-filter-card,
+  .lp-detail-toolbar,
+  .lp-table-foot {
+    padding: 14px;
+  }
+
+  .lp-modal-overlay {
+    padding: 10px;
+  }
+
+  .lp-modal-head,
+  .lp-modal-body,
+  .lp-modal-foot {
+    padding-left: 16px;
+    padding-right: 16px;
   }
 
   .lp-modal-foot {
