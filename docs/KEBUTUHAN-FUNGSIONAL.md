@@ -545,13 +545,14 @@ L. Pengelolaan Laporan
 9.	Sistem menampilkan status pembayaran transaksi penyewaan, meliputi belum dibayar, belum lunas, dan lunas.
 10.	Sistem menampilkan informasi keterlambatan pengembalian barang berdasarkan transaksi penyewaan.
 11.	Sistem menampilkan rekapitulasi penerimaan tambahan dari denda keterlambatan, kerusakan, dan kehilangan barang secara terpisah dari pendapatan penyewaan.
-12.	Sistem menyediakan pencarian dan penyaringan laporan berdasarkan periode, pelanggan, barang, dan status transaksi.
-13.	Sistem menyediakan fitur pencetakan dan pengunduhan laporan penyewaan.
-14.	Sistem membatasi akses Laporan Penyewaan sesuai dengan hak akses pengguna yang ditetapkan.
+12.	Sistem menyediakan pencarian dan penyaringan Laporan Penyewaan berdasarkan periode (Harian/Bulanan), pelanggan, barang, maupun status transaksi (Lunas, Belum lunas, Belum dibayar, dan Terlambat).
+13.	Sistem menyediakan halaman Detail Laporan Penyewaan (`/owner/laporan/detail?jenis=penyewaan`) serta fitur pencetakan (`Cetak`) dan pengunduhan (`Unduh` PDF/Excel/CSV) pada ringkasan maupun detail laporan penyewaan.
+14.	Sistem membatasi akses Laporan Penyewaan kepada Owner serta Admin aktif yang diberikan Hak Akses Khusus Laporan Penyewaan.
 15.	Sistem menampilkan daftar Paket Penyewaan yang pernah disewa berdasarkan periode tertentu.
 16.	Sistem menampilkan Paket Penyewaan yang paling sering disewa.
 17.	Sistem menampilkan jumlah penyewaan dan pendapatan berdasarkan masing-masing Paket Penyewaan.
 18.	Sistem tidak memperhitungkan booking yang Dibatalkan sebagai transaksi penyewaan aktif maupun pendapatan sewa yang terealisasi, namun menyajikan tab dan bagian khusus 'Riwayat Booking Dibatalkan' pada Laporan Penyewaan Owner (`/owner/laporan/penyewaan`) yang memuat data kode booking, nama dan kontak pelanggan, tanggal pembatalan, alasan pembatalan wajib, pelaku pembatalan, serta rekapitulasi dana DP hangus untuk keperluan audit trail, analisis konversi, dan pemantauan performa operasional.
+19.	Sistem mengintegrasikan Laporan Penyewaan secara langsung (*single source of truth*) dengan modul operasional Admin pada Transaksi Penyewaan, Booking, dan Pengembalian (termasuk perhitungan keterlambatan real-time dan biaya tambahan denda/kerusakan/kehilangan).
 
 3) Laporan Penjualan
 1.	Sistem menampilkan rekapitulasi transaksi penjualan berdasarkan periode tertentu.

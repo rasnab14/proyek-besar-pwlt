@@ -943,13 +943,19 @@ Dibuka dari: Dashboard Owner (“Lihat laporan”); Detail Laporan Keuangan (“
 
 #### Laporan Penyewaan  `LapSewa` → `/owner/laporan/penyewaan`
 
-*Komponen di dalamnya: `LaporanAksi`, `PeriodeFilter` (§5).*
+*Komponen di dalamnya: `PeriodeFilter`, `CetakLaporanModal`, `UnduhLaporanModal`.*
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Header halaman / isi | **Detail laporan** | Detail Laporan → `/owner/laporan/detail` |
+| Header halaman | **Detail laporan** | Detail Laporan Penyewaan → `/owner/laporan/detail?jenis=penyewaan&mode=...&periode=...` |
+| Header halaman | **Cetak** / **Unduh** | Modal pengaturan cetak & unduh laporan penyewaan (PDF, Excel, CSV) |
+| Kartu filter | **PeriodeFilter**, **Pelanggan atau barang**, **Semua status** | Menyaring periode (`Harian`/`Bulanan`), pencarian, dan status (`Lunas`, `Belum lunas`, `Belum dibayar`, `Terlambat`) |
+| Tab bagian bawah | **Status pembayaran & keterlambatan** / **Riwayat Booking Dibatalkan** | Beralih antara daftar transaksi sewa dan audit booking batal beserta DP hangus |
+| Baris tabel | **Kode transaksi / kode booking** | Owner · Transaksi Penyewaan (`/owner/transaksi/sewa`) atau Booking (`/owner/booking`) |
 
-Dibuka dari: sidebar.
+- Menampilkan 4 KPI sewa, peringkat **Frekuensi penyewaan per barang**, peringkat **Paket Penyewaan**, serta tabel status & keterlambatan yang terintegrasi langsung dengan modul Admin.
+
+Dibuka dari: sidebar; Detail Laporan Penyewaan (“Kembali”).
 
 #### Laporan Penjualan  `LapJual` → `/owner/laporan/penjualan`
 
@@ -983,19 +989,19 @@ Dibuka dari: sidebar.
 
 #### Detail Laporan  `DetailLaporan` → `/owner/laporan/detail`
 
-*Komponen di dalamnya: `PeriodeFilter`, `CetakLaporanModal`, `UnduhLaporanModal`.*
+*Komponen di dalamnya: `DetailLaporanRouter`, `PeriodeFilter`, `CetakLaporanModal`, `UnduhLaporanModal`.*
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Header halaman | **Kembali** | Laporan Keuangan → `/owner/laporan/keuangan?mode=...&periode=...` |
+| Header halaman | **Kembali** | Kembali ke laporan asal (`/owner/laporan/keuangan` atau `/owner/laporan/penyewaan?mode=...&periode=...`) |
 | Header halaman | **Cetak** / **Unduh** | Modal pengaturan cetak & unduh untuk baris rincian tersaring |
-| Filter bar | **PeriodeFilter**, **Semua jenis**, **Cari kode atau keterangan** | Menyaring rincian baris (`Sewa`, `Jual`, `Tambahan`, `Pengeluaran`) |
+| Filter bar | **PeriodeFilter**, dropdown jenis/status, **Cari kode atau keterangan** | Menyaring rincian baris sesuai jenis laporan (`keuangan` atau `penyewaan`) |
 | Baris tabel | **Kode** (mis. `TJ-0127`, `TS-0412`, `BK-0239`) | Halaman modul sumber Owner terkait (`/owner/transaksi/*`, `/owner/booking`, `/owner/pengembalian`) |
 | Footer tabel | **Sebelumnya** / **Berikutnya** | Paginasi rincian baris |
 
-- Menampilkan tabel `TANGGAL`, `KODE`, `JENIS`, `KETERANGAN`, `TAGIHAN`, `DITERIMA`, `KELUAR` beserta ringkasan total baris tersaring.
+- Menampilkan rincian tabel lengkap pembentuk angka beserta ringkasan total baris tersaring sesuai parameter `?jenis=keuangan` (default) atau `?jenis=penyewaan`.
 
-Dibuka dari: Laporan Keuangan (“Detail laporan”).
+Dibuka dari: Laporan Keuangan (“Detail laporan”); Laporan Penyewaan (“Detail laporan”).
 
 #### Owner · Riwayat Aktivitas  `OwRiwayat` → `/owner/riwayat`
 

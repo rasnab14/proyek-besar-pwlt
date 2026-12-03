@@ -15,21 +15,29 @@ import {
 
 interface UnduhLaporanModalProps {
   isOpen: boolean;
+  modalTitle?: string;
   slugPrefix: string;
   periodeValue: string;
   periodeLabel: string;
-  ringkasan: RingkasanLaporanKeuangan;
-  rows: BarisDetailKeuangan[];
+  ringkasan?: RingkasanLaporanKeuangan;
+  rows?: BarisDetailKeuangan[];
+  rowCount?: number;
+  buildCsv?: () => string;
+  buildExcel?: (includeSummary: boolean) => string;
   onClose: () => void;
   onDownloaded?: (message: string) => void;
 }
 
 function UnduhLaporanInner({
+  modalTitle = "Unduh Laporan Keuangan",
   slugPrefix,
   periodeValue,
   periodeLabel,
   ringkasan,
-  rows,
+  rows = [],
+  rowCount,
+  buildCsv,
+  buildExcel,
   onClose,
   onDownloaded,
 }: Omit<UnduhLaporanModalProps, "isOpen">) {
@@ -51,25 +59,26 @@ function UnduhLaporanInner({
     }
   };
 
+  const totalBaris = rowCount ?? rows.length;
   const ext = format === "excel" ? "xls" : format;
   const previewFilename = `${slugPrefix}-${periodeValue}.${ext}`;
 
   const handleDownload = () => {
     if (format === "csv") {
-      const csv = buildKeuanganCsv(rows);
+      const csv = buildCsv ? buildCsv() : buildKeuanganCsv(rows);
       downloadFileContent(csv, previewFilename, "text/csv;charset=utf-8;");
-      onDownloaded?.(`Berkas "${previewFilename}" (${rows.length} baris) berhasil diunduh.`);
+      onDownloaded?.(`Berkas "${previewFilename}" (${totalBaris} baris) berhasil diunduh.`);
       onClose();
       return;
     }
 
     if (format === "excel") {
-      const html = buildKeuanganExcelHtml(
-        ringkasan,
-        rows,
-        periodeLabel,
-        isi === "ringkasan_rincian"
-      );
+      const includeSummary = isi === "ringkasan_rincian";
+      const html = buildExcel
+        ? buildExcel(includeSummary)
+        : ringkasan
+          ? buildKeuanganExcelHtml(ringkasan, rows, periodeLabel, includeSummary)
+          : "";
       downloadFileContent(html, previewFilename, "application/vnd.ms-excel;charset=utf-8;");
       onDownloaded?.(`Berkas Excel "${previewFilename}" berhasil diunduh.`);
       onClose();
@@ -95,7 +104,7 @@ function UnduhLaporanInner({
         <div className="lp-modal-head">
           <div>
             <h2 id="lp-unduh-title" className="lp-modal-title">
-              Unduh Laporan Keuangan
+              {modalTitle}
             </h2>
             <p className="lp-modal-sub">
               Simpan laporan periode {periodeLabel} sebagai berkas di perangkat.
@@ -131,7 +140,11 @@ function UnduhLaporanInner({
 
           <div className="lp-field-group">
             <span className="lp-label">Isi berkas</span>
-            <label className={`lp-radio-card ${isi === "ringkasan_rincian" ? "is-checked" : ""} ${format === "csv" ? "is-disabled" : ""}`}>
+            <label
+              className={`lp-radio-card ${isi === "ringkasan_rincian" ? "is-checked" : ""} ${
+                format === "csv" ? "is-disabled" : ""
+              }`}
+            >
               <input
                 type="radio"
                 name="lp-unduh-isi"
@@ -141,7 +154,7 @@ function UnduhLaporanInner({
               />
               <div>
                 <strong>Ringkasan dan rincian</strong>
-                <span>Mencakup rekap pendapatan, tambahan, pengeluaran, dan tabel rincian.</span>
+                <span>Mencakup rekap angka utama beserta tabel rincian transaksi.</span>
               </div>
             </label>
 
@@ -153,7 +166,7 @@ function UnduhLaporanInner({
                 onChange={() => setIsi("rincian_saja")}
               />
               <div>
-                <strong>Rincian saja ({rows.length} baris)</strong>
+                <strong>Rincian saja ({totalBaris} baris)</strong>
                 <span>Hanya tabel transaksi pembentuk angka untuk analisis di spreadsheet.</span>
               </div>
             </label>
@@ -192,11 +205,15 @@ export default function UnduhLaporanModal(props: UnduhLaporanModalProps) {
   return (
     <UnduhLaporanInner
       key={`${props.slugPrefix}-${props.periodeValue}`}
+      modalTitle={props.modalTitle}
       slugPrefix={props.slugPrefix}
       periodeValue={props.periodeValue}
       periodeLabel={props.periodeLabel}
       ringkasan={props.ringkasan}
       rows={props.rows}
+      rowCount={props.rowCount}
+      buildCsv={props.buildCsv}
+      buildExcel={props.buildExcel}
       onClose={props.onClose}
       onDownloaded={props.onDownloaded}
     />

@@ -63,3 +63,75 @@ export interface CetakOptions {
 
 export type UnduhFormat = "pdf" | "excel" | "csv";
 export type UnduhIsi = "ringkasan_rincian" | "rincian_saja";
+
+// ─── Laporan Penyewaan ───
+
+export type StatusBayarLaporanSewa = "lunas" | "belum_lunas" | "belum_dibayar";
+export type FilterStatusLaporanSewa = "semua" | StatusBayarLaporanSewa | "terlambat";
+
+export interface FrekuensiBarangSewaItem {
+  nama: string;
+  kategori: string;
+  kaliDisewa: number;
+  totalUnit: number;
+  pendapatan: number;
+}
+
+export interface FrekuensiPaketSewaItem {
+  nama: string;
+  kaliDisewa: number;
+  pendapatan: number;
+}
+
+export interface BarisLaporanPenyewaan {
+  id: string;
+  kode: string;
+  tanggalMulaiIso: string;
+  tanggalMulaiDisplay: string;
+  tanggalSelesaiDisplay: string;
+  durasiHari: number;
+  pelangganNama: string;
+  pelangganTelepon: string;
+  ringkasanBarang: string;
+  totalItem: number;
+  nilaiSewa: number;
+  diterima: number;
+  sisaTagihan: number;
+  biayaTambahan: number;
+  biayaTambahanKet: string;
+  statusBayar: StatusBayarLaporanSewa;
+  statusPengambilan: string;
+  statusPengembalian: string;
+  hariTerlambat: number;
+  itemsNama: string[];
+}
+
+export interface BarisBookingDibatalkan {
+  id: string;
+  kode: string;
+  tanggalBatalIso: string;
+  tanggalBatalDisplay: string;
+  pelangganNama: string;
+  pelangganTelepon: string;
+  totalBiaya: number;
+  dpHangus: number;
+  alasanPembatalan: string;
+  userPembatalan: string;
+}
+
+export interface RingkasanLaporanPenyewaan {
+  jumlahTransaksi: number;
+  jumlahSelesai: number;
+  jumlahAktif: number;
+  pendapatanSewa: number;
+  totalBarangTersewa: number;
+  totalPenerimaanTambahan: number;
+  dendaKeterlambatan: number;
+  biayaKerusakan: number;
+  biayaKehilangan: number;
+  frekuensiBarang: FrekuensiBarangSewaItem[];
+  frekuensiPaket: FrekuensiPaketSewaItem[];
+  barisTransaksi: BarisLaporanPenyewaan[];
+  bookingDibatalkan: BarisBookingDibatalkan[];
+  totalDpHangusBatal: number;
+}

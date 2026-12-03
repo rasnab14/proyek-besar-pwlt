@@ -890,6 +890,90 @@
   margin-left: auto;
 }
 
+/* ─── Laporan Penyewaan Tambahan ─── */
+.lp-filter-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  background: var(--w);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  box-shadow: var(--sh);
+}
+
+.lp-search-wide {
+  width: 240px;
+}
+
+.lp-table-compact {
+  min-width: 420px;
+}
+
+.lp-tab-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lp-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--n600);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s var(--ease);
+}
+
+.lp-tab-btn:hover {
+  background: var(--n50);
+  color: var(--k);
+}
+
+.lp-tab-btn.is-active {
+  background: var(--n100);
+  border-color: var(--n200);
+  color: var(--k);
+}
+
+.lp-pill-lunas {
+  background: var(--st-ok-bg);
+  color: var(--st-ok-t);
+}
+
+.lp-pill-belum-lunas {
+  background: var(--st-wn-bg);
+  color: var(--st-wn-t);
+}
+
+.lp-pill-belum-bayar {
+  background: var(--st-er-bg);
+  color: var(--st-er-t);
+}
+
+.lp-pill-late {
+  background: var(--st-er-bg);
+  color: var(--st-er-t);
+}
+
+.lp-cancel-note {
+  padding: 11px 20px;
+  background: var(--acc-s);
+  border-bottom: 1px solid var(--sky2);
+  color: var(--acc-t);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
 /* ─── Responsive ─── */
 @media (max-width: 1024px) {
   .lp-kpi-grid {
