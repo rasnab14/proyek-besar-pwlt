@@ -959,13 +959,18 @@ Dibuka dari: sidebar; Detail Laporan Penyewaan (“Kembali”).
 
 #### Laporan Penjualan  `LapJual` → `/owner/laporan/penjualan`
 
-*Komponen di dalamnya: `LaporanAksi`, `PeriodeFilter` (§5).*
+*Komponen di dalamnya: `PeriodeFilter`, `CetakLaporanModal`, `UnduhLaporanModal`.*
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Header halaman / isi | **Detail laporan** | Detail Laporan → `/owner/laporan/detail` |
+| Header halaman | **Detail laporan** | Detail Laporan Penjualan → `/owner/laporan/detail?jenis=penjualan&mode=...&periode=...` |
+| Header halaman | **Cetak** / **Unduh** | Modal pengaturan cetak & unduh laporan penjualan (PDF, Excel, CSV) |
+| Kartu filter | **PeriodeFilter**, **Pelanggan atau produk**, **Semua metode** | Menyaring periode (`Harian`/`Bulanan`), pencarian, dan metode pembayaran (`Tunai`/`QRIS`/`Transfer`) |
+| Kartu Produk terjual | **Urutkan** (`jumlah terjual` / `nilai penjualan` / `nama produk`) | Mengurutkan tabel peringkat produk terjual |
 
-Dibuka dari: sidebar.
+- Menampilkan 3 KPI penjualan (`Total pendapatan penjualan`, `Jumlah transaksi`, `Produk terjual`), tabel peringkat **Produk terjual**, serta tabel **Riwayat penjualan per pelanggan** yang terintegrasi langsung dengan data Transaksi Penjualan Admin.
+
+Dibuka dari: sidebar; Detail Laporan Penjualan (“Kembali”).
 
 #### Laporan Stok  `LapStok` → `/owner/laporan/stok`
 
@@ -999,9 +1004,9 @@ Dibuka dari: sidebar.
 | Baris tabel | **Kode** (mis. `TJ-0127`, `TS-0412`, `BK-0239`) | Halaman modul sumber Owner terkait (`/owner/transaksi/*`, `/owner/booking`, `/owner/pengembalian`) |
 | Footer tabel | **Sebelumnya** / **Berikutnya** | Paginasi rincian baris |
 
-- Menampilkan rincian tabel lengkap pembentuk angka beserta ringkasan total baris tersaring sesuai parameter `?jenis=keuangan` (default) atau `?jenis=penyewaan`.
+- Menampilkan rincian tabel lengkap pembentuk angka beserta ringkasan total baris tersaring sesuai parameter `?jenis=keuangan` (default), `?jenis=penyewaan`, atau `?jenis=penjualan`.
 
-Dibuka dari: Laporan Keuangan (“Detail laporan”); Laporan Penyewaan (“Detail laporan”).
+Dibuka dari: Laporan Keuangan (“Detail laporan”); Laporan Penyewaan (“Detail laporan”); Laporan Penjualan (“Detail laporan”).
 
 #### Owner · Riwayat Aktivitas  `OwRiwayat` → `/owner/riwayat`
 

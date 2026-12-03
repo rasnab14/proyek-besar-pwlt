@@ -555,18 +555,15 @@ L. Pengelolaan Laporan
 19.	Sistem mengintegrasikan Laporan Penyewaan secara langsung (*single source of truth*) dengan modul operasional Admin pada Transaksi Penyewaan, Booking, dan Pengembalian (termasuk perhitungan keterlambatan real-time dan biaya tambahan denda/kerusakan/kehilangan).
 
 3) Laporan Penjualan
-1.	Sistem menampilkan rekapitulasi transaksi penjualan berdasarkan periode tertentu.
-2.	Sistem menampilkan jumlah produk yang terjual.
-3.	Sistem menampilkan produk yang paling banyak terjual.
-4.	Sistem menampilkan pendapatan dari transaksi penjualan.
-5.	Sistem menampilkan riwayat penjualan berdasarkan pelanggan dan produk.
-6.	Sistem menampilkan rincian jumlah transaksi penjualan berdasarkan periode tertentu.
-7.	Sistem menampilkan total pendapatan penjualan berdasarkan periode tertentu.
-8.	Sistem menampilkan rincian produk yang terjual beserta jumlah dan nilai penjualannya.
-9.	Sistem menyediakan pengurutan produk berdasarkan jumlah produk yang terjual.
-10.	Sistem menyediakan pencarian dan penyaringan laporan penjualan berdasarkan periode, pelanggan, dan produk.
-11.	Sistem menyediakan fitur pencetakan dan pengunduhan laporan penjualan.
-12.	Sistem membatasi akses Laporan Penjualan sesuai dengan hak akses pengguna yang ditetapkan.
+1.	Sistem menampilkan rekapitulasi jumlah transaksi penjualan serta total pendapatan penjualan (bersih dari transaksi yang dibatalkan) berdasarkan periode Harian atau Bulanan.
+2.	Sistem menampilkan jumlah total produk terjual (`pcs`) beserta penanda produk terlaris pada periode terpilih.
+3.	Sistem menampilkan rincian produk yang terjual (SKU, kategori, jumlah terjual, dan nilai penjualan) beserta peringkat produk terlaris.
+4.	Sistem menyediakan pengurutan daftar produk terjual berdasarkan jumlah terjual, nilai penjualan, maupun nama produk (A–Z).
+5.	Sistem menampilkan riwayat penjualan per pelanggan (daftar produk yang dibeli, jumlah transaksi, dan total nilai belanja).
+6.	Sistem menyediakan pencarian (pelanggan, kode transaksi, maupun nama/SKU produk) serta penyaringan berdasarkan periode (Harian/Bulanan) dan metode pembayaran (Tunai, QRIS, Transfer).
+7.	Sistem menyediakan halaman Detail Laporan Penjualan (`/owner/laporan/detail?jenis=penjualan`) melalui tombol `Detail laporan` beserta fitur pencetakan (`Cetak`) dan pengunduhan (`Unduh` PDF/Excel/CSV).
+8.	Sistem membatasi akses Laporan Penjualan kepada Owner serta Admin aktif yang diberikan Hak Akses Khusus Laporan Penjualan.
+9.	Sistem mengintegrasikan Laporan Penjualan secara langsung (*single source of truth*) dengan modul Transaksi Penjualan Admin (`jualStore`) sehingga setiap transaksi baru yang selesai dicatat kasir langsung memperbarui angka laporan tanpa input ulang.
 
 4) Laporan Stok
 1.	Sistem menampilkan jumlah keseluruhan stok barang.

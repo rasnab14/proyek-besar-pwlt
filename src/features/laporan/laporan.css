@@ -974,6 +974,26 @@
   line-height: 1.45;
 }
 
+/* ─── Laporan Penjualan Tambahan ─── */
+.lp-kpi-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.lp-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.lp-rank-col {
+  width: 52px;
+  color: var(--n600);
+  font-weight: 600;
+}
+
 /* ─── Responsive ─── */
 @media (max-width: 1024px) {
   .lp-kpi-grid {
@@ -982,6 +1002,7 @@
 }
 
 @media (max-width: 780px) {
+  .lp-kpi-grid-3,
   .lp-breakdown-grid,
   .lp-print-grid {
     grid-template-columns: 1fr;

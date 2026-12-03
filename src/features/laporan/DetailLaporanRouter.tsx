@@ -2,6 +2,7 @@
 
 import { useSearchParams } from "next/navigation";
 import DetailLaporanKeuanganContent from "./DetailLaporanKeuanganContent";
+import DetailLaporanPenjualanContent from "./DetailLaporanPenjualanContent";
 import DetailLaporanPenyewaanContent from "./DetailLaporanPenyewaanContent";
 
 export default function DetailLaporanRouter() {
@@ -10,6 +11,10 @@ export default function DetailLaporanRouter() {
 
   if (jenis === "penyewaan") {
     return <DetailLaporanPenyewaanContent />;
+  }
+
+  if (jenis === "penjualan") {
+    return <DetailLaporanPenjualanContent />;
   }
 
   return <DetailLaporanKeuanganContent />;
