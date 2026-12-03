@@ -135,3 +135,50 @@ export interface RingkasanLaporanPenyewaan {
   bookingDibatalkan: BarisBookingDibatalkan[];
   totalDpHangusBatal: number;
 }
+
+// ─── Laporan Penjualan ───
+
+export type SortProdukJual = "jumlah" | "nilai" | "nama";
+export type FilterMetodeJual = "semua" | "tunai" | "qris" | "transfer";
+
+export interface ProdukTerjualItem {
+  kode: string;
+  nama: string;
+  kategori: string;
+  jumlah: number;
+  nilaiPenjualan: number;
+}
+
+export interface RiwayatPelangganJualItem {
+  nama: string;
+  telepon: string;
+  produkRingkas: string;
+  jumlahTransaksi: number;
+  totalNilai: number;
+}
+
+export interface BarisDetailPenjualan {
+  id: string;
+  kode: string;
+  tanggalIso: string;
+  tanggalDisplay: string;
+  pelangganNama: string;
+  pelangganTelepon: string;
+  barangRingkasan: string;
+  totalQty: number;
+  metodeBayar: "tunai" | "qris" | "transfer";
+  diskon: number;
+  total: number;
+  kasir: string;
+}
+
+export interface RingkasanLaporanPenjualan {
+  totalPendapatan: number;
+  totalDiskon: number;
+  jumlahTransaksi: number;
+  totalProdukTerjual: number;
+  produkTerlarisNama: string;
+  produkTerjual: ProdukTerjualItem[];
+  riwayatPelanggan: RiwayatPelangganJualItem[];
+  barisTransaksi: BarisDetailPenjualan[];
+}
