@@ -614,32 +614,32 @@ N. Pengelolaan Pengguna dan Hak Akses
 1.	Sistem menyediakan menu Kelola Pengguna yang hanya dapat diakses oleh Owner.
 2.	Sistem menyediakan submenu Daftar Pengguna untuk melihat dan mengelola akun pengguna.
 3.	Sistem menyediakan fitur pembuatan akun Admin oleh Owner.
-4.	Sistem menyediakan fitur melihat, mengubah, menonaktifkan, dan mengelola akun pengguna sesuai kewenangan Owner.
-5.	Sistem menyediakan submenu Hak Akses untuk mengatur hak akses pengguna berdasarkan peran.
+4.	Sistem menyediakan fitur melihat, mengubah, menonaktifkan/mengaktifkan kembali, dan mengelola akun pengguna sesuai kewenangan Owner melalui modal form di halaman Daftar Pengguna.
+5.	Sistem menyediakan submenu Hak Akses (`/owner/hak-akses`) untuk mengatur matriks hak akses berdasarkan peran (Admin vs Owner) beserta daftar pengecualian (akses khusus pengguna) yang tersinkronisasi langsung dengan Daftar Pengguna.
 6.	Sistem membedakan hak akses Admin dan Owner terhadap menu dan fitur sistem.
-7.	Sistem membatasi akses terhadap Laporan dan pengelolaan pengguna sesuai kewenangan Owner.
-8.	Sistem menyediakan pengaturan hak akses khusus apabila diperlukan untuk pengguna tertentu, misalnya akses laporan keuangan bagi pegawai yang dipercaya perusahaan.
+7.	Sistem mengunci modul Kelola Pengguna dan Hak Akses secara eksklusif untuk Owner (tidak dapat diberikan kepada Admin melalui matriks peran maupun akses khusus), serta membatasi modul Laporan di level peran Admin sementara izin laporan tertentu dapat didelegasikan per pengguna aktif melalui Akses Khusus.
+8.	Sistem menyediakan pengaturan hak akses khusus apabila diperlukan untuk pengguna tertentu, misalnya akses laporan keuangan bagi pegawai yang dipercaya perusahaan (mencakup 6 izin khusus: Laporan Keuangan, Laporan Penyewaan, Laporan Penjualan, Laporan Stok, Laporan Pelanggan, dan Pembatalan Booking), di mana tombol pengaturan hak akses khusus pada daftar hanya aktif untuk akun Admin berstatus aktif.
 9.	Sistem tidak menyediakan akun khusus bagi staf persiapan dan staf pencucian karena perubahan kondisi barang dikoordinasikan kepada Admin untuk diperbarui di dalam sistem.
-10.	Sistem menyediakan informasi akun pengguna yang meliputi nama, nama pengguna, peran, dan status akun.
-11.	Sistem menyediakan fitur pencarian dan penyaringan akun pengguna berdasarkan nama, peran, dan status akun.
-12.	Sistem menyediakan fitur pengaturan ulang kata sandi akun pengguna oleh Owner apabila diperlukan.
+10.	Sistem menyediakan informasi akun pengguna yang meliputi nama lengkap, nama pengguna, peran, daftar hak akses khusus, status akun, informasi kontak opsional (email dan nomor WhatsApp), serta penanda wajib ganti password bila baru dibuat atau diatur ulang oleh Owner.
+11.	Sistem menyediakan fitur pencarian akun pengguna berdasarkan nama maupun nama pengguna (`username`), serta penyaringan berdasarkan peran (`Owner`/`Admin`) dan status akun (`Aktif`/`Nonaktif`).
+12.	Sistem menyediakan fitur pengaturan ulang kata sandi akun pengguna oleh Owner dengan opsi penanda wajib ganti password saat login berikutnya (`perlu_ganti_password`).
 13.	Sistem membatasi pengguna agar hanya dapat mengakses menu dan fitur sesuai hak akses yang diberikan.
-14.	Sistem mencatat riwayat perubahan akun dan hak akses pengguna, termasuk pengguna yang melakukan perubahan dan waktu perubahan.
-15.	Sistem menyediakan mekanisme penonaktifan akun agar pengguna yang sudah tidak memiliki kewenangan tidak dapat masuk ke dalam sistem.
-16.	Sistem menyediakan akun Owner awal yang dibuat melalui proses konfigurasi awal sistem dan dapat digunakan untuk mengelola akun pengguna lainnya.
+14.	Sistem mencatat riwayat perubahan akun dan hak akses pengguna, termasuk pengguna yang melakukan perubahan dan waktu perubahan, serta meneruskannya ke log Riwayat Aktivitas sistem.
+15.	Sistem menyediakan mekanisme penonaktifan akun agar pengguna yang sudah tidak memiliki kewenangan tidak dapat masuk ke dalam sistem, sekaligus melindungi akun Owner utama agar tidak dapat dinonaktifkan oleh kesalahan operasi.
+16.	Sistem menyediakan akun Owner awal yang dibuat melalui proses konfigurasi awal sistem dengan akses penuh bawaan untuk mengelola akun pengguna lainnya.
 17.	Sistem menyediakan dialog konfirmasi keluar akun (logout) saat pengguna menekan tombol Keluar baik pada kartu profil desktop sidebar yang diperluas, tombol ikon logout di bagian bawah sidebar mode kuncup/collapsed (lebar kompak 62px dengan pembatas garis), maupun navigasi mobile, untuk mencegah sesi berakhir secara tidak sengaja di tengah operasional kasir.
 
 O. Profil Akun
-1.	Sistem menyediakan menu Profil Akun bagi setiap pengguna yang telah login.
+1.	Sistem menyediakan menu Profil Akun bagi setiap pengguna yang telah login (`/admin/profil` untuk Admin dan `/owner/profil` untuk Owner).
 2.	Sistem menampilkan informasi akun pengguna yang sedang login.
-3.	Sistem menyediakan fitur mengubah informasi profil sesuai kebutuhan.
+3.	Sistem menyediakan fitur mengubah informasi profil secara fleksibel, meliputi foto profil (unggah/ganti/hapus foto JPG/PNG/WEBP atau pemilihan warna aksen avatar inisial), nama lengkap, nama pengguna, email (opsional), nomor WhatsApp/telepon (opsional), cabang/lokasi, serta catatan/bio singkat.
 4.	Sistem menyediakan fitur mengubah password akun.
-5.	Sistem memastikan setiap pengguna hanya dapat mengelola profil akunnya sendiri.
-6.	Sistem menampilkan informasi akun yang meliputi nama pengguna, nama lengkap, dan peran pengguna.
-7.	Sistem menyediakan fitur melihat password baru yang sedang dimasukkan untuk membantu pengguna memastikan ketepatan pengetikan.
-8.	Sistem mewajibkan pengguna memasukkan password lama sebelum melakukan perubahan password.
+5.	Sistem memastikan setiap pengguna hanya dapat mengelola profil akunnya sendiri (peran tetap read-only dan hanya dapat diubah oleh Owner melalui manajemen pengguna).
+6.	Sistem menampilkan informasi akun yang meliputi foto/avatar inisial, nama pengguna, nama lengkap, email, nomor WhatsApp/telepon, cabang, peran pengguna, serta ringkasan status akun dan waktu aktivitas keamanan terakhir (terakhir masuk, terakhir ubah profil, terakhir ubah password).
+7.	Sistem menyediakan fitur melihat password (lama, baru, dan konfirmasi) dengan tombol `Lihat`/`Sembunyi` serta indikator kekuatan password (Lemah, Sedang, Kuat) dan pencocokan konfirmasi untuk membantu pengguna memastikan ketepatan dan keamanan pengetikan.
+8.	Sistem mewajibkan pengguna memasukkan password lama sebelum melakukan perubahan password (minimal 8 karakter dan berbeda dari password lama).
 9.	Sistem menyediakan fitur konfirmasi password baru untuk memastikan kesesuaian password yang dimasukkan.
-10.	Sistem menampilkan informasi perubahan profil setelah berhasil disimpan.
+10.	Sistem menampilkan notifikasi perubahan profil/password setelah berhasil disimpan serta menyinkronkan foto profil, inisial, dan nama lengkap langsung ke kartu pengguna pada sidebar.
 
 P. Audit Hubungan Antar-Menu dan Matriks Sinkronisasi Admin-Owner
 

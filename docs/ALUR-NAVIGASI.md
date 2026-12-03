@@ -1023,49 +1023,49 @@ Dibuka dari: Owner · Riwayat Aktivitas (“Detail”).
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Header halaman / isi | **+ Tambah akun Admin** | Form Pengguna → `/owner/pengguna/form` |
-| Baris tabel | **Ubah** (per baris, mis. Pemilik, Admin, Sinta, Doni) | Form Pengguna → `/owner/pengguna/form` |
-| Baris tabel | **Hak akses** (per baris, mis. Admin, Sinta) | Form Hak Akses → `/owner/hak-akses/form` |
+| Header halaman / isi | **+ Tambah akun Admin** | Modal Form Pengguna (mode tambah Admin baru) di `/owner/pengguna` |
+| Baris tabel | **Ubah** (per baris, mis. Pemilik, Admin, Sinta, Doni) | Modal Form Pengguna (mode ubah identitas, status akun, & reset password) di `/owner/pengguna` |
+| Baris tabel (khusus Admin aktif) | **Hak akses** (mis. Admin Toko, Sinta Dewi) | Modal Hak Akses Khusus di `/owner/pengguna` |
 
-- **+ Tambah akun Admin** dan **Ubah** → Form Pengguna. **Hak akses** → modal Form Akses (akses khusus).
+- **+ Tambah akun Admin** dan **Ubah** membuka modal Form Pengguna langsung di atas halaman Daftar Pengguna (tanpa pindah halaman). **Hak akses** hanya tampil pada baris Admin berstatus Aktif dan membuka modal Hak Akses Khusus (6 izin: Laporan Keuangan, Penyewaan, Penjualan, Stok, Pelanggan, dan Pembatalan Booking). Akun Owner utama tidak dapat dinonaktifkan.
 
-Dibuka dari: Form Pengguna (“Batal”).
+#### Form Pengguna  `FormPenggunaModal` → Modal di `/owner/pengguna`
 
-#### Form Pengguna  `FormPengguna` → `/owner/pengguna/form`
-
+*Modal di atas **Daftar Pengguna** (`/owner/pengguna`).*
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Header halaman / isi | **Batal** | Daftar Pengguna → `/owner/pengguna` |
-| Header halaman / isi | **Simpan akun** | Daftar Pengguna → `/owner/pengguna` |
+| Header / footer modal | **Tutup** / **Batal** | Menutup modal kembali ke Daftar Pengguna → `/owner/pengguna` |
+| Footer modal | **Simpan akun** / **Simpan perubahan** | Menyimpan data ke daftar pengguna & menutup modal → `/owner/pengguna` |
+| Bagian atur ulang password (mode ubah) | **Reset password** → **Simpan password baru** | Menyimpan password sementara & menandai wajib ganti password di `/owner/pengguna` |
 
-Dibuka dari: Daftar Pengguna (“+ Tambah akun Admin”).
+Dibuka dari: Daftar Pengguna (“+ Tambah akun Admin” atau “Ubah”).
 
 #### Hak Akses  `HakAkses` → `/owner/hak-akses`
 
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Header halaman / isi | **+ Akses khusus pengguna** | Form Hak Akses → `/owner/hak-akses/form` |
-| Akses khusus pengguna | **Ubah** | Form Hak Akses → `/owner/hak-akses/form` |
+| Header halaman | **+ Akses khusus pengguna** | Modal Hak Akses Khusus (pilih Admin aktif) di `/owner/hak-akses` |
+| Header halaman | **Simpan perubahan** | Menyimpan perubahan matriks akses peran Admin & mencatat ke Riwayat Aktivitas |
+| Header kartu matriks | **Reset bawaan** | Mengembalikan matriks akses peran Admin ke konfigurasi bawaan |
+| Akses khusus pengguna | **Ubah** / **Cabut** | Modal Hak Akses Khusus untuk akun terkait atau mencabut izin khusus Admin |
+| Banner info bawah | **Lihat Riwayat Aktivitas** | Owner · Riwayat Aktivitas → `/owner/riwayat` |
 
-- Tabel hak akses per peran dan daftar akses khusus. **+ Akses khusus pengguna** dan **Ubah** → modal Form Akses.
+- Menampilkan **Matriks akses per peran** (Admin vs Owner, dengan modul Kelola Pengguna terkunci eksklusif Owner dan Laporan didelegasikan via Akses Khusus) serta daftar **Akses khusus pengguna** yang tersinkronisasi langsung dengan Daftar Pengguna (`/owner/pengguna`).
 
-Dibuka dari: Form Hak Akses (“Tutup”).
+#### Form Hak Akses  `HakAksesKhususModal` → Modal di `/owner/pengguna` & `/owner/hak-akses`
 
-#### Form Hak Akses  `FormAkses` → `/owner/hak-akses/form`
-
-*Modal di atas **Hak Akses** (`/owner/hak-akses`).*  
+*Modal di atas **Hak Akses** (`/owner/hak-akses`) atau **Daftar Pengguna** (`/owner/pengguna`).*  
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Header halaman / isi | **Tutup** | Hak Akses → `/owner/hak-akses` |
-| Header halaman / isi | **Batal** | Hak Akses → `/owner/hak-akses` |
-| Header halaman / isi | **Simpan akses** | Hak Akses → `/owner/hak-akses` |
+| Header / footer modal | **Tutup** / **Batal** | Menutup modal kembali ke halaman asal (`/owner/hak-akses` atau `/owner/pengguna`) |
+| Footer modal | **Simpan akses** | Menyimpan izin khusus pengguna & menutup modal |
 
-- Modal di atas Hak Akses. **Simpan akses**, **Batal**, dan **Tutup** kembali ke Hak Akses. Opsi "Kelola Pengguna dan Hak Akses" tidak dapat diberikan (catatan di modal).
+- Opsi "Kelola Pengguna dan Hak Akses" bersifat eksklusif Owner dan tidak dapat diberikan (catatan di modal).
 
-Dibuka dari: Hak Akses (“+ Akses khusus pengguna”); Daftar Pengguna (“Hak akses”).
+Dibuka dari: Hak Akses (“+ Akses khusus pengguna” / “Ubah”); Daftar Pengguna (“Hak akses”).
 
 #### Owner · Profil Akun  `OwProfil` → `/owner/profil`
 
