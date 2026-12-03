@@ -1,6 +1,8 @@
 // src/features/laporan/index.ts
 export { default as CetakLaporanModal } from "./CetakLaporanModal";
 export { default as DetailLaporanKeuanganContent } from "./DetailLaporanKeuanganContent";
+export { default as DetailLaporanPenyewaanContent } from "./DetailLaporanPenyewaanContent";
+export { default as DetailLaporanRouter } from "./DetailLaporanRouter";
 export {
   buildKeuanganCsv,
   buildKeuanganExcelHtml,
@@ -22,15 +24,28 @@ export {
   subscribeKeuanganSources,
 } from "./keuanganEngine";
 export { default as LaporanKeuanganContent } from "./LaporanKeuanganContent";
+export { default as LaporanPenyewaanContent } from "./LaporanPenyewaanContent";
+export {
+  buildLaporanPenyewaan,
+  buildPenyewaanCsv,
+  buildPenyewaanExcelHtml,
+} from "./penyewaanEngine";
 export { default as PeriodeFilter } from "./PeriodeFilter";
 export type {
+  BarisBookingDibatalkan,
   BarisDetailKeuangan,
+  BarisLaporanPenyewaan,
   CetakOptions,
+  FilterStatusLaporanSewa,
+  FrekuensiBarangSewaItem,
+  FrekuensiPaketSewaItem,
   JenisBarisKeuangan,
   PengeluaranPerKategoriItem,
   PeriodeMode,
   PeriodeState,
   RingkasanLaporanKeuangan,
+  RingkasanLaporanPenyewaan,
+  StatusBayarLaporanSewa,
   UnduhFormat,
   UnduhIsi,
 } from "./types";

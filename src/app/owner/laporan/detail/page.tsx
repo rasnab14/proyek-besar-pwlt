@@ -1,10 +1,10 @@
 import { Suspense } from "react";
-import { DetailLaporanKeuanganContent } from "@/features/laporan";
+import { DetailLaporanRouter } from "@/features/laporan";
 
-export default function OwnerDetailLaporanKeuanganPage() {
+export default function OwnerDetailLaporanPage() {
   return (
     <Suspense fallback={<div className="main" />}>
-      <DetailLaporanKeuanganContent />
+      <DetailLaporanRouter />
     </Suspense>
   );
 }

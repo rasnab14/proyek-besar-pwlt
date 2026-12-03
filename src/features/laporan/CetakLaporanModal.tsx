@@ -8,7 +8,9 @@ interface CetakLaporanModalProps {
   isOpen: boolean;
   judulLaporan: string;
   periodeLabel: string;
-  ringkasan: RingkasanLaporanKeuangan;
+  ringkasan?: RingkasanLaporanKeuangan;
+  previewStats?: { label: string; value: string }[];
+  previewRows?: { left: string; right: string }[];
   jumlahBaris: number;
   onClose: () => void;
   onPrinted?: (message: string) => void;
@@ -18,6 +20,8 @@ function CetakLaporanInner({
   judulLaporan,
   periodeLabel,
   ringkasan,
+  previewStats,
+  previewRows,
   jumlahBaris,
   onClose,
   onPrinted,
@@ -38,6 +42,25 @@ function CetakLaporanInner({
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
   }, [onClose]);
+
+  const resolvedStats =
+    previewStats ??
+    (ringkasan
+      ? [
+          { label: "Diterima", value: formatRupiah(ringkasan.totalPembayaranDiterima) },
+          { label: "Keluar", value: formatRupiah(ringkasan.totalPengeluaran) },
+          { label: "Selisih", value: formatRupiah(ringkasan.selisih) },
+        ]
+      : []);
+
+  const resolvedRows =
+    previewRows ??
+    (ringkasan
+      ? ringkasan.barisDetail.slice(0, 3).map((b) => ({
+          left: `${b.tanggalDisplay} · ${b.kode}`,
+          right: b.keluar > 0 ? `- ${formatRupiah(b.keluar)}` : formatRupiah(b.diterima),
+        }))
+      : []);
 
   const handlePrint = () => {
     if (typeof window !== "undefined") {
@@ -121,7 +144,7 @@ function CetakLaporanInner({
                     setOptions((prev) => ({ ...prev, tampilRingkasan: e.target.checked }))
                   }
                 />
-                <span>Ringkasan angka (pendapatan, tambahan, pengeluaran)</span>
+                <span>Ringkasan angka utama</span>
               </label>
               <label className="lp-check-item">
                 <input
@@ -183,37 +206,27 @@ function CetakLaporanInner({
                 <span>{periodeLabel}</span>
               </div>
 
-              {options.tampilRingkasan && (
+              {options.tampilRingkasan && resolvedStats.length > 0 && (
                 <div className="lp-sheet-summary">
-                  <div>
-                    <span>Diterima</span>
-                    <strong>{formatRupiah(ringkasan.totalPembayaranDiterima)}</strong>
-                  </div>
-                  <div>
-                    <span>Keluar</span>
-                    <strong>{formatRupiah(ringkasan.totalPengeluaran)}</strong>
-                  </div>
-                  <div>
-                    <span>Selisih</span>
-                    <strong>{formatRupiah(ringkasan.selisih)}</strong>
-                  </div>
+                  {resolvedStats.slice(0, 3).map((st) => (
+                    <div key={st.label}>
+                      <span>{st.label}</span>
+                      <strong>{st.value}</strong>
+                    </div>
+                  ))}
                 </div>
               )}
 
               {options.tampilRincian && (
                 <div className="lp-sheet-table">
                   <div className="lp-sheet-table-head">
-                    <span>Tanggal · Kode</span>
-                    <span>Nominal</span>
+                    <span>Data</span>
+                    <span>Nilai</span>
                   </div>
-                  {ringkasan.barisDetail.slice(0, 3).map((b) => (
-                    <div key={b.id} className="lp-sheet-table-row">
-                      <span>
-                        {b.tanggalDisplay} · {b.kode}
-                      </span>
-                      <span>
-                        {b.keluar > 0 ? `- ${formatRupiah(b.keluar)}` : formatRupiah(b.diterima)}
-                      </span>
+                  {resolvedRows.slice(0, 3).map((row, idx) => (
+                    <div key={`${row.left}-${idx}`} className="lp-sheet-table-row">
+                      <span>{row.left}</span>
+                      <span>{row.right}</span>
                     </div>
                   ))}
                   {jumlahBaris > 3 && (
@@ -266,6 +279,8 @@ export default function CetakLaporanModal(props: CetakLaporanModalProps) {
       judulLaporan={props.judulLaporan}
       periodeLabel={props.periodeLabel}
       ringkasan={props.ringkasan}
+      previewStats={props.previewStats}
+      previewRows={props.previewRows}
       jumlahBaris={props.jumlahBaris}
       onClose={props.onClose}
       onPrinted={props.onPrinted}
