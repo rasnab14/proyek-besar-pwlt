@@ -1,11 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { updateSession } from "@/server/supabase/middleware";
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   try {
     return await updateSession(request);
   } catch (error) {
-    console.warn("Middleware execution error:", error);
+    console.warn("Proxy execution error:", error);
     return NextResponse.next({ request });
   }
 }
@@ -17,7 +17,7 @@ export const config = {
      * - _next/static (file build static Next.js)
      * - _next/image (optimasi gambar)
      * - favicon.ico
-     * - file ekstensi gambar / aset: svg, png, jpg, jpeg, gif, webp, ico
+     * - file ekstensi gambar / aset: svg, png, jpg, jpeg, gif, webp
      */
     "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
