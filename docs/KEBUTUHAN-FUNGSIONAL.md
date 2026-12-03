@@ -577,18 +577,14 @@ L. Pengelolaan Laporan
 9.	Sistem mengintegrasikan Laporan Stok secara langsung (*single source of truth*) dengan modul Data Barang, Stok dan Ketersediaan, Booking, Transaksi Penyewaan, serta Riwayat Aktivitas Admin.
 
 5) Laporan Pelanggan
-1.	Sistem menampilkan daftar pelanggan yang pernah melakukan transaksi.
-2.	Sistem menampilkan jumlah transaksi setiap pelanggan.
-3.	Sistem menampilkan pelanggan berdasarkan frekuensi transaksi.
-4.	Sistem menampilkan riwayat transaksi penyewaan dan penjualan setiap pelanggan.
-5.	Sistem menyediakan penyaringan data pelanggan berdasarkan periode transaksi.
-6.	Sistem menampilkan rincian jumlah transaksi penyewaan dan penjualan setiap pelanggan secara terpisah.
-7.	Sistem menampilkan total nilai transaksi setiap pelanggan berdasarkan transaksi penyewaan dan penjualan.
-8.	Sistem menyediakan pengurutan daftar pelanggan berdasarkan jumlah transaksi atau total nilai transaksi.
-9.	Sistem menampilkan informasi pelanggan yang paling sering melakukan transaksi dalam periode tertentu.
-10.	Sistem menyediakan detail laporan pelanggan yang mencakup informasi pelanggan dan riwayat transaksinya.
-11.	Sistem menyediakan fitur pencetakan dan pengunduhan laporan pelanggan.
-12.	Sistem membatasi akses Laporan Pelanggan hanya kepada Owner sesuai dengan hak akses yang ditetapkan.
+1.	Sistem menampilkan rekapitulasi daftar pelanggan yang bertransaksi pada periode terpilih (Harian atau Bulanan) lengkap dengan jumlah pelanggan bertransaksi, total transaksi, dan total nilai transaksi.
+2.	Sistem menampilkan informasi pelanggan yang paling sering melakukan transaksi dalam periode terpilih.
+3.	Sistem menampilkan rincian jumlah transaksi penyewaan (`SEWA`), transaksi penjualan (`JUAL`), gabungan total transaksi (`TOTAL TRANSAKSI`), dan gabungan total nilai transaksi (`TOTAL NILAI`) setiap pelanggan dalam satu tabel terpadu.
+4.	Sistem menyediakan pencarian pelanggan (nama, kode pelanggan, atau nomor telepon) serta pengurutan daftar pelanggan berdasarkan jumlah transaksi, total nilai transaksi, sewa terbanyak, jual terbanyak, atau nama pelanggan (A–Z).
+5.	Sistem menyediakan tombol `Detail` pada setiap baris pelanggan untuk membuka halaman Detail Pelanggan Owner (`/owner/pelanggan/[id]`) yang memuat profil lengkap beserta riwayat transaksi penyewaan dan penjualannya (atau modal rincian transaksi bagi pelanggan *walk-in* non-terdaftar).
+6.	Sistem menyediakan fitur pencetakan (`Cetak`) dan pengunduhan (`Unduh` PDF/Excel/CSV) pada Laporan Pelanggan.
+7.	Sistem membatasi akses Laporan Pelanggan kepada Owner serta Admin aktif yang diberikan Hak Akses Khusus Laporan Pelanggan (§N.8).
+8.	Sistem mengintegrasikan Laporan Pelanggan secara langsung (*single source of truth*) dengan modul Data Pelanggan (`pelangganStore`), Transaksi Penyewaan (`sewaStore`), dan Transaksi Penjualan (`jualStore`) Admin tanpa duplikasi perhitungan kode transaksi.
 
 M. Pengelolaan Riwayat Aktivitas
 1.	Sistem menyediakan menu Riwayat Aktivitas untuk mencatat aktivitas pengguna selama menggunakan sistem (sebagai audit trail permanen yang hanya dapat dilihat).
