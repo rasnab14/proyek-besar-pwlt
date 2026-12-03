@@ -596,6 +596,39 @@
   background: #F8FAFC;
 }
 
+/* Responsive Modal Grids & Jual KPI Grid */
+.tx-jual-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  width: 100%;
+}
+
+.tx-modal-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.tx-modal-grid-2-split {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 20px;
+}
+
+.tx-modal-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tx-modal-grid-dates {
+  display: grid;
+  grid-template-columns: 1.1fr 0.9fr 1.3fr;
+  gap: 10px;
+  align-items: end;
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1024px) {
   .tx-summary-grid {
@@ -603,8 +636,24 @@
   }
 }
 
+@media (max-width: 767px) {
+  .tx-jual-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .tx-modal-grid-2-split {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+}
+
 @media (max-width: 640px) {
-  .tx-summary-grid {
+  .tx-summary-grid,
+  .tx-jual-kpi-grid,
+  .tx-modal-grid-2,
+  .tx-modal-grid-3,
+  .tx-modal-grid-dates {
     grid-template-columns: 1fr;
   }
   .tx-header-wrap {
@@ -613,16 +662,44 @@
   }
   .tx-header-actions {
     width: 100%;
+    flex-wrap: wrap;
   }
   .tx-btn-secondary, .tx-btn-primary {
-    flex: 1;
+    flex: 1 1 auto;
     justify-content: center;
   }
   .tx-filter-card {
     flex-direction: column;
     align-items: stretch;
+    padding: 14px;
   }
-  .tx-select, .tx-date-badge {
+  .tx-search-wrap {
+    flex: 0 0 auto;
+  }
+  .tx-search-wrap, .tx-select, .tx-date-badge {
     width: 100%;
+    min-width: 0;
+  }
+  .tx-modal-overlay {
+    padding: 10px;
+  }
+  .tx-modal-container {
+    max-height: calc(100dvh - 20px);
+    border-radius: 14px;
+  }
+  .tx-modal-header {
+    padding: 14px 16px;
+  }
+  .tx-modal-body {
+    padding: 14px 16px;
+    gap: 14px;
+  }
+  .tx-modal-footer {
+    padding: 12px 16px;
+    flex-wrap: wrap;
+  }
+  .tx-modal-footer > button {
+    flex: 1 1 auto;
+    justify-content: center;
   }
 }

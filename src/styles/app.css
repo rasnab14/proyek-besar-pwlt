@@ -125,7 +125,7 @@ body {
   .app-main {
     width: 100% !important;
     max-width: 100vw !important;
-    padding-bottom: 74px !important;
+    padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)) !important;
     overflow-x: clip !important;
   }
 
@@ -1044,6 +1044,10 @@ textarea.i {
   }
   .hero-title, h1 {
     font-size: 18px;
+  }
+  .head .acts .btn, .hero-actions .btn {
+    min-width: 0;
+    padding: 0 10px;
   }
   .head-badge, .hero-badge {
     font-size: 10px;

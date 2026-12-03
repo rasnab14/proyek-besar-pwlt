@@ -377,7 +377,7 @@ export function FormPaketPageContent({ role }: FormPaketPageContentProps) {
                 </div>
 
                 {/* Upload & URL Action Controls */}
-                <div style={{ flex: 1, minWidth: "260px" }}>
+                <div style={{ flex: "1 1 220px", minWidth: 0 }}>
                   <p style={{ fontSize: "13px", fontWeight: 600, color: "#1E293B", margin: "0 0 4px" }}>
                     {foto ? "Foto paket terpasang" : "Unggah atau tautkan foto paket"}
                   </p>

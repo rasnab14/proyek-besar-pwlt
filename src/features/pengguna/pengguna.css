@@ -933,7 +933,11 @@
 
   .ha-head-actions {
     width: 100%;
-    justify-content: flex-end;
+    justify-content: stretch;
+  }
+
+  .ha-head-actions .btn {
+    flex: 1 1 auto;
   }
 
   .ha-special-row {
@@ -949,14 +953,26 @@
   .pg-search,
   .pg-select {
     width: 100%;
+    min-width: 0;
   }
 
   .pg-form-grid {
     grid-template-columns: 1fr;
   }
 
+  .pg-modal-overlay {
+    padding: 10px;
+  }
+
   .pg-modal {
     max-height: 94vh;
+  }
+
+  .pg-modal-head,
+  .pg-modal-body,
+  .pg-modal-foot {
+    padding-left: 16px;
+    padding-right: 16px;
   }
 
   .pg-modal-foot {

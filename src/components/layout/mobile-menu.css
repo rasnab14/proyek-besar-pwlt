@@ -156,3 +156,9 @@
     overflow: hidden;
   }
 }
+
+@media (max-width: 767px) {
+  .mob-menu-list {
+    padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+  }
+}

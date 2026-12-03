@@ -266,7 +266,7 @@ export function DetailBarangContent({ kode, role }: DetailBarangContentProps) {
             </div>
 
             {/* Grid Informasi Produk */}
-            <div style={{ flex: 1, minWidth: "280px", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "16px 24px" }}>
+            <div style={{ flex: "1 1 240px", minWidth: 0, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(200px, 100%), 1fr))", gap: "16px 24px" }}>
               <div>
                 <span style={{ display: "block", fontSize: "11.5px", color: "#64748B", fontWeight: 500, marginBottom: "3px" }}>
                   Kode produk

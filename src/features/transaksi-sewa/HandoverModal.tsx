@@ -234,7 +234,7 @@ export function HandoverModal({
                     <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#475569", marginBottom: "6px" }}>
                       Metode Pelunasan:
                     </label>
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "8px" }}>
+                    <div className="tx-modal-grid-3">
                       {(["tunai", "qris", "transfer"] as MetodePembayaran[]).map((m) => (
                         <button
                           key={m}

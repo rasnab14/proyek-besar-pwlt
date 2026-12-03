@@ -105,7 +105,7 @@ export function JualDeleteModal({
             </div>
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", marginTop: "18px" }}>
+          <div className="tx-modal-grid-2" style={{ gap: "10px", marginTop: "18px" }}>
             <button type="button" className="tx-btn-secondary" onClick={onClose} style={{ justifyContent: "center" }}>
               Batal
             </button>

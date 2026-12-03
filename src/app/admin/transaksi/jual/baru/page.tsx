@@ -530,18 +530,7 @@ function TransaksiJualFormInner() {
             </div>
 
             {/* 3-Kolom Box: Nomor Transaksi, Tanggal Transaksi, Kasir */}
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "1fr 1fr 1fr",
-                gap: "12px",
-                marginTop: "16px",
-                background: "#F8FAFC",
-                padding: "12px",
-                borderRadius: "8px",
-                border: "1px solid #E2E8F0",
-              }}
-            >
+            <div className="bc-meta-grid-3">
               <div>
                 <label className="bc-form-label" style={{ fontSize: "11px", color: "#64748B" }}>
                   Nomor Transaksi

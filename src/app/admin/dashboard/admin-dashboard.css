@@ -1275,3 +1275,29 @@
     transform: scale(0.96) !important;
   }
 }
+
+@media (max-width: 375px) {
+  .main-content {
+    padding: 12px 10px 24px !important;
+    gap: 12px !important;
+  }
+  .kpi-grid {
+    gap: 8px !important;
+  }
+  .kpi-card {
+    padding: 12px 11px 10px !important;
+  }
+  .kpi-value {
+    font-size: 22px !important;
+  }
+  .list-item .item-title,
+  .list-item .item-sub,
+  .action-row .item-title,
+  .action-row .item-sub {
+    overflow-wrap: anywhere;
+  }
+  .action-row {
+    padding: 12px !important;
+    gap: 8px !important;
+  }
+}

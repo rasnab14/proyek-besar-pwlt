@@ -88,7 +88,7 @@ export function FormPaketModal({
 
   return (
     <div className="tx-modal-overlay">
-      <div className="tx-modal-card" style={{ maxWidth: "520px" }}>
+      <div className="tx-modal-container" style={{ maxWidth: "520px" }}>
         <div className="tx-modal-header">
           <div>
             <h2 className="tx-modal-title">
@@ -110,7 +110,7 @@ export function FormPaketModal({
             </div>
           )}
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: "12px", marginBottom: "14px" }}>
+          <div className="brg-modal-grid-1-2">
             <div>
               <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#1E293B", marginBottom: "6px" }}>
                 Kode Paket (Otomatis)

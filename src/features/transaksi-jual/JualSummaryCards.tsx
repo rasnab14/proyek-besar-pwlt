@@ -15,14 +15,7 @@ export function JualSummaryCards({ records }: JualSummaryCardsProps) {
   const selesaiCount = records.filter((r) => r.status === "selesai").length;
 
   return (
-    <div
-      style={{
-        display: "grid",
-        gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-        gap: "16px",
-        width: "100%",
-      }}
-    >
+    <div className="tx-jual-kpi-grid">
       {/* Card 1: Transaksi bulan ini */}
       <div
         className="tx-card"
