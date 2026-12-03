@@ -245,3 +245,43 @@ export interface RingkasanLaporanStok {
   pergerakanStok: PergerakanStokItem[];
   detailBarang: BarisDetailStokBarang[];
 }
+
+// ─── Laporan Pelanggan ───
+
+export type SortLaporanPelanggan = "transaksi" | "nilai" | "sewa" | "jual" | "nama";
+
+export interface TransaksiRingkasPelanggan {
+  kode: string;
+  jenis: "sewa" | "jual";
+  tanggalIso: string;
+  tanggalDisplay: string;
+  ringkasan: string;
+  nilai: number;
+  status: string;
+}
+
+export interface BarisLaporanPelanggan {
+  key: string;
+  pelangganId?: string;
+  kodePelanggan?: string;
+  nama: string;
+  telepon: string;
+  jumlahSewa: number;
+  jumlahJual: number;
+  totalTransaksi: number;
+  nilaiSewa: number;
+  nilaiJual: number;
+  totalNilai: number;
+  transaksiPeriode: TransaksiRingkasPelanggan[];
+}
+
+export interface RingkasanLaporanPelanggan {
+  jumlahPelanggan: number;
+  totalTransaksiKeseluruhan: number;
+  totalNilaiSewa: number;
+  totalNilaiJual: number;
+  totalNilaiKeseluruhan: number;
+  pelangganTeraktifNama: string;
+  pelangganTeraktifTransaksi: number;
+  barisPelanggan: BarisLaporanPelanggan[];
+}

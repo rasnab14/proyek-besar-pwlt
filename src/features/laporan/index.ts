@@ -26,9 +26,19 @@ export {
   subscribeKeuanganSources,
 } from "./keuanganEngine";
 export { default as LaporanKeuanganContent } from "./LaporanKeuanganContent";
+export { default as LaporanPelangganContent } from "./LaporanPelangganContent";
 export { default as LaporanPenjualanContent } from "./LaporanPenjualanContent";
 export { default as LaporanPenyewaanContent } from "./LaporanPenyewaanContent";
 export { default as LaporanStokContent } from "./LaporanStokContent";
+export {
+  buildLaporanPelanggan,
+  buildPelangganCsv,
+  buildPelangganExcelHtml,
+  getPelangganLaporanSourcesServerSnapshot,
+  getPelangganLaporanSourcesSnapshot,
+  parseTanggalIndoToIso,
+  subscribePelangganLaporanSources,
+} from "./pelangganEngine";
 export {
   buildLaporanPenjualan,
   buildPenjualanCsv,
@@ -54,6 +64,7 @@ export type {
   BarisDetailKeuangan,
   BarisDetailPenjualan,
   BarisDetailStokBarang,
+  BarisLaporanPelanggan,
   BarisLaporanPenyewaan,
   CetakOptions,
   FilterMetodeJual,
@@ -70,13 +81,16 @@ export type {
   ProdukTerjualItem,
   RingkasanKondisiStok,
   RingkasanLaporanKeuangan,
+  RingkasanLaporanPelanggan,
   RingkasanLaporanPenjualan,
   RingkasanLaporanPenyewaan,
   RingkasanLaporanStok,
   RiwayatPelangganJualItem,
+  SortLaporanPelanggan,
   SortProdukJual,
   StatusBayarLaporanSewa,
   StokPerKategoriJenisItem,
+  TransaksiRingkasPelanggan,
   UnduhFormat,
   UnduhIsi,
 } from "./types";

@@ -990,11 +990,16 @@ Dibuka dari: sidebar; Detail Laporan Stok (“Kembali”).
 
 #### Laporan Pelanggan  `LapPelanggan` → `/owner/laporan/pelanggan`
 
-*Komponen di dalamnya: `LaporanAksi`, `PeriodeFilter` (§5).*
+*Komponen di dalamnya: `PeriodeFilter`, `CetakLaporanModal`, `UnduhLaporanModal`.*
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Baris tabel | **Detail** (per baris, mis. 1, 2, 3, 4) | Owner · Detail Pelanggan → `/owner/pelanggan/[id]` |
+| Header halaman | **Cetak** / **Unduh** | Modal pengaturan cetak & unduh laporan pelanggan (PDF, Excel, CSV) |
+| Toolbar tabel | **PeriodeFilter**, **Cari pelanggan**, **Urutkan** | Menyaring periode (`Harian`/`Bulanan`), cari nama/kode/telepon, & urutkan peringkat |
+| Baris tabel | **Detail** (per baris pelanggan terdaftar) | Owner · Detail Pelanggan → `/owner/pelanggan/[id]` (atau modal rincian untuk walk-in) |
+| Footer tabel | **Sebelumnya** / **Berikutnya** | Paginasi daftar pelanggan |
+
+- Menampilkan 3 KPI (`Pelanggan bertransaksi`, `Paling sering bertransaksi`, `Total nilai transaksi`) dan tabel peringkat pelanggan yang terintegrasi langsung dengan Data Pelanggan, Transaksi Sewa, dan Transaksi Jual Admin.
 
 Dibuka dari: sidebar.
 
