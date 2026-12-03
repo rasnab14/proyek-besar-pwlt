@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getStoredBarang, saveOrUpdateBarang } from "@/features/barang/barangStore";
 import { BarangRecord, VariasiBarang } from "@/features/barang/types";
+import { appendRiwayatAktivitas } from "@/features/riwayat/riwayatStore";
 import "@/features/barang/barang.css";
 
 interface StokPageContentProps {
@@ -515,6 +516,26 @@ export function StokPageContent({ role }: StokPageContentProps) {
 
         saveOrUpdateBarang(targetB);
         setBarangList(getStoredBarang());
+
+        const adjDesc =
+          adjustReason ||
+          (adjustType === "tambah"
+            ? "Barang masuk / pembelian"
+            : adjustType === "kurang"
+              ? "Penyesuaian pengurangan"
+              : "Hasil koreksi opname");
+        appendRiwayatAktivitas({
+          penggunaNama: role === "owner" ? "Pemilik Toko" : "Admin Toko",
+          penggunaPeran: role,
+          jenis: "ubah",
+          entitas: "unit_barang",
+          entitasLabel: "Stok Barang",
+          dataTerkaitKode: adjustTargetVar.nama,
+          keterangan: `${delta >= 0 ? `Penambahan stok +${delta}` : `Pengurangan stok ${delta}`} (${adjDesc})`,
+          perubahan: [
+            { field: "Stok", sebelum: String(oldStock), sesudah: String(newStock) },
+          ],
+        });
 
         // Append to history log
         const now = new Date();

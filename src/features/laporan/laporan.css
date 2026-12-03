@@ -994,10 +994,87 @@
   font-weight: 600;
 }
 
+/* ─── Laporan Stok Tambahan (6 Condition Cards) ─── */
+.lp-kpi-grid-6 {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.lp-cond-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--r-card);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line);
+  background: var(--w);
+  box-shadow: var(--sh);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.14s var(--ease), box-shadow 0.14s var(--ease), border-color 0.14s var(--ease);
+}
+
+.lp-cond-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--sh-tab);
+}
+
+.lp-cond-card.is-ok {
+  border-left-color: var(--st-ok);
+}
+
+.lp-cond-card.is-in {
+  border-left-color: var(--acc);
+}
+
+.lp-cond-card.is-nu {
+  border-left-color: var(--n600);
+}
+
+.lp-cond-card.is-wn {
+  border-left-color: var(--st-wn);
+}
+
+.lp-cond-card.is-er {
+  border-left-color: var(--st-er);
+}
+
+.lp-cond-card.is-dk {
+  border-left-color: var(--night);
+}
+
+.lp-cond-card.is-selected {
+  background: #f0f9ff;
+  border-color: var(--acc);
+}
+
+.lp-cond-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--n600);
+}
+
+.lp-cond-val {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--k);
+  line-height: 1.1;
+}
+
 /* ─── Responsive ─── */
 @media (max-width: 1024px) {
   .lp-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .lp-kpi-grid-6 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -1007,10 +1084,15 @@
   .lp-print-grid {
     grid-template-columns: 1fr;
   }
+
+  .lp-kpi-grid-6 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 640px) {
-  .lp-kpi-grid {
+  .lp-kpi-grid,
+  .lp-kpi-grid-6 {
     grid-template-columns: 1fr;
   }
 

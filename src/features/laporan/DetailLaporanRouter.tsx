@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import DetailLaporanKeuanganContent from "./DetailLaporanKeuanganContent";
 import DetailLaporanPenjualanContent from "./DetailLaporanPenjualanContent";
 import DetailLaporanPenyewaanContent from "./DetailLaporanPenyewaanContent";
+import DetailLaporanStokContent from "./DetailLaporanStokContent";
 
 export default function DetailLaporanRouter() {
   const searchParams = useSearchParams();
@@ -15,6 +16,10 @@ export default function DetailLaporanRouter() {
 
   if (jenis === "penjualan") {
     return <DetailLaporanPenjualanContent />;
+  }
+
+  if (jenis === "stok") {
+    return <DetailLaporanStokContent />;
   }
 
   return <DetailLaporanKeuanganContent />;
