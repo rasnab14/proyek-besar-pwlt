@@ -1,0 +1,274 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { formatRupiah } from "./keuanganEngine";
+import { CetakOptions, RingkasanLaporanKeuangan } from "./types";
+
+interface CetakLaporanModalProps {
+  isOpen: boolean;
+  judulLaporan: string;
+  periodeLabel: string;
+  ringkasan: RingkasanLaporanKeuangan;
+  jumlahBaris: number;
+  onClose: () => void;
+  onPrinted?: (message: string) => void;
+}
+
+function CetakLaporanInner({
+  judulLaporan,
+  periodeLabel,
+  ringkasan,
+  jumlahBaris,
+  onClose,
+  onPrinted,
+}: Omit<CetakLaporanModalProps, "isOpen">) {
+  const [options, setOptions] = useState<CetakOptions>({
+    ukuranKertas: "A4",
+    orientasi: "potret",
+    tampilRingkasan: true,
+    tampilRincian: true,
+    tampilKopTtd: true,
+    salinan: 1,
+  });
+
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [onClose]);
+
+  const handlePrint = () => {
+    if (typeof window !== "undefined") {
+      window.print();
+    }
+    onPrinted?.(
+      `Menyiapkan cetakan ${judulLaporan} (${options.ukuranKertas}, ${options.orientasi}, ${options.salinan} salinan).`
+    );
+    onClose();
+  };
+
+  return (
+    <div
+      className="lp-modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="lp-cetak-title"
+      onClick={onClose}
+    >
+      <div className="lp-modal lp-modal-wide" onClick={(e) => e.stopPropagation()}>
+        <div className="lp-modal-head">
+          <div>
+            <h2 id="lp-cetak-title" className="lp-modal-title">
+              Pengaturan Cetak Laporan
+            </h2>
+            <p className="lp-modal-sub">
+              {judulLaporan} · {periodeLabel}
+            </p>
+          </div>
+          <button type="button" className="btn sm" onClick={onClose}>
+            Tutup
+          </button>
+        </div>
+
+        <div className="lp-modal-body lp-print-grid">
+          <div className="lp-form-col">
+            <div className="lp-field-group">
+              <span className="lp-label">Ukuran kertas</span>
+              <div className="lp-opt-row">
+                {(["A4", "Letter"] as const).map((kertas) => (
+                  <button
+                    key={kertas}
+                    type="button"
+                    className={`lp-opt-btn ${options.ukuranKertas === kertas ? "is-active" : ""}`}
+                    onClick={() => setOptions((prev) => ({ ...prev, ukuranKertas: kertas }))}
+                  >
+                    {kertas}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="lp-field-group">
+              <span className="lp-label">Orientasi</span>
+              <div className="lp-opt-row">
+                {(
+                  [
+                    { id: "potret", label: "Potret" },
+                    { id: "lanskap", label: "Lanskap" },
+                  ] as const
+                ).map((ori) => (
+                  <button
+                    key={ori.id}
+                    type="button"
+                    className={`lp-opt-btn ${options.orientasi === ori.id ? "is-active" : ""}`}
+                    onClick={() => setOptions((prev) => ({ ...prev, orientasi: ori.id }))}
+                  >
+                    {ori.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="lp-field-group">
+              <span className="lp-label">Isi cetakan</span>
+              <label className="lp-check-item">
+                <input
+                  type="checkbox"
+                  checked={options.tampilRingkasan}
+                  onChange={(e) =>
+                    setOptions((prev) => ({ ...prev, tampilRingkasan: e.target.checked }))
+                  }
+                />
+                <span>Ringkasan angka (pendapatan, tambahan, pengeluaran)</span>
+              </label>
+              <label className="lp-check-item">
+                <input
+                  type="checkbox"
+                  checked={options.tampilRincian}
+                  onChange={(e) =>
+                    setOptions((prev) => ({ ...prev, tampilRincian: e.target.checked }))
+                  }
+                />
+                <span>Rincian tabel ({jumlahBaris} baris transaksi)</span>
+              </label>
+              <label className="lp-check-item">
+                <input
+                  type="checkbox"
+                  checked={options.tampilKopTtd}
+                  onChange={(e) =>
+                    setOptions((prev) => ({ ...prev, tampilKopTtd: e.target.checked }))
+                  }
+                />
+                <span>Kop toko &amp; kolom tanda tangan Owner</span>
+              </label>
+            </div>
+
+            <div className="lp-field-group">
+              <label htmlFor="lp-salinan" className="lp-label">
+                Jumlah salinan
+              </label>
+              <input
+                id="lp-salinan"
+                type="number"
+                min={1}
+                max={10}
+                className="lp-num-input"
+                value={options.salinan}
+                onChange={(e) => {
+                  const val = Math.max(1, Math.min(10, Number(e.target.value) || 1));
+                  setOptions((prev) => ({ ...prev, salinan: val }));
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="lp-preview-col">
+            <span className="lp-label">Pratinjau halaman</span>
+            <div
+              className={`lp-sheet-preview ${
+                options.orientasi === "lanskap" ? "is-landscape" : "is-portrait"
+              }`}
+            >
+              {options.tampilKopTtd && (
+                <div className="lp-sheet-kop">
+                  <strong>19 SUMMIT ADVENTURE</strong>
+                  <span>Laporan Resmi Operasional Toko</span>
+                </div>
+              )}
+
+              <div className="lp-sheet-title">
+                <strong>{judulLaporan}</strong>
+                <span>{periodeLabel}</span>
+              </div>
+
+              {options.tampilRingkasan && (
+                <div className="lp-sheet-summary">
+                  <div>
+                    <span>Diterima</span>
+                    <strong>{formatRupiah(ringkasan.totalPembayaranDiterima)}</strong>
+                  </div>
+                  <div>
+                    <span>Keluar</span>
+                    <strong>{formatRupiah(ringkasan.totalPengeluaran)}</strong>
+                  </div>
+                  <div>
+                    <span>Selisih</span>
+                    <strong>{formatRupiah(ringkasan.selisih)}</strong>
+                  </div>
+                </div>
+              )}
+
+              {options.tampilRincian && (
+                <div className="lp-sheet-table">
+                  <div className="lp-sheet-table-head">
+                    <span>Tanggal · Kode</span>
+                    <span>Nominal</span>
+                  </div>
+                  {ringkasan.barisDetail.slice(0, 3).map((b) => (
+                    <div key={b.id} className="lp-sheet-table-row">
+                      <span>
+                        {b.tanggalDisplay} · {b.kode}
+                      </span>
+                      <span>
+                        {b.keluar > 0 ? `- ${formatRupiah(b.keluar)}` : formatRupiah(b.diterima)}
+                      </span>
+                    </div>
+                  ))}
+                  {jumlahBaris > 3 && (
+                    <div className="lp-sheet-more">+ {jumlahBaris - 3} baris lainnya</div>
+                  )}
+                </div>
+              )}
+
+              {options.tampilKopTtd && (
+                <div className="lp-sheet-ttd">
+                  <span>Mengetahui,</span>
+                  <div className="lp-sheet-ttd-line">Pemilik Toko (Owner)</div>
+                </div>
+              )}
+
+              <div className="lp-sheet-meta">
+                {options.ukuranKertas} · {options.orientasi === "potret" ? "Potret" : "Lanskap"} ·{" "}
+                {options.salinan} salinan
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="lp-modal-foot">
+          <span className="lp-hint">Mengeluarkan dokumen cetak melalui dialog printer perangkat.</span>
+          <div className="lp-modal-foot-actions">
+            <button type="button" className="btn" onClick={onClose}>
+              Batal
+            </button>
+            <button
+              type="button"
+              className="btn pri"
+              onClick={handlePrint}
+              disabled={!options.tampilRingkasan && !options.tampilRincian}
+            >
+              Cetak sekarang
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function CetakLaporanModal(props: CetakLaporanModalProps) {
+  if (!props.isOpen) return null;
+  return (
+    <CetakLaporanInner
+      key={`${props.judulLaporan}-${props.periodeLabel}`}
+      judulLaporan={props.judulLaporan}
+      periodeLabel={props.periodeLabel}
+      ringkasan={props.ringkasan}
+      jumlahBaris={props.jumlahBaris}
+      onClose={props.onClose}
+      onPrinted={props.onPrinted}
+    />
+  );
+}

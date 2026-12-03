@@ -928,15 +928,18 @@ Dibuka dari: Owner · Pengeluaran (“Kelola kategori”).
 
 #### Laporan Keuangan  `LapKeuangan` → `/owner/laporan/keuangan`
 
-*Komponen di dalamnya: `PeriodeFilter`, `LaporanAksi` (§5).*
+*Komponen di dalamnya: `PeriodeFilter`, `CetakLaporanModal`, `UnduhLaporanModal`.*
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Header halaman / isi | **Detail laporan** | Detail Laporan → `/owner/laporan/detail` |
+| Header halaman | **PeriodeFilter** (`Harian`/`Bulanan`, `<` `>`) | Mengubah periode laporan & sinkron ke query `mode` dan `periode` |
+| Header halaman | **Detail laporan** | Detail Laporan Keuangan → `/owner/laporan/detail?mode=...&periode=...` |
+| Header halaman | **Cetak** / **Unduh** | Modal pengaturan cetak & unduh (PDF, Excel, CSV) |
+| Kartu Pengeluaran per kategori | **Kelola pengeluaran** | Owner · Pengeluaran → `/owner/pengeluaran` |
 
-- Memakai komponen **PeriodeFilter** (§5.11) dan **LaporanAksi** (tombol **Cetak** dan **Unduh**, §5.12). Baris laporan → Detail Laporan.
+- Menghitung otomatis angka keuangan langsung dari data operasional Admin (Transaksi Sewa, Transaksi Jual, Booking, Pengembalian, dan Pengeluaran) tanpa duplikasi.
 
-Dibuka dari: Dashboard Owner (“Lihat laporan”); Detail Laporan (“Kembali”).
+Dibuka dari: Dashboard Owner (“Lihat laporan”); Detail Laporan Keuangan (“Kembali”); sidebar.
 
 #### Laporan Penyewaan  `LapSewa` → `/owner/laporan/penyewaan`
 
@@ -980,17 +983,19 @@ Dibuka dari: sidebar.
 
 #### Detail Laporan  `DetailLaporan` → `/owner/laporan/detail`
 
-*Komponen di dalamnya: `LaporanAksi`, `PeriodeFilter` (§5).*
+*Komponen di dalamnya: `PeriodeFilter`, `CetakLaporanModal`, `UnduhLaporanModal`.*
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Header halaman / isi | **Kembali** | Laporan Keuangan → `/owner/laporan/keuangan` |
-| Header halaman / isi | **Sebelumnya** | Detail Laporan → `/owner/laporan/detail` |
-| Header halaman / isi | **Berikutnya** | Detail Laporan → `/owner/laporan/detail` |
+| Header halaman | **Kembali** | Laporan Keuangan → `/owner/laporan/keuangan?mode=...&periode=...` |
+| Header halaman | **Cetak** / **Unduh** | Modal pengaturan cetak & unduh untuk baris rincian tersaring |
+| Filter bar | **PeriodeFilter**, **Semua jenis**, **Cari kode atau keterangan** | Menyaring rincian baris (`Sewa`, `Jual`, `Tambahan`, `Pengeluaran`) |
+| Baris tabel | **Kode** (mis. `TJ-0127`, `TS-0412`, `BK-0239`) | Halaman modul sumber Owner terkait (`/owner/transaksi/*`, `/owner/booking`, `/owner/pengembalian`) |
+| Footer tabel | **Sebelumnya** / **Berikutnya** | Paginasi rincian baris |
 
-- Memakai PeriodeFilter dan LaporanAksi. **Kembali** → Laporan Keuangan.
+- Menampilkan tabel `TANGGAL`, `KODE`, `JENIS`, `KETERANGAN`, `TAGIHAN`, `DITERIMA`, `KELUAR` beserta ringkasan total baris tersaring.
 
-Dibuka dari: Laporan Penjualan (“Detail laporan”); Laporan Keuangan (“Detail laporan”); Laporan Penyewaan (“Detail laporan”); Laporan Stok (“Detail laporan”).
+Dibuka dari: Laporan Keuangan (“Detail laporan”).
 
 #### Owner · Riwayat Aktivitas  `OwRiwayat` → `/owner/riwayat`
 

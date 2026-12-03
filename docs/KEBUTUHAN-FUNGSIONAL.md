@@ -507,7 +507,8 @@ K. Pengelolaan Pengeluaran
 15.	Sistem menyamakan hak akses Admin dan Owner pada menu Pengeluaran, termasuk formulir pencatatan pengeluaran (`/admin/pengeluaran/form` dan `/owner/pengeluaran/form`), modal kelola kategori, dan tampilan daftar pengeluaran dengan sumber data tunggal (*single source of truth*).
 
 L. Pengelolaan Laporan
-1.	Sistem menyediakan menu Laporan yang hanya dapat diakses oleh Owner.
+L. Pengelolaan Laporan
+1.	Sistem menyediakan menu Laporan secara bawaan untuk Owner dan dapat didelegasikan per jenis laporan kepada Admin aktif tepercaya melalui Hak Akses Khusus (§N.8).
 2.	Sistem menyediakan penyaringan laporan berdasarkan periode tertentu.
 3.	Sistem menyediakan fitur melihat dan mencetak atau mengekspor laporan sesuai kebutuhan perusahaan.
 4.	Sistem menyediakan pilihan jenis periode laporan Harian dan Bulanan. Pada periode Harian pengguna memilih tanggal tertentu, sedangkan pada periode Bulanan pengguna memilih bulan tertentu, dengan navigasi ke periode sebelumnya atau berikutnya. Periode tidak dapat melebihi hari atau bulan berjalan.
@@ -517,19 +518,20 @@ L. Pengelolaan Laporan
 
 1) Laporan Keuangan
 1.	Sistem menampilkan rekapitulasi pendapatan dari transaksi penyewaan dan penjualan.
-2.	Sistem menampilkan rekapitulasi pembayaran yang telah diterima.
-3.	Sistem menampilkan rekapitulasi pengeluaran perusahaan.
-4.	Sistem menampilkan ringkasan selisih antara pendapatan yang diterima dan pengeluaran yang dicatat.
-5.	Sistem menampilkan rincian pendapatan dan pengeluaran berdasarkan periode tertentu.
+2.	Sistem menampilkan rekapitulasi pembayaran yang telah diterima (gabungan penerimaan sewa & jual serta penerimaan tambahan).
+3.	Sistem menampilkan rekapitulasi pengeluaran perusahaan, termasuk rincian nominal pengeluaran yang masih berstatus belum dibayar.
+4.	Sistem menampilkan ringkasan selisih antara pembayaran yang diterima dan pengeluaran yang dicatat.
+5.	Sistem menyediakan halaman Detail Laporan Keuangan (`/owner/laporan/detail`) melalui tombol `Detail laporan` untuk menampilkan rincian baris transaksi pembentuk angka (`TANGGAL`, `KODE`, `JENIS`, `KETERANGAN`, `TAGIHAN`, `DITERIMA`, `KELUAR`), dilengkapi filter jenis transaksi, kotak pencarian kode/keterangan, ringkasan total baris tersaring, serta paginasi.
 6.	Sistem membedakan jumlah tagihan transaksi dengan jumlah pembayaran yang benar-benar telah diterima.
-7.	Sistem menampilkan rincian pendapatan berdasarkan jenis transaksi, yaitu penyewaan dan penjualan.
-8.	Sistem menampilkan rincian pengeluaran berdasarkan kategori yang telah ditentukan.
-9.	Sistem menampilkan rekapitulasi penerimaan tambahan, seperti denda keterlambatan, biaya kerusakan, dan biaya kehilangan barang secara terpisah dari pendapatan penyewaan.
-10.	Sistem menampilkan jumlah pembayaran yang masih belum diterima atau belum dilunasi.
-11.	Sistem menyediakan penyaringan laporan berdasarkan rentang tanggal atau periode tertentu.
-12.	Sistem menyediakan fitur pencetakan dan pengunduhan laporan keuangan.
-13.	Sistem membatasi akses Laporan Keuangan hanya kepada Owner sesuai dengan hak akses yang ditetapkan.
+7.	Sistem menampilkan rincian pendapatan berdasarkan jenis transaksi, yaitu tagihan penyewaan dan tagihan penjualan.
+8.	Sistem menampilkan rincian pengeluaran berdasarkan kategori yang telah ditentukan beserta proporsi persentase masing-masing kategori.
+9.	Sistem menampilkan rekapitulasi penerimaan tambahan, yaitu denda keterlambatan, biaya kerusakan, biaya kehilangan barang, dan DP hangus booking batal, secara terpisah dari pendapatan penyewaan.
+10.	Sistem menampilkan jumlah pembayaran yang masih belum diterima atau belum dilunasi beserta jumlah transaksinya.
+11.	Sistem menyediakan penyaringan Laporan Keuangan berdasarkan periode Harian dan Bulanan beserta navigasi ke periode sebelumnya atau berikutnya tanpa melampaui hari/bulan berjalan.
+12.	Sistem menyediakan fitur pencetakan (`Cetak`) dan pengunduhan (`Unduh` PDF/Excel/CSV) pada Laporan Keuangan maupun Detail Laporan Keuangan.
+13.	Sistem membatasi akses Laporan Keuangan kepada Owner dan Admin aktif yang diberikan Hak Akses Khusus Laporan Keuangan.
 14.	Sistem tidak memperhitungkan booking yang Dibatalkan sebagai pendapatan sewa yang terealisasi; apabila terdapat penerimaan DP pada booking yang Dibatalkan, penerimaan tersebut dicatat secara terpisah sebagai penerimaan dana hangus (pendapatan lain-lain non-sewa) dan tidak dihitung ke dalam omzet sewa aktif.
+15.	Sistem mengintegrasikan Laporan Keuangan secara langsung (*single source of truth*) dengan data operasional Admin pada modul Booking, Transaksi Penyewaan, Transaksi Penjualan, Pengembalian (biaya tambahan/denda), dan Pengeluaran tanpa duplikasi perhitungan antara booking selesai dan transaksi penyewaan turunannya.
 
 2) Laporan Penyewaan
 1.	Sistem menampilkan rekapitulasi transaksi penyewaan berdasarkan periode tertentu.
