@@ -74,7 +74,7 @@ summit/
 │  ├─ hooks/                       # useMediaQuery, usePeriode, …
 │  ├─ styles/                      # app.css, t.css, m.css, tokens.css
 │  ├─ types/                       # database.types.ts (hasil generate), global.d.ts
-│  └─ middleware.ts                # refresh session + redirect per role
+│  └─ proxy.ts                     # refresh session + redirect per role (Next.js 16)
 │
 ├─ supabase/
 │  ├─ migrations/                  # 0001_init.sql, 0002_rls.sql, …
@@ -153,7 +153,7 @@ server  →  lib saja
 ## 6. Peran, rute, dan keamanan
 
 - Grup rute `(admin)` dan `(owner)`; prefiks URL `/admin` dan `/owner`.
-- Pengecekan berlapis: `middleware.ts` (redirect cepat) → `requireRole()` di `layout.tsx` → **RLS di database** (penentu utama).
+- Pengecekan berlapis: `proxy.ts` (redirect cepat) → `requireRole()` di `layout.tsx` → **RLS di database** (penentu utama).
 - Role disimpan di tabel `profil` (`role: 'admin' | 'owner'`), bukan di input klien.
 - `SUPABASE_SERVICE_ROLE_KEY` hanya di `server/supabase/admin.ts`; tidak pernah di `NEXT_PUBLIC_*`.
 - Operasi uang/stok (pelunasan, pengembalian, pengurangan stok) dikerjakan lewat **fungsi RPC atomik** di Postgres, bukan beberapa panggilan terpisah dari klien.
