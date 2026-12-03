@@ -182,3 +182,66 @@ export interface RingkasanLaporanPenjualan {
   riwayatPelanggan: RiwayatPelangganJualItem[];
   barisTransaksi: BarisDetailPenjualan[];
 }
+
+// ─── Laporan Stok ───
+
+export type KondisiStokLaporan =
+  | "tersedia"
+  | "disewa"
+  | "dicuci"
+  | "persiapan"
+  | "rusak"
+  | "perawatan";
+
+export type FilterStatusStokLaporan = "semua" | KondisiStokLaporan;
+
+export type RingkasanKondisiStok = Record<KondisiStokLaporan, number>;
+
+export interface StokPerKategoriJenisItem {
+  kategori: string;
+  jenis: "sewa" | "jual";
+  total: number;
+  satuan: "unit" | "pcs";
+  jumlahBarang: number;
+}
+
+export interface AlokasiBookingSewaItem {
+  barang: string;
+  dibooking: number;
+  diPelanggan: number;
+}
+
+export interface PergerakanStokItem {
+  id: string;
+  tanggalIso: string;
+  waktuDisplay: string;
+  barangUnit: string;
+  tipe: "kondisi" | "penyesuaian" | "transaksi";
+  perubahan: string;
+  oleh: string;
+  statusTerkait?: KondisiStokLaporan;
+}
+
+export interface BarisDetailStokBarang {
+  id: string;
+  kodeBarang: string;
+  namaBarang: string;
+  kategori: string;
+  jenis: "sewa" | "jual";
+  variasiNama: string;
+  totalStok: number;
+  satuan: "unit" | "pcs";
+  statusRingkas: string;
+  kondisiUtama: KondisiStokLaporan;
+}
+
+export interface RingkasanLaporanStok {
+  totalKeseluruhanUnitSewa: number;
+  totalKeseluruhanPcsJual: number;
+  kondisi: RingkasanKondisiStok;
+  daftarKategori: string[];
+  stokPerKategoriJenis: StokPerKategoriJenisItem[];
+  alokasiBookingSewa: AlokasiBookingSewaItem[];
+  pergerakanStok: PergerakanStokItem[];
+  detailBarang: BarisDetailStokBarang[];
+}

@@ -974,13 +974,19 @@ Dibuka dari: sidebar; Detail Laporan Penjualan (“Kembali”).
 
 #### Laporan Stok  `LapStok` → `/owner/laporan/stok`
 
-*Komponen di dalamnya: `LaporanAksi`, `PeriodeFilter` (§5).*
+*Komponen di dalamnya: `PeriodeFilter`, `CetakLaporanModal`, `UnduhLaporanModal`.*
 
 | Lokasi | Elemen | Tujuan |
 |---|---|---|
-| Header halaman / isi | **Detail laporan** | Detail Laporan → `/owner/laporan/detail` |
+| Header halaman | **Detail laporan** | Detail Laporan Stok → `/owner/laporan/detail?jenis=stok&mode=...&periode=...` |
+| Header halaman | **Cetak** / **Unduh** | Modal pengaturan cetak & unduh laporan stok (PDF, Excel, CSV) |
+| Kartu filter & strip kondisi | **PeriodeFilter**, **Nama barang**, **Semua kategori**, **Semua status**, kartu 6 kondisi | Menyaring stok dan log pergerakan secara instan |
+| Kartu Stok per kategori | **Kelola stok** | Owner · Stok dan Ketersediaan → `/owner/stok` |
+| Kartu Pergerakan stok | **Riwayat lengkap** | Owner · Riwayat Aktivitas → `/owner/riwayat` |
 
-Dibuka dari: sidebar.
+- Menampilkan strip 6 kondisi (`Tersedia`, `Disewa`, `Dicuci`, `Persiapan`, `Rusak`, `Perawatan`), **Stok per kategori dan jenis**, **Dialokasikan booking / belum dikembalikan**, serta **Pergerakan stok & perubahan kondisi** yang terintegrasi langsung dengan modul Admin.
+
+Dibuka dari: sidebar; Detail Laporan Stok (“Kembali”).
 
 #### Laporan Pelanggan  `LapPelanggan` → `/owner/laporan/pelanggan`
 
@@ -1004,9 +1010,9 @@ Dibuka dari: sidebar.
 | Baris tabel | **Kode** (mis. `TJ-0127`, `TS-0412`, `BK-0239`) | Halaman modul sumber Owner terkait (`/owner/transaksi/*`, `/owner/booking`, `/owner/pengembalian`) |
 | Footer tabel | **Sebelumnya** / **Berikutnya** | Paginasi rincian baris |
 
-- Menampilkan rincian tabel lengkap pembentuk angka beserta ringkasan total baris tersaring sesuai parameter `?jenis=keuangan` (default), `?jenis=penyewaan`, atau `?jenis=penjualan`.
+- Menampilkan rincian tabel lengkap pembentuk angka beserta ringkasan total baris tersaring sesuai parameter `?jenis=keuangan` (default), `?jenis=penyewaan`, `?jenis=penjualan`, atau `?jenis=stok`.
 
-Dibuka dari: Laporan Keuangan (“Detail laporan”); Laporan Penyewaan (“Detail laporan”); Laporan Penjualan (“Detail laporan”).
+Dibuka dari: Laporan Keuangan (“Detail laporan”); Laporan Penyewaan (“Detail laporan”); Laporan Penjualan (“Detail laporan”); Laporan Stok (“Detail laporan”).
 
 #### Owner · Riwayat Aktivitas  `OwRiwayat` → `/owner/riwayat`
 

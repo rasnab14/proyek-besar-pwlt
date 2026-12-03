@@ -566,18 +566,15 @@ L. Pengelolaan Laporan
 9.	Sistem mengintegrasikan Laporan Penjualan secara langsung (*single source of truth*) dengan modul Transaksi Penjualan Admin (`jualStore`) sehingga setiap transaksi baru yang selesai dicatat kasir langsung memperbarui angka laporan tanpa input ulang.
 
 4) Laporan Stok
-1.	Sistem menampilkan jumlah keseluruhan stok barang.
-2.	Sistem menampilkan jumlah barang berdasarkan kondisi fisik atau status operasional.
-3.	Sistem menampilkan informasi barang yang tersedia, disewa, dicuci, dalam persiapan, rusak, dan perawatan.
-4.	Sistem menampilkan riwayat penambahan, pengurangan, dan penyesuaian stok.
-5.	Sistem menampilkan informasi pergerakan stok berdasarkan periode tertentu.
-6.	Sistem menampilkan rincian jumlah stok berdasarkan kategori dan jenis barang.
-7.	Sistem menampilkan informasi barang yang sedang dialokasikan untuk booking pada periode tertentu.
-8.	Sistem menampilkan informasi barang yang sedang disewa dan belum dikembalikan.
-9.	Sistem menyediakan pencarian dan penyaringan laporan stok berdasarkan nama barang, kategori, status operasional, dan periode.
-10.	Sistem menampilkan riwayat perubahan kondisi atau status operasional barang.
-11.	Sistem menyediakan fitur pencetakan dan pengunduhan laporan stok.
-12.	Sistem membatasi akses Laporan Stok sesuai dengan hak akses pengguna yang ditetapkan.
+1.	Sistem menampilkan ringkasan keseluruhan stok barang sewa (`unit`) dan barang jual (`pcs`).
+2.	Sistem menampilkan jumlah barang sewa berdasarkan 6 kondisi operasionalnya, yaitu `Tersedia`, `Disewa`, `Dicuci`, `Persiapan`, `Rusak`, dan `Perawatan` (sekaligus berfungsi sebagai filter cepat kondisi).
+3.	Sistem menampilkan rincian jumlah stok berdasarkan kategori dan jenis barang (`Sewa` / `Jual`).
+4.	Sistem menampilkan alokasi stok yang sedang dikunci untuk booking Selesai pada periode terpilih (`Dibooking`) serta barang yang sedang disewa di pelanggan dan belum dikembalikan (`Di Pelanggan`).
+5.	Sistem menampilkan daftar pergerakan stok (penambahan, pengurangan, penyesuaian stok) serta riwayat perubahan kondisi fisik barang berdasarkan periode (Harian/Bulanan).
+6.	Sistem menyediakan pencarian nama/kode barang serta penyaringan Laporan Stok berdasarkan periode (Harian/Bulanan), kategori, dan status kondisi operasional.
+7.	Sistem menyediakan halaman Detail Laporan Stok (`/owner/laporan/detail?jenis=stok`) melalui tombol `Detail laporan` yang memuat rincian stok per variasi serta log pergerakan & perubahan kondisi lengkap, beserta fitur pencetakan (`Cetak`) dan pengunduhan (`Unduh` PDF/Excel/CSV).
+8.	Sistem membatasi akses Laporan Stok kepada Owner serta Admin aktif yang diberikan Hak Akses Khusus Laporan Stok.
+9.	Sistem mengintegrasikan Laporan Stok secara langsung (*single source of truth*) dengan modul Data Barang, Stok dan Ketersediaan, Booking, Transaksi Penyewaan, serta Riwayat Aktivitas Admin.
 
 5) Laporan Pelanggan
 1.	Sistem menampilkan daftar pelanggan yang pernah melakukan transaksi.
