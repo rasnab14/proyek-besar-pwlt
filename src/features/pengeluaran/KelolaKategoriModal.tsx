@@ -4,16 +4,17 @@
 import React, { useState, useEffect, useMemo, useSyncExternalStore } from "react";
 import { KategoriPengeluaran } from "./types";
 import {
+  ensurePengeluaranHydrated,
   subscribeKategoriPengeluaran,
   getKategoriPengeluaranSnapshot,
   getKategoriPengeluaranServerSnapshot,
   subscribePengeluaran,
   getPengeluaranSnapshot,
   getPengeluaranServerSnapshot,
-  addKategoriPengeluaran,
-  renameKategoriPengeluaran,
+  addKategoriPengeluaranAsync,
+  renameKategoriPengeluaranAsync,
   toggleAktifKategoriPengeluaran,
-  deleteKategoriPengeluaran,
+  deleteKategoriPengeluaranAsync,
   restoreKategoriPengeluaran,
 } from "./pengeluaranStore";
 
@@ -42,6 +43,7 @@ export function KelolaKategoriModal({ isOpen, onClose }: KelolaKategoriModalProp
 
   useEffect(() => {
     if (!isOpen) return;
+    void ensurePengeluaranHydrated();
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
@@ -59,9 +61,9 @@ export function KelolaKategoriModal({ isOpen, onClose }: KelolaKategoriModalProp
 
   if (!isOpen) return null;
 
-  const handleAdd = (e: React.FormEvent) => {
+  const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = addKategoriPengeluaran(newNama);
+    const res = await addKategoriPengeluaranAsync(newNama);
     if (!res.ok) {
       setErrorMsg(res.error || "Gagal menambah kategori.");
       return;
@@ -76,8 +78,8 @@ export function KelolaKategoriModal({ isOpen, onClose }: KelolaKategoriModalProp
     setEditingName(kat.nama);
   };
 
-  const handleSaveEdit = (id: string) => {
-    const res = renameKategoriPengeluaran(id, editingName);
+  const handleSaveEdit = async (id: string) => {
+    const res = await renameKategoriPengeluaranAsync(id, editingName);
     if (!res.ok) {
       setErrorMsg(res.error || "Gagal mengubah nama kategori.");
       return;
@@ -87,8 +89,8 @@ export function KelolaKategoriModal({ isOpen, onClose }: KelolaKategoriModalProp
     setEditingName("");
   };
 
-  const handleDelete = (kat: KategoriPengeluaran) => {
-    const res = deleteKategoriPengeluaran(kat.id);
+  const handleDelete = async (kat: KategoriPengeluaran) => {
+    const res = await deleteKategoriPengeluaranAsync(kat.id);
     if (!res.ok) {
       setErrorMsg(res.error || "Kategori tidak bisa dihapus.");
       return;

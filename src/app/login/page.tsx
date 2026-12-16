@@ -1,30 +1,60 @@
 "use client";
 
 import Image from "next/image";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/browser";
+import { isDevDemoMode, resolveAuthAccount } from "@/lib/supabase/auth-profile";
 import "./login.css";
+
+const subscribeNoop = () => () => {};
+const getClientSearch = () => window.location.search;
+const getServerSearch = () => "";
 
 export default function LoginPage() {
   const router = useRouter();
+  const devDemoEnabled = isDevDemoMode();
+  const locationSearch = useSyncExternalStore(
+    subscribeNoop,
+    getClientSearch,
+    getServerSearch
+  );
   const [showPassword, setShowPassword] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [dismissedUrlError, setDismissedUrlError] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isExiting, setIsExiting] = useState(false);
   const [autoFillBadge, setAutoFillBadge] = useState<string | null>(null);
+
+  const urlErrorMsg = (() => {
+    const code = new URLSearchParams(locationSearch).get("error");
+    if (code === "nonaktif") {
+      return "Akun Anda sedang dinonaktifkan. Hubungi Owner untuk mengaktifkan kembali akses.";
+    }
+    if (code === "config") {
+      return "Layanan autentikasi belum dikonfigurasi. Hubungi administrator sistem.";
+    }
+    if (code === "auth_unavailable") {
+      return "Layanan autentikasi sedang tidak dapat dijangkau. Silakan coba lagi beberapa saat.";
+    }
+    return null;
+  })();
+
+  const activeErrorMsg = errorMsg ?? (dismissedUrlError ? null : urlErrorMsg);
 
   useEffect(() => {
     const timer = setTimeout(() => setSplashDone(true), 3550);
     return () => clearTimeout(timer);
   }, []);
 
-  // Handler auto-fill credential ketika tombol demo admin/owner diklik
+  // Handler auto-fill credential ketika tombol demo admin/owner diklik (khusus mode development)
   const handleAutoFill = (role: "admin" | "owner") => {
+    if (!devDemoEnabled) return;
     setErrorMsg(null);
+    setDismissedUrlError(true);
     if (role === "admin") {
       setUsername("admin@summit.local");
       setPassword("admin12345");
@@ -39,6 +69,7 @@ export default function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setDismissedUrlError(true);
 
     const trimmedUser = username.trim();
     if (!trimmedUser || !password) {
@@ -49,7 +80,7 @@ export default function LoginPage() {
     setIsLoading(true);
 
     try {
-      // 1. Cek apakah koneksi Supabase telah terkonfigurasi di .env.local
+      // 1. Cek apakah koneksi Supabase telah terkonfigurasi
       if (isSupabaseConfigured()) {
         const supabase = createClient();
         if (supabase) {
@@ -70,60 +101,61 @@ export default function LoginPage() {
           }
 
           if (authData.user) {
-            // Ambil peran pengguna dari profil atau pengguna
-            let role: "owner" | "admin" = "admin";
+            const account = await resolveAuthAccount(supabase, authData.user);
 
-            // 1. Cek app_metadata / user_metadata
-            const metaRole = (authData.user.app_metadata?.role ||
-              authData.user.app_metadata?.peran ||
-              authData.user.user_metadata?.role ||
-              authData.user.user_metadata?.peran) as string | undefined;
+            // Tolak login jika akun berstatus nonaktif
+            if (account.status === "nonaktif") {
+              try {
+                await supabase.auth.signOut();
+              } catch {
+                // Abaikan error signOut, tetap blokir sesi
+              }
+              setErrorMsg(
+                "Akun Anda sedang dinonaktifkan. Hubungi Owner untuk mengaktifkan kembali akses."
+              );
+              setIsLoading(false);
+              return;
+            }
 
-            if (metaRole === "owner" || metaRole === "admin") {
-              role = metaRole;
-            } else if (trimmedUser.toLowerCase().includes("owner")) {
-              role = "owner";
-            } else {
-              // Cek tabel pengguna (docs/schema.sql)
-              const { data: userRow } = await supabase
-                .from("pengguna")
-                .select("peran")
-                .eq("id", authData.user.id)
-                .maybeSingle();
-
-              if (userRow?.peran === "owner" || userRow?.peran === "admin") {
-                role = userRow.peran;
-              } else {
-                // Cek tabel profil
-                const { data: profile } = await supabase
-                  .from("profil")
-                  .select("role")
-                  .eq("id", authData.user.id)
-                  .maybeSingle();
-                if (profile?.role === "owner" || profile?.role === "admin") {
-                  role = profile.role;
-                }
+            // Catat waktu terakhir login pada tabel pengguna (best-effort)
+            if (account.penggunaId) {
+              try {
+                await supabase
+                  .from("pengguna")
+                  .update({ terakhir_login: new Date().toISOString() })
+                  .eq("id", account.penggunaId);
+              } catch {
+                // Jangan menggagalkan login jika update timestamp gagal
               }
             }
 
-            // Simpan cookie summit_user_role agar middleware mengenali role
-            document.cookie = `summit_user_role=${role}; path=/; max-age=604800; SameSite=Lax`;
-
-            const target = role === "owner" ? "/owner/dashboard" : "/admin/dashboard";
+            const target = account.perluGantiPassword
+              ? account.role === "owner"
+                ? "/owner/profil?wajibGantiPassword=1"
+                : "/admin/profil?wajibGantiPassword=1"
+              : account.role === "owner"
+                ? "/owner/dashboard"
+                : "/admin/dashboard";
 
             setIsExiting(true);
             setTimeout(() => {
               router.push(target);
+              router.refresh();
             }, 240);
             return;
           }
         }
       }
 
-      // 2. Fallback mode (jika Supabase belum dihubungkan / offline testing)
+      // 2. Fallback mode hanya diizinkan pada mode development
+      if (!devDemoEnabled) {
+        setErrorMsg("Layanan autentikasi belum dikonfigurasi. Hubungi administrator sistem.");
+        setIsLoading(false);
+        return;
+      }
+
       await new Promise((res) => setTimeout(res, 400));
       const role = trimmedUser.toLowerCase().includes("owner") ? "owner" : "admin";
-      document.cookie = `summit_user_role=${role}; path=/; max-age=604800; SameSite=Lax`;
       const target = role === "owner" ? "/owner/dashboard" : "/admin/dashboard";
 
       setIsExiting(true);
@@ -227,6 +259,7 @@ export default function LoginPage() {
               onChange={(e) => {
                 setUsername(e.target.value);
                 setErrorMsg(null);
+                setDismissedUrlError(true);
                 setAutoFillBadge(null);
               }}
               className="h-10 w-full px-3.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-sky-500 focus:ring-4 focus:ring-sky-100 transition-all duration-150"
@@ -250,6 +283,7 @@ export default function LoginPage() {
                 onChange={(e) => {
                   setPassword(e.target.value);
                   setErrorMsg(null);
+                  setDismissedUrlError(true);
                   setAutoFillBadge(null);
                 }}
                 className="h-10 w-full pl-3.5 pr-20 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-sky-500 focus:ring-4 focus:ring-sky-100 transition-all duration-150"
@@ -266,7 +300,7 @@ export default function LoginPage() {
           </div>
 
           {/* Feedback Info / Autofill Note */}
-          {autoFillBadge && !errorMsg && (
+          {autoFillBadge && !activeErrorMsg && (
             <div className="p-2.5 rounded-lg border border-sky-200 bg-sky-50 text-sky-800 text-[11px] font-medium leading-relaxed flex items-center gap-1.5 animate-fadeIn">
               <span className="text-sky-600 font-bold">✓</span>
               <span>{autoFillBadge}</span>
@@ -274,12 +308,12 @@ export default function LoginPage() {
           )}
 
           {/* Error Message */}
-          {errorMsg && (
+          {activeErrorMsg && (
             <div
               className="p-3 rounded-lg border-l-4 border-red-500 bg-red-50 text-red-700 text-xs font-medium leading-relaxed"
               role="alert"
             >
-              {errorMsg}
+              {activeErrorMsg}
             </div>
           )}
 
@@ -302,41 +336,44 @@ export default function LoginPage() {
             )}
           </button>
 
-          {/* Divider */}
-          <div className="relative flex py-1 items-center">
-            <div className="flex-grow border-t border-slate-200" />
-            <span className="flex-shrink mx-3 text-[11px] font-medium text-slate-400">
-              Pilihan Cepat Masuk
-            </span>
-            <div className="flex-grow border-t border-slate-200" />
-          </div>
+          {/* Pilihan Cepat Masuk — khusus mode development */}
+          {devDemoEnabled && (
+            <>
+              <div className="relative flex py-1 items-center">
+                <div className="flex-grow border-t border-slate-200" />
+                <span className="flex-shrink mx-3 text-[11px] font-medium text-slate-400">
+                  Mode Pengembangan — Pilihan Cepat
+                </span>
+                <div className="flex-grow border-t border-slate-200" />
+              </div>
 
-          {/* Quick-Fill Shortcut Buttons (Admin & Owner) */}
-          <div className="flex flex-col gap-2">
-            <button
-              type="button"
-              onClick={() => handleAutoFill("admin")}
-              className="h-9 w-full rounded-lg bg-slate-950 hover:bg-slate-800 active:scale-[0.98] text-white text-xs font-semibold shadow-sm transition-all duration-150 flex items-center justify-between px-3.5 cursor-pointer group"
-              title="Klik untuk otomatis mengisi username & password Admin"
-            >
-              <span>Masuk sebagai Admin</span>
-              <span className="text-[10px] text-slate-400 group-hover:text-slate-200 font-normal">
-                Isi otomatis ↵
-              </span>
-            </button>
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleAutoFill("admin")}
+                  className="h-9 w-full rounded-lg bg-slate-950 hover:bg-slate-800 active:scale-[0.98] text-white text-xs font-semibold shadow-sm transition-all duration-150 flex items-center justify-between px-3.5 cursor-pointer group"
+                  title="Klik untuk otomatis mengisi username & password Admin"
+                >
+                  <span>Masuk sebagai Admin</span>
+                  <span className="text-[10px] text-slate-400 group-hover:text-slate-200 font-normal">
+                    Isi otomatis ↵
+                  </span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => handleAutoFill("owner")}
-              className="h-9 w-full rounded-lg bg-white hover:bg-slate-50 active:scale-[0.98] border border-slate-300 hover:border-slate-400 text-slate-800 text-xs font-semibold shadow-sm transition-all duration-150 flex items-center justify-between px-3.5 cursor-pointer group"
-              title="Klik untuk otomatis mengisi username & password Owner"
-            >
-              <span>Masuk sebagai Owner</span>
-              <span className="text-[10px] text-slate-500 group-hover:text-slate-700 font-normal">
-                Isi otomatis ↵
-              </span>
-            </button>
-          </div>
+                <button
+                  type="button"
+                  onClick={() => handleAutoFill("owner")}
+                  className="h-9 w-full rounded-lg bg-white hover:bg-slate-50 active:scale-[0.98] border border-slate-300 hover:border-slate-400 text-slate-800 text-xs font-semibold shadow-sm transition-all duration-150 flex items-center justify-between px-3.5 cursor-pointer group"
+                  title="Klik untuk otomatis mengisi username & password Owner"
+                >
+                  <span>Masuk sebagai Owner</span>
+                  <span className="text-[10px] text-slate-500 group-hover:text-slate-700 font-normal">
+                    Isi otomatis ↵
+                  </span>
+                </button>
+              </div>
+            </>
+          )}
         </form>
 
         {/* Footer Note */}

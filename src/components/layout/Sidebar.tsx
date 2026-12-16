@@ -5,13 +5,19 @@ import Link from "next/link";
 import { useState, useRef, useEffect, useSyncExternalStore } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/browser";
-import { ICONS, NAV, ROLE_INFO, type Role, type NavItem } from "@/lib/nav-config";
+import { ICONS, ROLE_INFO, type Role, type NavItem } from "@/lib/nav-config";
 import {
   getInitials,
   getProfilServerSnapshot,
   getProfilSnapshot,
   subscribeProfil,
 } from "@/features/profil/profilStore";
+import {
+  getCurrentPermissionsServerSnapshot,
+  getCurrentPermissionsSnapshot,
+  getFilteredNavItems,
+  subscribeCurrentPermissions,
+} from "@/features/pengguna/currentPermissionsStore";
 import "./sidebar.css";
 
 function Icon({ name }: { name: keyof typeof ICONS }) {
@@ -69,6 +75,12 @@ export default function Sidebar({ role, userName, onLogout }: Props) {
     getProfilSnapshot,
     getProfilServerSnapshot
   );
+  const permissions = useSyncExternalStore(
+    subscribeCurrentPermissions,
+    getCurrentPermissionsSnapshot,
+    getCurrentPermissionsServerSnapshot
+  );
+  const navItems = getFilteredNavItems(role, permissions);
   const profilAktif = profilMap[role];
   const displayName = userName ?? profilAktif.namaLengkap ?? info.name;
   const displayInitial = getInitials(displayName, role);
@@ -91,21 +103,16 @@ export default function Sidebar({ role, userName, onLogout }: Props) {
     );
   };
 
-  // State menu parent yang sedang terbuka (accordion: hanya 1 yang terbuka)
-  const [openMenu, setOpenMenu] = useState<string | null>(() => {
-    const items = NAV[role] || [];
-    const active = items.find((it) => isParentActive(it));
-    return active ? active.key : null;
-  });
+  const activeParentKey =
+    navItems.find((it) => isParentActive(it))?.key ?? null;
 
-  // Sinkronkan menu terbuka dengan halaman aktif saat navigasi rute berubah
-  useEffect(() => {
-    const items = NAV[role] || [];
-    const active = items.find((it) => isParentActive(it));
-    if (active) {
-      setOpenMenu(active.key);
-    }
-  }, [pathname, role]);
+  // State menu parent yang sedang terbuka (accordion: hanya 1 yang terbuka)
+  const [manualMenu, setManualMenu] = useState<{
+    path: string;
+    key: string | null;
+  } | null>(null);
+  const openMenu =
+    manualMenu && manualMenu.path === pathname ? manualMenu.key : activeParentKey;
 
   // 1. Hover Detection Delay (80ms): kursor menyentuh langsung responsif membuka cepat
   const handleMouseEnter = () => {
@@ -149,12 +156,15 @@ export default function Sidebar({ role, userName, onLogout }: Props) {
     // Jika sidebar sedang dalam keadaan kuncup (collapsed), otomatis buka & pin agar submenu terlihat
     if (!isExpanded) {
       setIsPinned(true);
-      setOpenMenu(key);
+      setManualMenu({ path: pathname, key });
       return;
     }
 
     // Toggle accordion
-    setOpenMenu((prev) => (prev === key ? null : key));
+    setManualMenu({
+      path: pathname,
+      key: openMenu === key ? null : key,
+    });
   };
 
   const handleLogout = async () => {
@@ -246,7 +256,7 @@ export default function Sidebar({ role, userName, onLogout }: Props) {
 
         {/* ── 2. Middle Scrollable Navigation List (Hierarchical Parent & Child) ── */}
         <nav className="side-nav">
-          {NAV[role].map((item) => {
+          {navItems.map((item) => {
             // Direct Link (mis. Dashboard, Booking, dll.)
             if (item.type === "link") {
               const active = isLinkActive(item.href);

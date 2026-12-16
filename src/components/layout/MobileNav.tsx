@@ -1,9 +1,15 @@
 // components/mobile/MobileNav.tsx
 "use client";
 
+import { useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ROLE_INFO, type Role } from "@/lib/nav-config";
+import {
+  getCurrentPermissionsServerSnapshot,
+  getCurrentPermissionsSnapshot,
+  subscribeCurrentPermissions,
+} from "@/features/pengguna/currentPermissionsStore";
 import "./mobile-nav.css";
 
 function getPageTitle(pathname: string, role: Role): string {
@@ -43,6 +49,11 @@ export default function MobileNav({ role, userName }: Props) {
   const pathname = usePathname();
   const router = useRouter();
   const info = ROLE_INFO[role];
+  const permissions = useSyncExternalStore(
+    subscribeCurrentPermissions,
+    getCurrentPermissionsSnapshot,
+    getCurrentPermissionsServerSnapshot
+  );
 
   const isMenuPage = pathname.includes("/menu");
   const currentTitle = getPageTitle(pathname, role);
@@ -73,11 +84,32 @@ export default function MobileNav({ role, userName }: Props) {
   };
 
   // Definisi 5 Tab Bottom Navigation
+  const firstReportHref = permissions.izinKhusus.includes("laporan_keuangan")
+    ? "/owner/laporan/keuangan"
+    : permissions.izinKhusus.includes("laporan_penyewaan")
+      ? "/owner/laporan/penyewaan"
+      : permissions.izinKhusus.includes("laporan_penjualan")
+        ? "/owner/laporan/penjualan"
+        : permissions.izinKhusus.includes("laporan_stok")
+          ? "/owner/laporan/stok"
+          : permissions.izinKhusus.includes("laporan_pelanggan")
+            ? "/owner/laporan/pelanggan"
+            : null;
+
   const adminTabs = [
     { key: "beranda", label: "Beranda", href: "/admin/dashboard", iconType: "grid" },
-    { key: "booking", label: "Booking", href: "/admin/booking", iconType: "calendar" },
-    { key: "transaksi", label: "Transaksi", href: "/admin/transaksi/sewa", iconType: "receipt" },
-    { key: "stok", label: "Stok", href: "/admin/stok", iconType: "layers" },
+    ...(permissions.matriks.operasional_inti
+      ? [
+          { key: "booking", label: "Booking", href: "/admin/booking", iconType: "calendar" },
+          { key: "transaksi", label: "Transaksi", href: "/admin/transaksi/sewa", iconType: "receipt" },
+        ]
+      : []),
+    ...(permissions.matriks.master_data_pengeluaran
+      ? [{ key: "stok", label: "Stok", href: "/admin/stok", iconType: "layers" }]
+      : []),
+    ...(firstReportHref
+      ? [{ key: "laporan", label: "Laporan", href: firstReportHref, iconType: "chart" }]
+      : []),
     { key: "menu", label: "Menu", href: "/admin/menu", iconType: "menu" },
   ];
 

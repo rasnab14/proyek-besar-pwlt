@@ -7,6 +7,7 @@ import "@/features/transaksi-sewa/transaksi.css";
 import {
   TransaksiJualRecord,
   JualFilterState,
+  ensureJualHydrated,
   getStoredTransaksiJual,
   JualHeader,
   JualSummaryCards,
@@ -39,11 +40,17 @@ export default function AdminTransaksiJualPage() {
   };
 
   useEffect(() => {
-    reloadData();
-    const handleUpdate = () => reloadData();
+    let active = true;
+    const handleUpdate = () => {
+      if (active) setRecords(getStoredTransaksiJual());
+    };
     window.addEventListener("summit_transaksijual_updated", handleUpdate);
     window.addEventListener("storage", handleUpdate);
+    void ensureJualHydrated().then(() => {
+      if (active) handleUpdate();
+    });
     return () => {
+      active = false;
       window.removeEventListener("summit_transaksijual_updated", handleUpdate);
       window.removeEventListener("storage", handleUpdate);
     };

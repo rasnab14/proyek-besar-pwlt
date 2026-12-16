@@ -1,11 +1,46 @@
 // components/barang/barangStore.ts
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
 import { appendRiwayatAktivitas } from "@/features/riwayat/riwayatStore";
-import { INITIAL_BARANG, INITIAL_KATEGORI, INITIAL_PAKET } from "./mockData";
-import { BarangRecord, KategoriRecord, PaketRecord } from "./types";
+import {
+  INITIAL_BARANG,
+  INITIAL_KATEGORI,
+  INITIAL_MEREK,
+  INITIAL_PAKET,
+} from "./mockData";
+import {
+  fetchAllMasterFromSupabase,
+  isNumericDbId,
+  KondisiUnitLabel,
+  RiwayatKondisiDBItem,
+  RiwayatStokDBItem,
+  syncAddMerekToSupabase,
+  syncAddUnitsToVariasiInSupabase,
+  syncAdjustJualStockInSupabase,
+  syncRestoreKategoriInSupabase,
+  syncSaveBarangToSupabase,
+  syncSavePaketToSupabase,
+  syncSoftDeleteBarangInSupabase,
+  syncSoftDeleteKategoriInSupabase,
+  syncToggleStatusPaketInSupabase,
+  syncUpdateUnitConditionInSupabase,
+  syncUpsertKategoriToSupabase,
+  UnitBarangDBRecord,
+} from "./barangSupabase";
+import {
+  BarangRecord,
+  KategoriRecord,
+  MerekRecord,
+  PaketRecord,
+} from "./types";
 
 const KEY_BARANG = "summit_data_barang";
 const KEY_KATEGORI = "summit_data_kategori";
+const KEY_MEREK = "summit_data_merek";
 const KEY_PAKET = "summit_data_paket";
+const KEY_UNITS = "summit_data_units_map";
+const KEY_STOCK_HISTORY = "summit_data_stock_history";
+const KEY_UNIT_HISTORY = "summit_data_unit_history";
+const KEY_HYDRATED_MARKER = "summit_master_supabase_hydrated";
 
 let cachedKategoriRaw: string | null | undefined = undefined;
 let cachedKategoriList: KategoriRecord[] = INITIAL_KATEGORI;
@@ -13,22 +48,198 @@ let cachedKategoriList: KategoriRecord[] = INITIAL_KATEGORI;
 let cachedBarangRaw: string | null | undefined = undefined;
 let cachedBarangList: BarangRecord[] = INITIAL_BARANG;
 
+let memoryHydrated = false;
+let inFlightHydration: Promise<boolean> | null = null;
+let lastHydratedAt = 0;
+
+export function hasBarangHydrated(): boolean {
+  if (memoryHydrated) return true;
+  if (typeof window === "undefined") return false;
+  try {
+    return sessionStorage.getItem(KEY_HYDRATED_MARKER) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function notifyBarangUpdated() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("summit_barang_updated"));
+  }
+}
+
+export function ensureBarangHydrated(force = false): Promise<boolean> {
+  if (typeof window === "undefined" || !isSupabaseConfigured()) {
+    return Promise.resolve(false);
+  }
+  if (!force && memoryHydrated && Date.now() - lastHydratedAt < 4000) {
+    return Promise.resolve(true);
+  }
+  if (!force && inFlightHydration) {
+    return inFlightHydration;
+  }
+
+  const run = (async () => {
+    try {
+      const payload = await fetchAllMasterFromSupabase();
+      if (!payload) return false;
+
+      localStorage.setItem(KEY_KATEGORI, JSON.stringify(payload.kategori));
+      localStorage.setItem(KEY_MEREK, JSON.stringify(payload.merek));
+      localStorage.setItem(KEY_BARANG, JSON.stringify(payload.barang));
+      localStorage.setItem(KEY_PAKET, JSON.stringify(payload.paket));
+      localStorage.setItem(KEY_UNITS, JSON.stringify(payload.unitsByVariasi));
+      localStorage.setItem(KEY_STOCK_HISTORY, JSON.stringify(payload.stockHistory));
+      localStorage.setItem(
+        KEY_UNIT_HISTORY,
+        JSON.stringify(payload.unitConditionHistory)
+      );
+      try {
+        sessionStorage.setItem(KEY_HYDRATED_MARKER, "1");
+      } catch {
+        // ignore sessionStorage error
+      }
+
+      cachedKategoriRaw = localStorage.getItem(KEY_KATEGORI);
+      cachedKategoriList = payload.kategori;
+      cachedBarangRaw = localStorage.getItem(KEY_BARANG);
+      cachedBarangList = payload.barang;
+
+      memoryHydrated = true;
+      lastHydratedAt = Date.now();
+      notifyBarangUpdated();
+      return true;
+    } catch (err) {
+      console.warn("ensureBarangHydrated gagal:", err);
+      return false;
+    } finally {
+      inFlightHydration = null;
+    }
+  })();
+
+  inFlightHydration = run;
+  return run;
+}
+
 export function subscribeBarang(callback: () => void): () => void {
   if (typeof window === "undefined") return () => {};
   window.addEventListener("summit_barang_updated", callback);
   window.addEventListener("storage", callback);
+  void ensureBarangHydrated();
   return () => {
     window.removeEventListener("summit_barang_updated", callback);
     window.removeEventListener("storage", callback);
   };
 }
 
+// --- UNITS & HISTORIES FROM SUPABASE ---
+export function getAllUnitsMap(): Record<string, UnitBarangDBRecord[]> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(KEY_UNITS);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function getUnitsForVariasi(variasiId: string): UnitBarangDBRecord[] {
+  const map = getAllUnitsMap();
+  return map[variasiId] ?? [];
+}
+
+export function getStoredStockHistory(): RiwayatStokDBItem[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(KEY_STOCK_HISTORY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function getStoredUnitConditionHistory(): RiwayatKondisiDBItem[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(KEY_UNIT_HISTORY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function addUnitsToVariasiAsync(
+  variasiId: string,
+  qty: number,
+  kondisiLabel: KondisiUnitLabel,
+  catatan: string
+): Promise<{ ok: boolean; codes?: string[]; error?: string }> {
+  const res = await syncAddUnitsToVariasiInSupabase(
+    variasiId,
+    qty,
+    kondisiLabel,
+    catatan
+  );
+  if (res.ok) {
+    await ensureBarangHydrated(true);
+  }
+  return res;
+}
+
+export async function updateUnitConditionAsync(
+  unitId: string,
+  kondisiLama: KondisiUnitLabel,
+  kondisiBaru: KondisiUnitLabel,
+  catatan: string
+): Promise<{ ok: boolean; error?: string }> {
+  const res = await syncUpdateUnitConditionInSupabase(
+    unitId,
+    kondisiLama,
+    kondisiBaru,
+    catatan
+  );
+  if (res.ok) {
+    await ensureBarangHydrated(true);
+  }
+  return res;
+}
+
+export async function adjustJualStockAsync(
+  variasiId: string,
+  oldStock: number,
+  newStock: number,
+  jenisMutasi: "tambah" | "kurang" | "penyesuaian",
+  alasan: string
+): Promise<{ ok: boolean; error?: string }> {
+  const res = await syncAdjustJualStockInSupabase(
+    variasiId,
+    oldStock,
+    newStock,
+    jenisMutasi,
+    alasan
+  );
+  if (res.ok) {
+    await ensureBarangHydrated(true);
+  }
+  return res;
+}
+
 // --- KATEGORI STORE ---
 export function getStoredKategori(): KategoriRecord[] {
   if (typeof window === "undefined") return INITIAL_KATEGORI;
+  if (!memoryHydrated && isSupabaseConfigured()) {
+    void ensureBarangHydrated();
+  }
   try {
     const raw = localStorage.getItem(KEY_KATEGORI);
     if (!raw) {
+      if (hasBarangHydrated()) return [];
       localStorage.setItem(KEY_KATEGORI, JSON.stringify(INITIAL_KATEGORI));
       return INITIAL_KATEGORI;
     }
@@ -72,7 +283,7 @@ export function saveOrUpdateKategori(item: KategoriRecord) {
   localStorage.setItem(KEY_KATEGORI, JSON.stringify(updated));
   cachedKategoriRaw = localStorage.getItem(KEY_KATEGORI);
   cachedKategoriList = updated;
-  window.dispatchEvent(new Event("summit_barang_updated"));
+  notifyBarangUpdated();
   return updated;
 }
 
@@ -82,7 +293,7 @@ export function deleteKategori(id: string) {
   localStorage.setItem(KEY_KATEGORI, JSON.stringify(updated));
   cachedKategoriRaw = localStorage.getItem(KEY_KATEGORI);
   cachedKategoriList = updated;
-  window.dispatchEvent(new Event("summit_barang_updated"));
+  notifyBarangUpdated();
   return updated;
 }
 
@@ -128,8 +339,18 @@ export function upsertKategoriSafe(
       localStorage.setItem(KEY_BARANG, JSON.stringify(syncedBarang));
       cachedBarangRaw = localStorage.getItem(KEY_BARANG);
       cachedBarangList = syncedBarang;
-      window.dispatchEvent(new Event("summit_barang_updated"));
+      notifyBarangUpdated();
     }
+  }
+
+  if (isSupabaseConfigured()) {
+    void syncUpsertKategoriToSupabase(nextRecord).then((res) => {
+      if (res.ok) {
+        void ensureBarangHydrated(true);
+      } else {
+        console.warn("Gagal sinkronisasi kategori ke Supabase:", res.error);
+      }
+    });
   }
 
   const role = options?.actorRole ?? "admin";
@@ -166,6 +387,12 @@ export function deleteKategoriSafe(
 
   deleteKategori(id);
 
+  if (isSupabaseConfigured() && isNumericDbId(id)) {
+    void syncSoftDeleteKategoriInSupabase(id).then((res) => {
+      if (res.ok) void ensureBarangHydrated(true);
+    });
+  }
+
   appendRiwayatAktivitas({
     penggunaNama: role === "owner" ? "Pemilik Toko" : "Admin Toko",
     penggunaPeran: role,
@@ -180,8 +407,19 @@ export function deleteKategoriSafe(
   return { ok: true, deleted: target };
 }
 
-export function restoreKategori(item: KategoriRecord, role: "admin" | "owner" = "admin"): void {
+export function restoreKategori(
+  item: KategoriRecord,
+  role: "admin" | "owner" = "admin"
+): void {
   saveOrUpdateKategori(item);
+  if (isSupabaseConfigured()) {
+    const syncOp = isNumericDbId(item.id)
+      ? syncRestoreKategoriInSupabase(item.id)
+      : syncUpsertKategoriToSupabase(item);
+    void syncOp.then(() => {
+      void ensureBarangHydrated(true);
+    });
+  }
   appendRiwayatAktivitas({
     penggunaNama: role === "owner" ? "Pemilik Toko" : "Admin Toko",
     penggunaPeran: role,
@@ -193,39 +431,159 @@ export function restoreKategori(item: KategoriRecord, role: "admin" | "owner" = 
   });
 }
 
+// --- MEREK STORE ---
+export function getStoredMerek(): MerekRecord[] {
+  if (typeof window === "undefined") return INITIAL_MEREK;
+  if (!memoryHydrated && isSupabaseConfigured()) {
+    void ensureBarangHydrated();
+  }
+  try {
+    const raw = localStorage.getItem(KEY_MEREK);
+    if (!raw) {
+      if (hasBarangHydrated()) return [];
+      localStorage.setItem(KEY_MEREK, JSON.stringify(INITIAL_MEREK));
+      return INITIAL_MEREK;
+    }
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : INITIAL_MEREK;
+  } catch {
+    return INITIAL_MEREK;
+  }
+}
+
+export function addMerekSafe(
+  nama: string,
+  kodeInput?: string
+): { ok: true; record: MerekRecord } | { ok: false; error: string } {
+  const namaClean = nama.trim();
+  if (!namaClean) {
+    return { ok: false, error: "Nama merek wajib diisi." };
+  }
+
+  const current = getStoredMerek();
+  const duplicateName = current.find(
+    (m) => m.nama.trim().toLowerCase() === namaClean.toLowerCase()
+  );
+  if (duplicateName) {
+    return { ok: false, error: `Merek "${duplicateName.nama}" sudah terdaftar.` };
+  }
+
+  const rawCode = (kodeInput || namaClean.replace(/[^a-zA-Z0-9]/g, "").slice(0, 3))
+    .toUpperCase()
+    .trim();
+  let kodeClean = rawCode || "MRK";
+  let suffix = 2;
+  while (current.some((m) => m.kode.toUpperCase() === kodeClean)) {
+    kodeClean = `${(rawCode || "MRK").slice(0, 3)}${suffix}`;
+    suffix++;
+  }
+
+  const newRecord: MerekRecord = {
+    id: `mrk-${Date.now()}`,
+    kode: kodeClean,
+    nama: namaClean,
+    aktif: true,
+  };
+  const updated = [...current, newRecord];
+  localStorage.setItem(KEY_MEREK, JSON.stringify(updated));
+  notifyBarangUpdated();
+
+  if (isSupabaseConfigured()) {
+    void syncAddMerekToSupabase(namaClean, kodeClean).then((res) => {
+      if (res.ok) {
+        void ensureBarangHydrated(true);
+      } else {
+        console.warn("Gagal menyimpan merek ke Supabase:", res.error);
+      }
+    });
+  }
+
+  return { ok: true, record: newRecord };
+}
+
+export function buildKodeVariasi(
+  kodeProduk: string,
+  merekNama: string | undefined,
+  attr: string | undefined,
+  idx: number,
+  merekList?: MerekRecord[]
+): string {
+  const base =
+    (kodeProduk || "BRG").replace(/[^a-zA-Z0-9]/g, "").toUpperCase() || "BRG";
+  const brands = merekList ?? getStoredMerek();
+  const brandClean = merekNama?.trim() || "";
+  const matchedBrand = brands.find(
+    (m) =>
+      m.nama.toLowerCase() === brandClean.toLowerCase() ||
+      m.kode.toLowerCase() === brandClean.toLowerCase()
+  );
+  const brandCode = matchedBrand
+    ? matchedBrand.kode.toUpperCase()
+    : brandClean
+      ? brandClean.replace(/[^a-zA-Z0-9]/g, "").slice(0, 3).toUpperCase()
+      : "";
+
+  const attrClean = (attr || "").replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+  const attrCode = attrClean.length > 5 ? attrClean.slice(0, 3) : attrClean;
+  const parts = [base, brandCode, attrCode].filter(Boolean);
+  if (parts.length <= 1) {
+    return `${base}-V${String(idx + 1).padStart(2, "0")}`;
+  }
+  return parts.join("-");
+}
+
 // --- BARANG STORE ---
 export function getStoredBarang(): BarangRecord[] {
   if (typeof window === "undefined") return INITIAL_BARANG;
+  if (!memoryHydrated && isSupabaseConfigured()) {
+    void ensureBarangHydrated();
+  }
   try {
     const raw = localStorage.getItem(KEY_BARANG);
     if (!raw) {
+      if (hasBarangHydrated()) return [];
       localStorage.setItem(KEY_BARANG, JSON.stringify(INITIAL_BARANG));
       return INITIAL_BARANG;
     }
     const parsed: BarangRecord[] = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return INITIAL_BARANG;
+
+    // Jika sudah terhubung & terhidrasi dari Supabase, jangan campur mock data
+    if (hasBarangHydrated()) {
+      return parsed;
+    }
+
     let hasNew = false;
     INITIAL_BARANG.forEach((initB) => {
-      const existingIdx = parsed.findIndex((p) => p.id === initB.id || p.kode === initB.kode);
+      const existingIdx = parsed.findIndex(
+        (p) => p.id === initB.id || p.kode === initB.kode
+      );
       if (existingIdx === -1) {
         parsed.push(initB);
         hasNew = true;
-      } else {
-        if (initB.variasi && parsed[existingIdx].variasi) {
-          initB.variasi.forEach((iv) => {
-            const pv = parsed[existingIdx].variasi?.find((v) => v.id === iv.id);
-            if (!pv) {
-              const matchedByName = parsed[existingIdx].variasi?.find(
-                (v) =>
-                  v.namaVariasi === iv.namaVariasi ||
-                  (v.merek === iv.merek && v.ukuran === iv.ukuran)
-              );
-              if (matchedByName && matchedByName.id !== iv.id) {
-                matchedByName.id = iv.id;
-                hasNew = true;
+      } else if (initB.variasi && parsed[existingIdx].variasi) {
+        initB.variasi.forEach((iv) => {
+          const pv = parsed[existingIdx].variasi?.find((v) => v.id === iv.id);
+          if (!pv) {
+            const matchedByName = parsed[existingIdx].variasi?.find(
+              (v) =>
+                v.namaVariasi === iv.namaVariasi ||
+                (v.merek === iv.merek && v.ukuran === iv.ukuran)
+            );
+            if (matchedByName && matchedByName.id !== iv.id) {
+              matchedByName.id = iv.id;
+              if (!matchedByName.kodeVariasi && iv.kodeVariasi) {
+                matchedByName.kodeVariasi = iv.kodeVariasi;
+                matchedByName.merekId = matchedByName.merekId || iv.merekId;
               }
+              hasNew = true;
             }
-          });
-        }
+          } else if (!pv.kodeVariasi && iv.kodeVariasi) {
+            pv.kodeVariasi = iv.kodeVariasi;
+            pv.merekId = pv.merekId || iv.merekId;
+            hasNew = true;
+          }
+        });
       }
     });
     if (hasNew) {
@@ -270,8 +628,45 @@ export function saveOrUpdateBarang(item: BarangRecord) {
   localStorage.setItem(KEY_BARANG, JSON.stringify(updated));
   cachedBarangRaw = localStorage.getItem(KEY_BARANG);
   cachedBarangList = updated;
-  window.dispatchEvent(new Event("summit_barang_updated"));
+  notifyBarangUpdated();
+
+  if (isSupabaseConfigured()) {
+    void syncSaveBarangToSupabase(item).then((res) => {
+      if (res.ok) {
+        void ensureBarangHydrated(true);
+      } else {
+        console.warn("Gagal menyimpan barang ke Supabase:", res.error);
+      }
+    });
+  }
+
   return updated;
+}
+
+export async function saveOrUpdateBarangAsync(
+  item: BarangRecord
+): Promise<{ ok: boolean; error?: string }> {
+  const current = getStoredBarang();
+  const idx = current.findIndex((b) => b.id === item.id);
+  const updated =
+    idx >= 0
+      ? current.map((b, i) => (i === idx ? item : b))
+      : [item, ...current];
+  localStorage.setItem(KEY_BARANG, JSON.stringify(updated));
+  cachedBarangRaw = localStorage.getItem(KEY_BARANG);
+  cachedBarangList = updated;
+  notifyBarangUpdated();
+
+  if (!isSupabaseConfigured()) {
+    return { ok: true };
+  }
+
+  const res = await syncSaveBarangToSupabase(item);
+  if (!res.ok) {
+    return { ok: false, error: res.error };
+  }
+  await ensureBarangHydrated(true);
+  return { ok: true };
 }
 
 export function deleteBarang(id: string) {
@@ -286,20 +681,32 @@ export function deleteBarang(id: string) {
   localStorage.setItem(KEY_BARANG, JSON.stringify(updated));
   cachedBarangRaw = localStorage.getItem(KEY_BARANG);
   cachedBarangList = updated;
-  window.dispatchEvent(new Event("summit_barang_updated"));
+  notifyBarangUpdated();
+
+  if (isSupabaseConfigured() && isNumericDbId(id)) {
+    void syncSoftDeleteBarangInSupabase(id).then((res) => {
+      if (res.ok) void ensureBarangHydrated(true);
+    });
+  }
+
   return updated;
 }
 
 // --- PAKET STORE ---
 export function getStoredPaket(): PaketRecord[] {
   if (typeof window === "undefined") return INITIAL_PAKET;
+  if (!memoryHydrated && isSupabaseConfigured()) {
+    void ensureBarangHydrated();
+  }
   try {
     const raw = localStorage.getItem(KEY_PAKET);
     if (!raw) {
+      if (hasBarangHydrated()) return [];
       localStorage.setItem(KEY_PAKET, JSON.stringify(INITIAL_PAKET));
       return INITIAL_PAKET;
     }
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : INITIAL_PAKET;
   } catch {
     return INITIAL_PAKET;
   }
@@ -316,22 +723,68 @@ export function saveOrUpdatePaket(item: PaketRecord) {
     updated = [item, ...current];
   }
   localStorage.setItem(KEY_PAKET, JSON.stringify(updated));
-  window.dispatchEvent(new Event("summit_barang_updated"));
+  notifyBarangUpdated();
+
+  if (isSupabaseConfigured()) {
+    void syncSavePaketToSupabase(item).then((res) => {
+      if (res.ok) void ensureBarangHydrated(true);
+    });
+  }
+
   return updated;
+}
+
+export async function saveOrUpdatePaketAsync(
+  item: PaketRecord,
+  itemsInput?: Array<{
+    variasiId?: string;
+    barangId?: string;
+    nama: string;
+    qty: number;
+  }>
+): Promise<{ ok: boolean; error?: string }> {
+  const current = getStoredPaket();
+  const idx = current.findIndex((p) => p.id === item.id);
+  const updated =
+    idx >= 0
+      ? current.map((p, i) => (i === idx ? item : p))
+      : [item, ...current];
+  localStorage.setItem(KEY_PAKET, JSON.stringify(updated));
+  notifyBarangUpdated();
+
+  if (!isSupabaseConfigured()) {
+    return { ok: true };
+  }
+
+  const res = await syncSavePaketToSupabase(item, itemsInput);
+  if (!res.ok) {
+    return { ok: false, error: res.error };
+  }
+  await ensureBarangHydrated(true);
+  return { ok: true };
 }
 
 export function toggleStatusPaket(id: string) {
   const current = getStoredPaket();
+  let nextAktif = true;
   const updated = current.map((p) => {
     if (p.id === id) {
+      nextAktif = p.status !== "aktif";
       return {
         ...p,
-        status: p.status === "aktif" ? ("nonaktif" as const) : ("aktif" as const),
+        status: nextAktif ? ("aktif" as const) : ("nonaktif" as const),
       };
     }
     return p;
   });
   localStorage.setItem(KEY_PAKET, JSON.stringify(updated));
-  window.dispatchEvent(new Event("summit_barang_updated"));
+  notifyBarangUpdated();
+
+  if (isSupabaseConfigured() && isNumericDbId(id)) {
+    void syncToggleStatusPaketInSupabase(id, nextAktif).then((res) => {
+      if (res.ok) void ensureBarangHydrated(true);
+    });
+  }
+
   return updated;
 }

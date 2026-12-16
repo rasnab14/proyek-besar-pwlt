@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { DAFTAR_IZIN_KHUSUS } from "./mockData";
-import { updateIzinKhususPengguna } from "./penggunaStore";
+import { updateIzinKhususPenggunaAsync } from "./penggunaStore";
 import { IzinKhususKode, PenggunaRecord } from "./types";
 
 interface HakAksesKhususModalProps {
@@ -67,10 +67,10 @@ function HakAksesKhususInner({
     setSelected((prev) => Array.from(new Set([...prev, ...laporanCodes])));
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!activeRecord) return;
     setError(null);
-    const res = updateIzinKhususPengguna(activeRecord.id, selected);
+    const res = await updateIzinKhususPenggunaAsync(activeRecord.id, selected);
     if (!res.ok) {
       setError(res.error);
       return;

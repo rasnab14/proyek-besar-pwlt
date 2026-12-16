@@ -1,16 +1,95 @@
 // src/features/riwayat/riwayatStore.ts
 // Audit log append-only: catatan riwayat aktivitas tidak boleh diubah atau dihapus (KF M.14)
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
 import { RiwayatAktivitasRecord } from "./types";
 import { INITIAL_RIWAYAT_AKTIVITAS } from "./mockData";
+import {
+  fetchAllRiwayatFromSupabase,
+  syncAppendRiwayatToSupabase,
+} from "./riwayatSupabase";
 
 const KEY_RIWAYAT = "summit_riwayat_aktivitas";
 const EVENT_RIWAYAT = "summit_riwayat_updated";
 
-let cachedRaw: string | null | undefined = undefined;
-let cachedList: RiwayatAktivitasRecord[] = INITIAL_RIWAYAT_AKTIVITAS;
+const EMPTY_RIWAYAT: RiwayatAktivitasRecord[] = [];
+
+let riwayatHydrated = false;
+let riwayatHydrationPromise: Promise<boolean> | null = null;
+let cachedList: RiwayatAktivitasRecord[] = isSupabaseConfigured()
+  ? EMPTY_RIWAYAT
+  : INITIAL_RIWAYAT_AKTIVITAS;
+
+function commitRiwayat(updated: RiwayatAktivitasRecord[]): RiwayatAktivitasRecord[] {
+  cachedList = updated;
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.setItem(KEY_RIWAYAT, JSON.stringify(updated));
+    } catch {
+      // Abaikan quota storage error
+    }
+    window.dispatchEvent(new Event(EVENT_RIWAYAT));
+  }
+  return updated;
+}
+
+export function hasRiwayatHydrated(): boolean {
+  return riwayatHydrated;
+}
+
+export async function ensureRiwayatHydrated(force = false): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+
+  if (!isSupabaseConfigured()) {
+    riwayatHydrated = true;
+    return false;
+  }
+
+  if (riwayatHydrated && !force) return true;
+  if (riwayatHydrationPromise && !force) return riwayatHydrationPromise;
+
+  riwayatHydrationPromise = (async () => {
+    try {
+      const rows = await fetchAllRiwayatFromSupabase();
+      if (!rows) return false;
+      riwayatHydrated = true;
+      commitRiwayat(rows);
+      return true;
+    } catch (err) {
+      console.error("[riwayatStore] Gagal menyinkronkan riwayat dari Supabase:", err);
+      return false;
+    } finally {
+      riwayatHydrationPromise = null;
+    }
+  })();
+
+  return riwayatHydrationPromise;
+}
 
 export function getStoredRiwayat(): RiwayatAktivitasRecord[] {
-  if (typeof window === "undefined") return INITIAL_RIWAYAT_AKTIVITAS;
+  if (typeof window === "undefined") {
+    return isSupabaseConfigured() ? EMPTY_RIWAYAT : INITIAL_RIWAYAT_AKTIVITAS;
+  }
+
+  if (isSupabaseConfigured()) {
+    if (!riwayatHydrated) {
+      void ensureRiwayatHydrated();
+      return cachedList;
+    }
+    try {
+      const raw = localStorage.getItem(KEY_RIWAYAT);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          cachedList = parsed;
+          return cachedList;
+        }
+      }
+    } catch {
+      // Gunakan cache memori
+    }
+    return cachedList;
+  }
+
   try {
     const raw = localStorage.getItem(KEY_RIWAYAT);
     if (!raw) {
@@ -26,6 +105,9 @@ export function getStoredRiwayat(): RiwayatAktivitasRecord[] {
 
 export function subscribeRiwayat(callback: () => void): () => void {
   if (typeof window === "undefined") return () => {};
+  if (!riwayatHydrated) {
+    void ensureRiwayatHydrated();
+  }
   window.addEventListener(EVENT_RIWAYAT, callback);
   window.addEventListener("storage", callback);
   return () => {
@@ -35,23 +117,11 @@ export function subscribeRiwayat(callback: () => void): () => void {
 }
 
 export function getRiwayatSnapshot(): RiwayatAktivitasRecord[] {
-  if (typeof window === "undefined") return INITIAL_RIWAYAT_AKTIVITAS;
-  try {
-    const raw = localStorage.getItem(KEY_RIWAYAT);
-    if (cachedRaw !== undefined && raw === cachedRaw) {
-      return cachedList;
-    }
-    const resolved = getStoredRiwayat();
-    cachedRaw = localStorage.getItem(KEY_RIWAYAT);
-    cachedList = resolved;
-    return cachedList;
-  } catch {
-    return cachedList;
-  }
+  return cachedList;
 }
 
 export function getRiwayatServerSnapshot(): RiwayatAktivitasRecord[] {
-  return INITIAL_RIWAYAT_AKTIVITAS;
+  return isSupabaseConfigured() ? EMPTY_RIWAYAT : INITIAL_RIWAYAT_AKTIVITAS;
 }
 
 /** Menambahkan catatan aktivitas baru secara append-only (tanpa ubah/hapus log lama) */
@@ -89,10 +159,11 @@ export function appendRiwayatAktivitas(
   };
 
   const current = getStoredRiwayat();
-  const updated = [next, ...current];
-  localStorage.setItem(KEY_RIWAYAT, JSON.stringify(updated));
-  cachedRaw = localStorage.getItem(KEY_RIWAYAT);
-  cachedList = updated;
-  window.dispatchEvent(new Event(EVENT_RIWAYAT));
+  const updated = commitRiwayat([next, ...current]);
+
+  if (isSupabaseConfigured()) {
+    void syncAppendRiwayatToSupabase(entry).then(() => ensureRiwayatHydrated(true));
+  }
+
   return updated;
 }

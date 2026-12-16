@@ -1,16 +1,18 @@
 // app/admin/booking/page.tsx
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import "@/features/booking/booking.css";
 import {
   BookingRecord,
   BookingFilterState,
   INITIAL_BOOKINGS,
+  ensureBookingHydrated,
   getStoredBookings,
   saveOrUpdateBooking,
-  deleteBookingFromStore,
+  cancelBookingAsync,
+  deleteBookingAsync,
   BookingPageHeader,
   BookingSummaryCards,
   BookingSearchFilters,
@@ -20,21 +22,48 @@ import {
   BookingDetailModal,
   BookingCancellationDialog,
 } from "@/features/booking";
-import { getStoredTransaksiSewa, deleteTransaksiSewa } from "@/features/transaksi-sewa";
+import {
+  ensureSewaHydrated,
+  getStoredTransaksiSewa,
+  deleteTransaksiSewaAsync,
+} from "@/features/transaksi-sewa";
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
+import {
+  getCurrentPermissionsServerSnapshot,
+  getCurrentPermissionsSnapshot,
+  subscribeCurrentPermissions,
+} from "@/features/pengguna/currentPermissionsStore";
 
 export default function AdminBookingPage() {
   const router = useRouter();
 
   // ─── Data State (Synced with Shared Booking Store) ───
-  const [bookings, setBookings] = useState<BookingRecord[]>(INITIAL_BOOKINGS);
+  const [bookings, setBookings] = useState<BookingRecord[]>(
+    isSupabaseConfigured() ? [] : INITIAL_BOOKINGS
+  );
+  const permissions = useSyncExternalStore(
+    subscribeCurrentPermissions,
+    getCurrentPermissionsSnapshot,
+    getCurrentPermissionsServerSnapshot
+  );
+  const canCancelBooking =
+    permissions.role === "owner" ||
+    permissions.matriks.pembatalan_booking ||
+    permissions.izinKhusus.includes("pembatalan_booking");
 
   useEffect(() => {
-    setBookings(getStoredBookings());
+    let active = true;
     const handleUpdate = () => {
-      setBookings(getStoredBookings());
+      if (active) setBookings(getStoredBookings());
     };
     window.addEventListener("summit_bookings_updated", handleUpdate);
-    return () => window.removeEventListener("summit_bookings_updated", handleUpdate);
+    void Promise.all([ensureBookingHydrated(), ensureSewaHydrated()]).then(() => {
+      if (active) handleUpdate();
+    });
+    return () => {
+      active = false;
+      window.removeEventListener("summit_bookings_updated", handleUpdate);
+    };
   }, []);
 
   // ─── Filter State ───
@@ -148,6 +177,13 @@ export default function AdminBookingPage() {
 
   const handleStartCancel = (booking: BookingRecord) => {
     setIsDetailOpen(false);
+    if (!canCancelBooking) {
+      showToast(
+        "Anda tidak memiliki izin pembatalan booking terkonfirmasi. Hubungi Owner untuk mengaktifkan izin.",
+        "danger"
+      );
+      return;
+    }
     const allTx = getStoredTransaksiSewa();
     const linkedTakenTx = allTx.find(
       (t) =>
@@ -165,53 +201,71 @@ export default function AdminBookingPage() {
     setCancellingBooking(booking);
   };
 
-  const handleConfirmCancel = (bookingId: string, alasan: string) => {
-    let updatedBooking: BookingRecord | null = null;
-    setBookings((prev) =>
-      prev.map((b) => {
-        if (b.id === bookingId) {
-          updatedBooking = {
-            ...b,
-            status: "dibatalkan",
-            dpStatus: b.dpNominal > 0 ? "hangus" : b.dpStatus,
-            alasanPembatalan: alasan,
-            waktuPembatalan: "Hari Ini, Baru Saja",
-            userPembatalan: "Admin",
-            riwayat: [
-              {
-                waktu: "Hari Ini, Baru Saja",
-                user: "Admin",
-                aksi: "Booking Dibatalkan",
-                catatan: `Alasan: ${alasan}. DP hangus: Rp ${b.dpNominal.toLocaleString()}`,
-              },
-              ...b.riwayat,
-            ],
-          };
-          return updatedBooking;
+  const handleConfirmCancel = async (bookingId: string, alasan: string) => {
+    try {
+      const targetBooking = bookings.find((b) => b.id === bookingId);
+      if (isSupabaseConfigured()) {
+        const allTx = getStoredTransaksiSewa();
+        const linkedUnfinishedTx = allTx.find(
+          (t) =>
+            ((t.bookingId && t.bookingId.toLowerCase() === bookingId.toLowerCase()) ||
+              (t.bookingKode && targetBooking && t.bookingKode.toLowerCase() === targetBooking.kode.toLowerCase())) &&
+            t.statusPengambilan === "belum_diambil"
+        );
+        if (linkedUnfinishedTx) {
+          await deleteTransaksiSewaAsync(linkedUnfinishedTx.id);
         }
-        return b;
-      })
-    );
-    if (updatedBooking) {
-      saveOrUpdateBooking(updatedBooking);
-
-      // Sesuai Poin 4: Booking yang dibatalkan tidak boleh masuk menjadi transaksi penyewaan aktif
-      const allTx = getStoredTransaksiSewa();
-      const linkedUnfinishedTx = allTx.find(
-        (t) =>
-          ((t.bookingId && t.bookingId.toLowerCase() === bookingId.toLowerCase()) ||
-            (t.bookingKode && updatedBooking && t.bookingKode.toLowerCase() === (updatedBooking as BookingRecord).kode.toLowerCase())) &&
-          t.statusPengambilan === "belum_diambil"
-      );
-      if (linkedUnfinishedTx) {
-        deleteTransaksiSewa(linkedUnfinishedTx.id);
+        await cancelBookingAsync(bookingId, alasan);
+        setBookings(getStoredBookings());
+      } else {
+        let updatedBooking: BookingRecord | null = null;
+        setBookings((prev) =>
+          prev.map((b) => {
+            if (b.id === bookingId) {
+              updatedBooking = {
+                ...b,
+                status: "dibatalkan",
+                dpStatus: b.dpNominal > 0 ? "hangus" : b.dpStatus,
+                alasanPembatalan: alasan,
+                waktuPembatalan: "Hari Ini, Baru Saja",
+                userPembatalan: "Admin",
+                riwayat: [
+                  {
+                    waktu: "Hari Ini, Baru Saja",
+                    user: "Admin",
+                    aksi: "Booking Dibatalkan",
+                    catatan: `Alasan: ${alasan}. DP hangus: Rp ${b.dpNominal.toLocaleString()}`,
+                  },
+                  ...b.riwayat,
+                ],
+              };
+              return updatedBooking;
+            }
+            return b;
+          })
+        );
+        if (updatedBooking) {
+          saveOrUpdateBooking(updatedBooking);
+          const allTx = getStoredTransaksiSewa();
+          const linkedUnfinishedTx = allTx.find(
+            (t) =>
+              ((t.bookingId && t.bookingId.toLowerCase() === bookingId.toLowerCase()) ||
+                (t.bookingKode && updatedBooking && t.bookingKode.toLowerCase() === (updatedBooking as BookingRecord).kode.toLowerCase())) &&
+              t.statusPengambilan === "belum_diambil"
+          );
+          if (linkedUnfinishedTx) {
+            await deleteTransaksiSewaAsync(linkedUnfinishedTx.id);
+          }
+        }
       }
+      setCancellingBooking(null);
+      showToast(`Booking berhasil dibatalkan. Alokasi stok telah dikembalikan ke toko.`, "danger");
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Gagal membatalkan booking.", "danger");
     }
-    setCancellingBooking(null);
-    showToast(`Booking berhasil dibatalkan. Alokasi stok telah dikembalikan ke toko.`, "danger");
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!deletingBooking) return;
 
     const allTx = getStoredTransaksiSewa();
@@ -230,21 +284,24 @@ export default function AdminBookingPage() {
       return;
     }
 
-    // Sesuai Poin 4: Bersihkan transaksi sewa aktif belum diambil jika ada
-    const linkedUnfinishedTx = allTx.find(
-      (t) =>
-        ((t.bookingId && t.bookingId.toLowerCase() === deletingBooking.id.toLowerCase()) ||
-          (t.bookingKode && t.bookingKode.toLowerCase() === deletingBooking.kode.toLowerCase())) &&
-        t.statusPengambilan === "belum_diambil"
-    );
-    if (linkedUnfinishedTx) {
-      deleteTransaksiSewa(linkedUnfinishedTx.id);
-    }
+    try {
+      const linkedUnfinishedTx = allTx.find(
+        (t) =>
+          ((t.bookingId && t.bookingId.toLowerCase() === deletingBooking.id.toLowerCase()) ||
+            (t.bookingKode && t.bookingKode.toLowerCase() === deletingBooking.kode.toLowerCase())) &&
+          t.statusPengambilan === "belum_diambil"
+      );
+      if (linkedUnfinishedTx) {
+        await deleteTransaksiSewaAsync(linkedUnfinishedTx.id);
+      }
 
-    deleteBookingFromStore(deletingBooking.id);
-    setBookings((prev) => prev.filter((b) => b.id !== deletingBooking.id));
-    showToast(`Data booking ${deletingBooking.kode} berhasil dihapus dan alokasi stok telah dikembalikan.`, "success");
-    setDeletingBooking(null);
+      await deleteBookingAsync(deletingBooking.id);
+      setBookings((prev) => prev.filter((b) => b.id !== deletingBooking.id));
+      showToast(`Data booking ${deletingBooking.kode} berhasil dihapus dan alokasi stok telah dikembalikan.`, "success");
+      setDeletingBooking(null);
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Gagal menghapus data booking.", "danger");
+    }
   };
 
   return (
@@ -334,6 +391,7 @@ export default function AdminBookingPage() {
         onEditBooking={handleOpenEdit}
         onConfirmBooking={handleConfirmDraft}
         onCancelBooking={handleStartCancel}
+        canCancelBooking={canCancelBooking}
       />
 
       {/* 2. Cancellation Dialog with Reason */}

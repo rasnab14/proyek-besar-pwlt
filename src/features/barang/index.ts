@@ -1,6 +1,7 @@
 // components/barang/index.ts
 export * from "./types";
 export * from "./mockData";
+export * from "./barangSupabase";
 export * from "./barangStore";
 export * from "./FormKategoriModal";
 export * from "./KategoriPageContent";

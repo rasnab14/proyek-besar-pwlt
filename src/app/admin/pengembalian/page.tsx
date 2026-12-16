@@ -6,6 +6,7 @@ import Link from "next/link";
 import "@/features/transaksi-sewa/transaksi.css";
 import {
   TransaksiSewaRecord,
+  ensureSewaHydrated,
   getStoredTransaksiSewa,
   SewaDetailModal,
   PrintReceiptModal,
@@ -37,11 +38,20 @@ export default function AdminPengembalianPage() {
   };
 
   useEffect(() => {
-    reloadData();
-    const handleUpdate = () => reloadData();
+    let active = true;
+    const handleUpdate = () => {
+      if (active) {
+        const all = getStoredTransaksiSewa();
+        setRecords(all.filter((r) => r.statusPengambilan === "sudah_diambil"));
+      }
+    };
     window.addEventListener("summit_transaksi_updated", handleUpdate);
     window.addEventListener("storage", handleUpdate);
+    void ensureSewaHydrated().then(() => {
+      if (active) handleUpdate();
+    });
     return () => {
+      active = false;
       window.removeEventListener("summit_transaksi_updated", handleUpdate);
       window.removeEventListener("storage", handleUpdate);
     };

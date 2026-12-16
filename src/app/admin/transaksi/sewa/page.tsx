@@ -7,9 +7,9 @@ import "@/features/transaksi-sewa/transaksi.css";
 import {
   TransaksiSewaRecord,
   SewaFilterState,
+  ensureSewaHydrated,
   getStoredTransaksiSewa,
-  saveOrUpdateTransaksiSewa,
-  deleteTransaksiSewa,
+  deleteTransaksiSewaAsync,
   SewaHeader,
   SewaSummaryCards,
   SewaFilterBar,
@@ -20,6 +20,7 @@ import {
   PrintReceiptModal,
   HandoverModal,
 } from "@/features/transaksi-sewa";
+import { ensureBookingHydrated } from "@/features/booking";
 
 export default function AdminTransaksiSewaPage() {
   const [records, setRecords] = useState<TransaksiSewaRecord[]>([]);
@@ -52,11 +53,17 @@ export default function AdminTransaksiSewaPage() {
   };
 
   useEffect(() => {
-    reloadData();
-    const handleUpdate = () => reloadData();
+    let active = true;
+    const handleUpdate = () => {
+      if (active) setRecords(getStoredTransaksiSewa());
+    };
     window.addEventListener("summit_transaksi_updated", handleUpdate);
     window.addEventListener("storage", handleUpdate);
+    void Promise.all([ensureSewaHydrated(), ensureBookingHydrated()]).then(() => {
+      if (active) handleUpdate();
+    });
     return () => {
+      active = false;
       window.removeEventListener("summit_transaksi_updated", handleUpdate);
       window.removeEventListener("storage", handleUpdate);
     };
@@ -120,16 +127,21 @@ export default function AdminTransaksiSewaPage() {
     setDeletingRecord(r);
   };
 
-  const confirmDeleteRecord = () => {
+  const confirmDeleteRecord = async () => {
     if (!deletingRecord) return;
-    const res = deleteTransaksiSewa(deletingRecord.id);
-    if (res.success) {
-      showToast(`Transaksi ${deletingRecord.kode} berhasil dihapus dan stok barang telah dikembalikan.`, "success");
-      reloadData();
-    } else {
-      showToast(res.message || "Gagal menghapus transaksi.", "error");
+    try {
+      const res = await deleteTransaksiSewaAsync(deletingRecord.id);
+      if (res.success) {
+        showToast(`Transaksi ${deletingRecord.kode} berhasil dihapus dan stok barang telah dikembalikan.`, "success");
+        reloadData();
+      } else {
+        showToast(res.message || "Gagal menghapus transaksi.", "error");
+      }
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Gagal menghapus transaksi.", "error");
+    } finally {
+      setDeletingRecord(null);
     }
-    setDeletingRecord(null);
   };
 
   return (

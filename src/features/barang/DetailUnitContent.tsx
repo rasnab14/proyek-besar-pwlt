@@ -5,7 +5,18 @@ import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BarangRecord, VariasiBarang } from "./types";
-import { getStoredBarang, saveOrUpdateBarang } from "./barangStore";
+import {
+  addUnitsToVariasiAsync,
+  ensureBarangHydrated,
+  getStoredBarang,
+  getStoredStockHistory,
+  getStoredUnitConditionHistory,
+  getUnitsForVariasi,
+  hasBarangHydrated,
+  saveOrUpdateBarang,
+  updateUnitConditionAsync,
+} from "./barangStore";
+import { isNumericDbId } from "./barangSupabase";
 import "./barang.css";
 
 interface DetailUnitContentProps {
@@ -23,6 +34,7 @@ export type UnitCondition =
   | "Perawatan";
 
 export interface PhysicalUnit {
+  id?: string;
   kodeUnit: string;
   kondisi: UnitCondition;
   alokasi: string;
@@ -73,48 +85,104 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
   const [addUnitQty, setAddUnitQty] = useState<number>(1);
   const [addUnitCondition, setAddUnitCondition] = useState<UnitCondition>("Tersedia");
   const [addUnitNotes, setAddUnitNotes] = useState<string>("");
+  const [isHydrated, setIsHydrated] = useState<boolean>(false);
+  const [isSavingAction, setIsSavingAction] = useState<boolean>(false);
 
   const basePath = role === "owner" ? "/owner/barang" : "/admin/barang";
   const decodedUnitParam = decodeURIComponent(unitParam);
 
-  // Load product and variation
+  // Load product and variation + auto hydrate from Supabase
   useEffect(() => {
-    const all = getStoredBarang();
-    const foundBarang = all.find(
-      (b) => b.kode.toLowerCase() === kode.toLowerCase() || b.id.toLowerCase() === kode.toLowerCase()
-    );
+    const syncProductAndVar = () => {
+      const hydrated = hasBarangHydrated();
+      setIsHydrated(hydrated);
+      const all = getStoredBarang();
+      const foundBarang = all.find(
+        (b) => b.kode.toLowerCase() === kode.toLowerCase() || b.id.toLowerCase() === kode.toLowerCase()
+      );
 
-    if (foundBarang) {
-      setBarang(foundBarang);
-      const varList = foundBarang.variasi || [];
-      // Match by id or match by index or decodedParam
-      let foundVar = varList.find((v) => v.id === decodedUnitParam || v.id === unitParam);
-      if (!foundVar) {
-        // Try match by prefix/index if passed as var-X
-        if (decodedUnitParam.startsWith("var-")) {
+      if (foundBarang) {
+        setBarang(foundBarang);
+        const varList = foundBarang.variasi || [];
+        let foundVar = varList.find((v) => v.id === decodedUnitParam || v.id === unitParam);
+        if (!foundVar && decodedUnitParam.startsWith("var-")) {
           const idx = parseInt(decodedUnitParam.replace("var-", ""), 10);
           if (!isNaN(idx) && varList[idx]) foundVar = varList[idx];
         }
+        if (!foundVar) {
+          foundVar = varList.find(
+            (v) =>
+              v.kodeVariasi?.toLowerCase() === decodedUnitParam.toLowerCase() ||
+              v.merek?.toLowerCase() === decodedUnitParam.toLowerCase() ||
+              v.kodeUnitRange?.toLowerCase() === decodedUnitParam.toLowerCase() ||
+              v.namaVariasi?.toLowerCase() === decodedUnitParam.toLowerCase()
+          );
+        }
+        setVariasi(foundVar || null);
+      } else {
+        setBarang(null);
+        setVariasi(null);
       }
-      if (!foundVar) {
-        // Try match by merek, range, or namaVariasi
-        foundVar = varList.find(
-          (v) =>
-            v.merek?.toLowerCase() === decodedUnitParam.toLowerCase() ||
-            v.kodeUnitRange?.toLowerCase() === decodedUnitParam.toLowerCase() ||
-            v.namaVariasi?.toLowerCase() === decodedUnitParam.toLowerCase()
-        );
-      }
-      // If not found, strictly set to null so "Variasi Unit Tidak Ditemukan" is displayed without redirecting to another variation
-      setVariasi(foundVar || null);
-    }
+    };
+
+    syncProductAndVar();
+    void ensureBarangHydrated();
+    window.addEventListener("summit_barang_updated", syncProductAndVar);
+    return () => {
+      window.removeEventListener("summit_barang_updated", syncProductAndVar);
+    };
   }, [kode, unitParam, decodedUnitParam]);
 
-  // Generate / restore physical units
+  // Load physical units (nyata dari Supabase bila terhidrasi, fallback ke simulasi saat offline)
   useEffect(() => {
     if (!barang || !variasi) return;
 
-    // Load saved conditions from localStorage
+    if (isHydrated && isNumericDbId(variasi.id)) {
+      const dbUnits = getUnitsForVariasi(variasi.id);
+      const mappedUnits: PhysicalUnit[] = dbUnits.map((u) => ({
+        id: u.id,
+        kodeUnit: u.kodeUnit,
+        kondisi: u.kondisi,
+        alokasi: u.kondisi === "Disewa" ? "Sedang disewa" : "Belum dialokasikan",
+        diperbarui: new Date(u.dibuatPada).toLocaleString("id-ID", {
+          day: "numeric",
+          month: "short",
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+        catatan: u.catatan || "",
+      }));
+      setUnits(mappedUnits);
+
+      const condLogs: UnitHistoryLog[] = getStoredUnitConditionHistory()
+        .filter((l) => l.variasiId === variasi.id)
+        .map((l) => ({
+          id: `cond-${l.id}`,
+          waktu: l.waktu,
+          kodeUnit: l.kodeUnit,
+          perubahan: l.kondisiLama
+            ? `Perubahan kondisi: ${l.kondisiLama} → ${l.kondisiBaru}`
+            : `Kondisi ditetapkan: ${l.kondisiBaru}`,
+          oleh: l.petugas,
+          catatan: l.catatan || undefined,
+        }));
+
+      const stockLogs: UnitHistoryLog[] = getStoredStockHistory()
+        .filter((s) => s.variasiId === variasi.id)
+        .map((s) => ({
+          id: `stk-${s.id}`,
+          waktu: s.waktu,
+          kodeUnit: variasi.kodeVariasi || variasi.namaVariasi,
+          perubahan: s.alasan,
+          oleh: s.petugas,
+          catatan: s.keterangan || undefined,
+        }));
+
+      setHistoryLogs([...condLogs, ...stockLogs]);
+      return;
+    }
+
+    // Fallback offline mode
     let savedOverrides: Record<string, { kondisi: UnitCondition; catatan?: string; diperbarui: string }> = {};
     try {
       const raw = localStorage.getItem("summit_unit_conditions");
@@ -223,7 +291,7 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
         catatan: "Kondisi awal masuk: Tersedia siap pakai.",
       },
     ]);
-  }, [barang, variasi]);
+  }, [barang, variasi, isHydrated]);
 
   // KPI Calculations
   const conditionCounts = useMemo(() => {
@@ -258,8 +326,29 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
   }, [units, activeFilter, searchUnit]);
 
   // Handle Save Ubah Kondisi
-  const handleSaveCondition = () => {
-    if (!selectedUnitForEdit) return;
+  const handleSaveCondition = async () => {
+    if (!selectedUnitForEdit || isSavingAction) return;
+
+    if (isHydrated && selectedUnitForEdit.id && isNumericDbId(selectedUnitForEdit.id)) {
+      setIsSavingAction(true);
+      try {
+        const res = await updateUnitConditionAsync(
+          selectedUnitForEdit.id,
+          selectedUnitForEdit.kondisi,
+          newCondition,
+          editNotes
+        );
+        if (!res.ok) {
+          alert(res.error || "Gagal memperbarui kondisi unit di database.");
+          return;
+        }
+      } finally {
+        setIsSavingAction(false);
+      }
+      setSelectedUnitForEdit(null);
+      setEditNotes("");
+      return;
+    }
 
     const updated = units.map((u) => {
       if (u.kodeUnit === selectedUnitForEdit.kodeUnit) {
@@ -307,6 +396,21 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
   // Preview kode unit berikutnya yang akan digenerate otomatis
   const nextCodePreview = useMemo(() => {
     if (!barang) return { prefix: "UNT", startNum: 1, endNum: 1, padLen: 3, previewText: "" };
+    if (isHydrated && variasi) {
+      const rawPrefix = String(
+        variasi.awalanKodeUnit ||
+          (variasi.kodeVariasi ? `${variasi.kodeVariasi}-` : `${barang.kode}-`)
+      );
+      const lastCounter = Math.max(Number(variasi.unitTerakhir ?? 0), units.length);
+      const qty = Math.max(1, Number(addUnitQty) || 1);
+      const startNum = lastCounter + 1;
+      const endNum = lastCounter + qty;
+      const startCode = `${rawPrefix}${String(startNum).padStart(3, "0")}`;
+      const endCode = `${rawPrefix}${String(endNum).padStart(3, "0")}`;
+      const previewText = qty > 1 ? `${startCode} – ${endCode}` : startCode;
+      return { prefix: rawPrefix, startNum, endNum, padLen: 3, previewText };
+    }
+
     let prefix = barang.kode || "UNT";
     let maxNum = 0;
     let padLen = 3;
@@ -331,11 +435,33 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
     const previewText = qty > 1 ? `${startCode} – ${endCode}` : startCode;
 
     return { prefix, startNum, endNum, padLen, previewText };
-  }, [barang, units, addUnitQty]);
+  }, [barang, variasi, units, addUnitQty, isHydrated]);
 
   // Handler Tambah Unit Otomatis
-  const handleAddUnits = () => {
-    if (!barang || !variasi || addUnitQty < 1) return;
+  const handleAddUnits = async () => {
+    if (!barang || !variasi || addUnitQty < 1 || isSavingAction) return;
+
+    if (isHydrated && isNumericDbId(variasi.id)) {
+      setIsSavingAction(true);
+      try {
+        const res = await addUnitsToVariasiAsync(
+          variasi.id,
+          Math.max(1, Number(addUnitQty) || 1),
+          addUnitCondition,
+          addUnitNotes
+        );
+        if (!res.ok) {
+          alert(res.error || "Gagal menambah unit fisik ke Supabase.");
+          return;
+        }
+      } finally {
+        setIsSavingAction(false);
+      }
+      setIsAddUnitOpen(false);
+      setAddUnitQty(1);
+      setAddUnitNotes("");
+      return;
+    }
 
     const { prefix, startNum, endNum, padLen, previewText } = nextCodePreview;
     const newUnitsCreated: PhysicalUnit[] = [];

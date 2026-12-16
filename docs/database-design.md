@@ -27,6 +27,7 @@ erDiagram
     KATEGORI_BARANG ||--o{ BARANG : mengelompokkan
     BARANG ||--o{ BARANG_SPESIFIKASI : "memakai spesifikasi"
     BARANG ||--o{ VARIASI_BARANG : "punya variasi"
+    MEREK |o--o{ VARIASI_BARANG : memproduksi
     VARIASI_BARANG ||--o{ UNIT_BARANG : "punya unit (barang sewa)"
     UNIT_BARANG ||--o{ RIWAYAT_KONDISI_UNIT : "riwayat kondisi"
     VARIASI_BARANG ||--o{ RIWAYAT_STOK : "riwayat stok"
@@ -75,7 +76,12 @@ erDiagram
       text kode UK
       jenis_barang jenis
       bigint kategori_id FK }
+    MEREK { bigint id PK
+      text kode UK
+      citext nama UK }
     VARIASI_BARANG { bigint id PK
+      bigint merek_id FK
+      text kode_variasi UK
       jsonb spesifikasi
       bigint harga_sewa
       bigint harga_jual
@@ -136,7 +142,7 @@ erDiagram
 | Akses | `pengguna`, `izin`, `pengguna_izin` | Akun Admin/Owner (mendukung tautan `auth_user_id` Supabase & flag `perlu_ganti_password` setelah reset) dan hak akses khusus (5 laporan + pembatalan booking) |
 | Audit | `riwayat_aktivitas` | Login, logout, tambah, ubah, hapus, batal, perubahan status/kondisi; data sebelum & sesudah dalam `jsonb`; alasan wajib untuk hapus dan batal; tidak dapat diubah |
 | Pelanggan | `pelanggan` | Kode otomatis `PL-xxxx`, nama & telepon wajib (unik agar tidak tercatat ganda), alamat & instansi opsional; tanpa pencatatan nomor KTP/SIM |
-| Barang | `kategori_barang`, `barang`, `barang_spesifikasi`, `variasi_barang` | Barang sewa atau jual, spesifikasi bawaan & "spesifikasi lain" (maksimal 3, dijaga trigger), variasi beserta harga, satuan, dan ambang `stok_minimum` |
+| Barang | `kategori_barang`, `merek`, `barang`, `barang_spesifikasi`, `variasi_barang` | Barang sewa atau jual, master merek terstandar, spesifikasi bawaan & "spesifikasi lain" (maksimal 3, dijaga trigger), variasi dengan `kode_variasi` (SKU) terpisah dari `id` dan `kode_unit`, beserta harga, satuan, dan ambang `stok_minimum` |
 | Stok | `unit_barang`, `riwayat_kondisi_unit`, `riwayat_stok` | Unit fisik dengan kode unik, enam kondisi, riwayat perubahan kondisi dan mutasi stok (beserta `alasan` penyesuaian) |
 | Paket | `paket`, `paket_isi` | Paket (`PKT-xxx`) dan barang penyusunnya (hanya Barang Sewa, dijaga trigger), dilengkapi foto visual fleksibel (unggah berkas atau URL gambar eksternal) |
 | Booking | `booking`, `booking_item` | Booking dengan status `draft`, `selesai`, `dibatalkan` (langsung `draft → selesai` tanpa `dikonfirmasi`); menyimpan `tgl_booking`, `tgl_mulai`, `durasi_hari`, `tgl_selesai`, DP wajib & disepakati, `dp_dibayar`, `status_pembayaran`; tanpa input tanggal pengambilan aktual; item satuan/paket dengan snapshot komposisi & harga |
@@ -154,7 +160,9 @@ Struk/bukti dan laporan tidak punya tabel sendiri. Keduanya dibentuk dari data t
 |---|---|
 | Unit tidak boleh dobel pada periode yang bertumpang tindih | `EXCLUDE USING gist (unit_id WITH =, periode WITH &&)` pada `transaksi_sewa_unit` |
 | Kode unit unik dan penomoran berlanjut | `unit_barang.kode_unit` unik, `variasi_barang.unit_terakhir` |
-| Variasi ganda ditolak | `UNIQUE (barang_id, spesifikasi)` |
+| Merek konsisten tanpa duplikasi huruf besar-kecil | `merek.nama` bertipe `citext UNIQUE` dan `merek.kode` unik |
+| Identitas variasi (SKU) unik dan terpisah dari kode unit | `variasi_barang.kode_variasi` unik |
+| Variasi ganda ditolak | `UNIQUE NULLS NOT DISTINCT (barang_id, merek_id, spesifikasi)` |
 | Spesifikasi lain maksimal 3 | Trigger `batasi_spesifikasi_lain` |
 | Hanya Barang Sewa masuk paket | Trigger `hanya_barang_sewa` |
 | Item booking atau transaksi: barang satuan atau paket, tidak keduanya | `CHECK ck_*_item_tipe` |
@@ -179,7 +187,7 @@ Aturan yang dijalankan di aplikasi (karena tergantung konteks atau waktu):
 
 | Objek | Kegunaan |
 |---|---|
-| `v_stok_variasi` | Ringkasan per Variasi (barang aktif): total, tersedia, disewa, dicuci, persiapan, rusak, perawatan |
+| `v_stok_variasi` | Ringkasan per Variasi (barang aktif) lengkap dengan `kode_variasi` dan `merek`: total, tersedia, disewa, dicuci, persiapan, rusak, perawatan |
 | `v_monitoring_sewa` | Tracking masa sewa & monitoring penyewaan (`Belum Diambil`, `Sedang Disewa`, `Menunggu Pengembalian`, `Terlambat`, `Selesai`, `Batal`), `sisa_hari`, `mendekati_jatuh_tempo` (H-1/Hari-H), `hari_terlambat`, dan `sisa_tagihan` |
 | `v_penerimaan` | Uang diterima per tanggal (WIB), jenis, metode, dan `sumber` (`sewa`, `booking`, `jual`, `dp_hangus`). Dasar Laporan Keuangan (kas riil terpisah dari tagihan & DP hangus terpisah dari omzet sewa) |
 | `ketersediaan_variasi(variasi, mulai, selesai, abaikan_booking)` | Jumlah tersedia pada periode: unit operasional (bukan `rusak`/`perawatan`), dikurangi booking `selesai` yang bertumpuk (satuan & isi paket, bila belum menjadi transaksi sewa aktif), dikurangi unit yang sedang dialokasikan pada transaksi sewa aktif |

@@ -4,8 +4,16 @@
 import React, { useState, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { BarangRecord, JenisBarang, VariasiBarang } from "./types";
-import { getStoredBarang, saveOrUpdateBarang, getStoredKategori } from "./barangStore";
+import { BarangRecord, JenisBarang, MerekRecord, VariasiBarang } from "./types";
+import {
+  ensureBarangHydrated,
+  getStoredBarang,
+  saveOrUpdateBarangAsync,
+  getStoredKategori,
+  getStoredMerek,
+  addMerekSafe,
+  buildKodeVariasi,
+} from "./barangStore";
 import "./barang.css";
 
 interface FormBarangPageContentProps {
@@ -19,6 +27,11 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
   const defaultJenis = (searchParams.get("jenis") as JenisBarang) || "sewa";
 
   const [categories, setCategories] = useState<string[]>([]);
+  const [merekList, setMerekList] = useState<MerekRecord[]>([]);
+  const [isAddingMerek, setIsAddingMerek] = useState(false);
+  const [newMerekNama, setNewMerekNama] = useState("");
+  const [newMerekKode, setNewMerekKode] = useState("");
+  const [merekFeedback, setMerekFeedback] = useState<string | null>(null);
   const [jenis, setJenis] = useState<JenisBarang>(defaultJenis);
   const [foto, setFoto] = useState<string | null>(null);
 
@@ -86,35 +99,59 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
   const [errorMsg, setErrorMsg] = useState("");
   const [isEditMode, setIsEditMode] = useState(false);
 
-  useEffect(() => {
-    const kats = getStoredKategori();
-    const katNames = kats.map((k) => k.nama);
-    setCategories(katNames);
+  const [isSaving, setIsSaving] = useState(false);
 
-    if (editId) {
-      const allBarang = getStoredBarang();
-      const target = allBarang.find((b) => b.id === editId || b.kode.toLowerCase() === editId.toLowerCase());
-      if (target) {
-        setIsEditMode(true);
-        setJenis(target.jenis);
-        setFoto(target.foto || (target.jenis === "sewa" ? "🧥" : null));
-        setNama(target.nama);
-        setKode(target.kode);
-        setKategori(target.kategori);
-        setInfoSpesifikasi(
-          typeof target.informasiSpesifikasi === "string"
-            ? target.informasiSpesifikasi
-            : "Waterproof, bahan ripstop"
+  useEffect(() => {
+    const applyFromStore = () => {
+      const kats = getStoredKategori();
+      const katNames = kats.map((k) => k.nama);
+      setCategories(katNames);
+      const brands = getStoredMerek();
+      setMerekList(brands);
+
+      if (editId) {
+        const allBarang = getStoredBarang();
+        const target = allBarang.find(
+          (b) => b.id === editId || b.kode.toLowerCase() === editId.toLowerCase()
         );
-        setDeskripsi(
-          typeof target.deskripsi === "string"
-            ? target.deskripsi
-            : "Jaket outdoor tahan angin dan air untuk pendakian gunung."
-        );
-        setVariasiList(target.variasi || []);
-        return;
+        if (target) {
+          setIsEditMode(true);
+          setJenis(target.jenis);
+          setFoto(target.foto || (target.jenis === "sewa" ? "🧥" : null));
+          setNama(target.nama);
+          setKode(target.kode);
+          setKategori(target.kategori);
+          setInfoSpesifikasi(
+            typeof target.informasiSpesifikasi === "string"
+              ? target.informasiSpesifikasi
+              : "Waterproof, bahan ripstop"
+          );
+          setDeskripsi(
+            typeof target.deskripsi === "string"
+              ? target.deskripsi
+              : "Jaket outdoor tahan angin dan air untuk pendakian gunung."
+          );
+          setVariasiList(target.variasi || []);
+          return true;
+        }
       }
+      return false;
+    };
+
+    const foundEdit = applyFromStore();
+    void ensureBarangHydrated();
+    const onStoreUpdate = () => {
+      applyFromStore();
+    };
+    window.addEventListener("summit_barang_updated", onStoreUpdate);
+
+    if (editId && foundEdit) {
+      return () => {
+        window.removeEventListener("summit_barang_updated", onStoreUpdate);
+      };
     }
+
+    const katNames = getStoredKategori().map((k) => k.nama);
 
     // Default Tambah Baru (Sesuai Referensi Screenshot)
     if (defaultJenis === "jual") {
@@ -149,8 +186,10 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
         {
           id: `v-1`,
           namaVariasi: "Rimba · M",
+          merekId: "mrk-rmb",
           merek: "Rimba",
           ukuran: "M",
+          kodeVariasi: "JKT-RMB-M",
           kodeUnitRange: "JKT001 – JKT008",
           spesifikasi: "Merek Rimba, ukuran M",
           harga: 25000,
@@ -159,8 +198,10 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
         {
           id: `v-2`,
           namaVariasi: "Rimba · L",
+          merekId: "mrk-rmb",
           merek: "Rimba",
           ukuran: "L",
+          kodeVariasi: "JKT-RMB-L",
           kodeUnitRange: "JKT009 – JKT016",
           spesifikasi: "Merek Rimba, ukuran L",
           harga: 25000,
@@ -169,8 +210,10 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
         {
           id: `v-3`,
           namaVariasi: "Kelana · XL",
+          merekId: "mrk-kln",
           merek: "Kelana",
           ukuran: "XL",
+          kodeVariasi: "JKT-KLN-XL",
           kodeUnitRange: "JKT017 – JKT022",
           spesifikasi: "Merek Kelana, ukuran XL",
           harga: 35000,
@@ -178,6 +221,10 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
         },
       ]);
     }
+
+    return () => {
+      window.removeEventListener("summit_barang_updated", onStoreUpdate);
+    };
   }, [editId, defaultJenis]);
 
   const handleSwitchJenis = (newJenis: JenisBarang) => {
@@ -212,8 +259,10 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
         {
           id: `v-1`,
           namaVariasi: "Rimba · M",
+          merekId: "mrk-rmb",
           merek: "Rimba",
           ukuran: "M",
+          kodeVariasi: "JKT-RMB-M",
           kodeUnitRange: "JKT001 – JKT008",
           spesifikasi: "Merek Rimba, ukuran M",
           harga: 25000,
@@ -240,12 +289,22 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
 
   const handleAddVariasi = () => {
     if (jenis === "sewa") {
+      const defaultBrand = merekList[0]?.nama || "Eiger";
+      const nextIdx = variasiList.length;
       const newItem: VariasiBarang = {
         id: `v-${Date.now()}`,
         namaVariasi: "Variasi Baru",
-        merek: specMerek ? "Rimba" : "",
+        merekId: specMerek ? merekList[0]?.id : undefined,
+        merek: specMerek ? defaultBrand : "",
         ukuran: specUkuran ? "M" : "",
         kapasitas: specKapasitas ? "2P" : "",
+        kodeVariasi: buildKodeVariasi(
+          kode || "UNIT",
+          specMerek ? defaultBrand : "",
+          specUkuran ? "M" : specKapasitas ? "2P" : "",
+          nextIdx,
+          merekList
+        ),
         spesifikasi: "",
         harga: 25000,
         stok: 5,
@@ -280,10 +339,46 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
     }
   };
 
+  const handleConfirmAddMerek = () => {
+    const res = addMerekSafe(newMerekNama, newMerekKode);
+    if (!res.ok) {
+      setMerekFeedback(res.error);
+      return;
+    }
+    setMerekList(getStoredMerek());
+    setMerekFeedback(null);
+    setNewMerekNama("");
+    setNewMerekKode("");
+    setIsAddingMerek(false);
+  };
+
   const handleVariasiChange = (idx: number, field: keyof VariasiBarang, value: any) => {
     setVariasiList((prev) => {
       const copy = [...prev];
-      copy[idx] = { ...copy[idx], [field]: value };
+      const nextRow: VariasiBarang = { ...copy[idx], [field]: value };
+
+      if (field === "merek") {
+        const matchedBrand = merekList.find(
+          (m) => m.nama.toLowerCase() === String(value || "").toLowerCase()
+        );
+        nextRow.merekId = matchedBrand?.id;
+      }
+
+      if (
+        jenis === "sewa" &&
+        (field === "merek" || field === "ukuran" || field === "kapasitas" || field === "jenisSpec")
+      ) {
+        const mainAttr = nextRow.ukuran || nextRow.kapasitas || nextRow.jenisSpec || "";
+        nextRow.kodeVariasi = buildKodeVariasi(
+          kode || "UNIT",
+          specMerek ? nextRow.merek : "",
+          mainAttr,
+          idx,
+          merekList
+        );
+      }
+
+      copy[idx] = nextRow;
       if (field === "stok" && jenis === "sewa") {
         return recalculateUnitRanges(kode || "UNIT", copy);
       }
@@ -297,11 +392,58 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
   const maxPrice = prices.length ? Math.max(...prices) : 0;
   const nextUnitStart = String(totalUnit + 1).padStart(3, "0");
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     if (!kode.trim() || !nama.trim()) {
       setErrorMsg("Nama produk dan kode produk wajib diisi.");
       return;
+    }
+
+    const cleanKode = kode.trim().toUpperCase();
+    const normalizedVariasi = variasiList.map((v, idx) => {
+      if (jenis !== "sewa") return v;
+      const attrVal = v.ukuran || v.kapasitas || v.jenisSpec || "";
+      const skuVar = (
+        v.kodeVariasi?.trim() ||
+        buildKodeVariasi(cleanKode, specMerek ? v.merek : "", attrVal, idx, merekList)
+      ).toUpperCase();
+      const parts = [
+        specMerek && v.merek ? v.merek : "",
+        specUkuran && v.ukuran ? v.ukuran : "",
+        specKapasitas && v.kapasitas ? v.kapasitas : "",
+        specJenis && v.jenisSpec ? v.jenisSpec : "",
+      ].filter(Boolean);
+      return {
+        ...v,
+        kodeVariasi: skuVar,
+        namaVariasi: parts.length > 0 ? parts.join(" · ") : v.namaVariasi || `Variasi ${idx + 1}`,
+        spesifikasi:
+          [
+            specMerek && v.merek ? `Merek ${v.merek}` : "",
+            specUkuran && v.ukuran ? `ukuran ${v.ukuran}` : "",
+            specKapasitas && v.kapasitas ? `kapasitas ${v.kapasitas}` : "",
+            specJenis && v.jenisSpec ? `jenis ${v.jenisSpec}` : "",
+          ]
+            .filter(Boolean)
+            .join(", ") || v.spesifikasi || "-",
+      };
+    });
+
+    if (jenis === "sewa") {
+      const skuSet = new Set<string>();
+      for (const item of normalizedVariasi) {
+        const key = (item.kodeVariasi || "").trim().toUpperCase();
+        if (!key) {
+          setErrorMsg("Kode variasi (SKU) wajib diisi untuk setiap baris variasi.");
+          return;
+        }
+        if (skuSet.has(key)) {
+          setErrorMsg(`Kode variasi "${key}" terduplikasi. Setiap variasi harus memiliki SKU unik.`);
+          return;
+        }
+        skuSet.add(key);
+      }
     }
 
     let priceDisplay = "";
@@ -311,29 +453,45 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
       priceDisplay = `Rp ${minPrice.toLocaleString("id-ID")} – ${maxPrice.toLocaleString("id-ID")}${jenis === "sewa" ? " / hari" : ""}`;
     }
 
+    const uniqueBrandsCount = new Set(
+      normalizedVariasi.map((v) => (v.merek || "").trim().toLowerCase()).filter(Boolean)
+    ).size;
+
     const ringkasan =
       jenis === "sewa"
-        ? `${variasiList.length} variasi · ukuran S–XXL, 2 merek`
-        : `${variasiList.length} variasi · satu baris kuantitas`;
+        ? `${normalizedVariasi.length} variasi${uniqueBrandsCount > 0 ? ` · ${uniqueBrandsCount} merek` : ""}`
+        : `${normalizedVariasi.length} variasi · satu baris kuantitas`;
 
-    saveOrUpdateBarang({
-      id: editId || `brg-${Date.now()}`,
-      kode: kode.trim().toUpperCase(),
-      nama: nama.trim(),
-      kategori,
-      jenis,
-      informasiSpesifikasi: infoSpesifikasi,
-      deskripsi: deskripsi.trim() || "-",
-      foto: foto || undefined,
-      rentangHargaDisplay: priceDisplay,
-      totalStokDisplay: `${totalUnit} ${jenis === "sewa" ? "unit" : "pcs"}`,
-      ringkasanVariasi: ringkasan,
-      variasi: variasiList,
-      terkaitTransaksi: isEditMode,
-    });
+    setErrorMsg("");
+    setIsSaving(true);
+    try {
+      const saveRes = await saveOrUpdateBarangAsync({
+        id: editId || `brg-${Date.now()}`,
+        kode: cleanKode,
+        nama: nama.trim(),
+        kategori,
+        jenis,
+        informasiSpesifikasi: infoSpesifikasi,
+        deskripsi: deskripsi.trim() || "-",
+        foto: foto || undefined,
+        rentangHargaDisplay: priceDisplay,
+        totalStokDisplay: `${totalUnit} ${jenis === "sewa" ? "unit" : "pcs"}`,
+        ringkasanVariasi: ringkasan,
+        variasi: normalizedVariasi,
+        terkaitTransaksi: isEditMode,
+      });
 
-    const targetUrl = role === "owner" ? "/owner/barang" : "/admin/barang";
-    router.push(targetUrl);
+      if (!saveRes.ok) {
+        setErrorMsg(saveRes.error || "Gagal menyimpan data barang ke database.");
+        setIsSaving(false);
+        return;
+      }
+
+      const targetUrl = role === "owner" ? "/owner/barang" : "/admin/barang";
+      router.push(targetUrl);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const backUrl = role === "owner" ? "/owner/barang" : "/admin/barang";
@@ -562,7 +720,19 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
                       const val = e.target.value.toUpperCase();
                       setKode(val);
                       if (jenis === "sewa") {
-                        setVariasiList((prev) => recalculateUnitRanges(val, prev));
+                        setVariasiList((prev) => {
+                          const withRanges = recalculateUnitRanges(val, prev);
+                          return withRanges.map((v, idx) => ({
+                            ...v,
+                            kodeVariasi: buildKodeVariasi(
+                              val || "UNIT",
+                              specMerek ? v.merek : "",
+                              v.ukuran || v.kapasitas || v.jenisSpec || "",
+                              idx,
+                              merekList
+                            ),
+                          }));
+                        });
                       }
                     }}
                     style={{ width: "100%", fontSize: "13px" }}
@@ -806,7 +976,7 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
                 </div>
 
                 <div style={{ background: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: "12px", padding: "18px" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "14px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "14px", flexWrap: "wrap", gap: "10px" }}>
                     <div>
                       <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                         <span style={{ width: "4px", height: "14px", background: "#0284C7", borderRadius: "2px" }} />
@@ -815,26 +985,121 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
                         </h4>
                       </div>
                       <p style={{ fontSize: "12px", color: "#64748B", margin: "2px 0 0 10px" }}>
-                        Harga sewa dapat berbeda per variasi. Setiap unit dibuat sebagai satu baris dengan kode unik otomatis.
+                        Harga sewa dan SKU variasi terstandar dapat diatur per baris. Setiap unit mendapat kode inventaris otomatis.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleAddVariasi}
+                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                      {specMerek && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsAddingMerek((v) => !v);
+                            setMerekFeedback(null);
+                          }}
+                          style={{
+                            padding: "6px 12px",
+                            background: "#EFF6FF",
+                            border: "1px solid #BFDBFE",
+                            borderRadius: "6px",
+                            fontSize: "12px",
+                            fontWeight: 600,
+                            color: "#0284C7",
+                            cursor: "pointer",
+                          }}
+                        >
+                          + Merek baru
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleAddVariasi}
+                        style={{
+                          padding: "6px 14px",
+                          background: "#FFFFFF",
+                          border: "1px solid #CBD5E1",
+                          borderRadius: "6px",
+                          fontSize: "12px",
+                          fontWeight: 600,
+                          color: "#0F172A",
+                          cursor: "pointer",
+                        }}
+                      >
+                        + Tambah variasi
+                      </button>
+                    </div>
+                  </div>
+
+                  {isAddingMerek && specMerek && (
+                    <div
                       style={{
-                        padding: "6px 14px",
-                        background: "#FFFFFF",
+                        marginBottom: "14px",
+                        padding: "12px 14px",
+                        background: "#F8FAFC",
                         border: "1px solid #CBD5E1",
-                        borderRadius: "6px",
-                        fontSize: "12px",
-                        fontWeight: 600,
-                        color: "#0F172A",
-                        cursor: "pointer",
+                        borderRadius: "8px",
+                        display: "flex",
+                        flexWrap: "wrap",
+                        gap: "8px",
+                        alignItems: "center",
                       }}
                     >
-                      + Tambah variasi
-                    </button>
-                  </div>
+                      <input
+                        type="text"
+                        className="tx-input"
+                        placeholder="Nama merek (mis. Osprey)"
+                        value={newMerekNama}
+                        onChange={(e) => setNewMerekNama(e.target.value)}
+                        style={{ flex: "1 1 180px", minWidth: 0, fontSize: "12.5px", padding: "6px 10px" }}
+                      />
+                      <input
+                        type="text"
+                        className="tx-input"
+                        placeholder="Kode (opsional, mis. OSP)"
+                        value={newMerekKode}
+                        onChange={(e) => setNewMerekKode(e.target.value.toUpperCase())}
+                        style={{ width: "160px", maxWidth: "100%", fontSize: "12.5px", padding: "6px 10px" }}
+                      />
+                      <button
+                        type="button"
+                        onClick={handleConfirmAddMerek}
+                        style={{
+                          padding: "6px 12px",
+                          background: "#0284C7",
+                          color: "#FFFFFF",
+                          border: "none",
+                          borderRadius: "6px",
+                          fontSize: "12px",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Simpan merek
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsAddingMerek(false);
+                          setMerekFeedback(null);
+                        }}
+                        style={{
+                          padding: "6px 10px",
+                          background: "#FFFFFF",
+                          color: "#475569",
+                          border: "1px solid #CBD5E1",
+                          borderRadius: "6px",
+                          fontSize: "12px",
+                          cursor: "pointer",
+                        }}
+                      >
+                        Batal
+                      </button>
+                      {merekFeedback && (
+                        <span style={{ width: "100%", fontSize: "12px", color: "#DC2626", fontWeight: 500 }}>
+                          {merekFeedback}
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   <div style={{ overflowX: "auto" }}>
                     <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
@@ -849,6 +1114,7 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
                               {spec.toUpperCase()}
                             </th>
                           ))}
+                          <th style={{ padding: "8px 10px", textAlign: "left" }}>KODE VARIASI (SKU)</th>
                           <th style={{ padding: "8px 10px", textAlign: "left" }}>HARGA SEWA / HARI (RP)</th>
                           <th style={{ padding: "8px 10px", textAlign: "left", width: "110px" }}>JUMLAH UNIT</th>
                           <th style={{ padding: "8px 10px", textAlign: "left" }}>KODE UNIT YANG DIBUAT</th>
@@ -859,14 +1125,24 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
                         {variasiList.map((v, idx) => (
                           <tr key={v.id || idx} style={{ borderBottom: "1px solid #F1F5F9" }}>
                             {specMerek && (
-                              <td style={{ padding: "8px 10px" }}>
-                                <input
-                                  type="text"
-                                  className="tx-input"
+                              <td style={{ padding: "8px 10px", minWidth: "145px" }}>
+                                <select
+                                  className="tx-select"
                                   value={v.merek || ""}
                                   onChange={(e) => handleVariasiChange(idx, "merek", e.target.value)}
-                                  style={{ width: "100%", fontSize: "12.5px", padding: "6px 8px" }}
-                                />
+                                  style={{ width: "100%", fontSize: "12.5px", padding: "6px 24px 6px 8px" }}
+                                >
+                                  <option value="">— Tanpa merek —</option>
+                                  {merekList.map((m) => (
+                                    <option key={m.id} value={m.nama}>
+                                      {m.nama} ({m.kode})
+                                    </option>
+                                  ))}
+                                  {v.merek &&
+                                    !merekList.some((m) => m.nama.toLowerCase() === v.merek!.toLowerCase()) && (
+                                      <option value={v.merek}>{v.merek}</option>
+                                    )}
+                                </select>
                               </td>
                             )}
                             {specUkuran && (
@@ -921,6 +1197,25 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
                                 />
                               </td>
                             ))}
+                            <td style={{ padding: "8px 10px", minWidth: "130px" }}>
+                              <input
+                                type="text"
+                                className="tx-input"
+                                value={
+                                  v.kodeVariasi ??
+                                  buildKodeVariasi(
+                                    kode || "UNIT",
+                                    specMerek ? v.merek : "",
+                                    v.ukuran || v.kapasitas || v.jenisSpec || "",
+                                    idx,
+                                    merekList
+                                  )
+                                }
+                                onChange={(e) => handleVariasiChange(idx, "kodeVariasi", e.target.value.toUpperCase())}
+                                placeholder="JKT-EIG-M"
+                                style={{ width: "100%", fontSize: "12px", fontFamily: "monospace", padding: "6px 8px" }}
+                              />
+                            </td>
                             <td style={{ padding: "8px 10px" }}>
                               <input
                                 type="number"

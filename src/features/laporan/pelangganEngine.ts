@@ -1,12 +1,25 @@
 // src/features/laporan/pelangganEngine.ts
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
 import { INITIAL_PELANGGAN } from "@/features/pelanggan/mockData";
-import { getStoredPelanggan } from "@/features/pelanggan/pelangganStore";
+import {
+  ensurePelangganHydrated,
+  getStoredPelanggan,
+  hasPelangganHydrated,
+} from "@/features/pelanggan/pelangganStore";
 import { PelangganRecord } from "@/features/pelanggan/types";
 import { INITIAL_TRANSAKSI_JUAL } from "@/features/transaksi-jual/mockData";
-import { getStoredTransaksiJual } from "@/features/transaksi-jual/jualStore";
+import {
+  ensureJualHydrated,
+  getStoredTransaksiJual,
+  hasJualHydrated,
+} from "@/features/transaksi-jual/jualStore";
 import { TransaksiJualRecord } from "@/features/transaksi-jual/types";
 import { INITIAL_TRANSAKSI_SEWA } from "@/features/transaksi-sewa/mockData";
-import { getStoredTransaksiSewa } from "@/features/transaksi-sewa/sewaStore";
+import {
+  ensureSewaHydrated,
+  getStoredTransaksiSewa,
+  hasSewaHydrated,
+} from "@/features/transaksi-sewa/sewaStore";
 import { TransaksiSewaRecord } from "@/features/transaksi-sewa/types";
 import { formatTanggalSingkat } from "./keuanganEngine";
 import {
@@ -23,11 +36,19 @@ export interface PelangganLaporanSources {
   jual: TransaksiJualRecord[];
 }
 
-const SERVER_PELANGGAN_SOURCES: PelangganLaporanSources = {
-  pelanggan: INITIAL_PELANGGAN,
-  sewa: INITIAL_TRANSAKSI_SEWA,
-  jual: INITIAL_TRANSAKSI_JUAL,
+const EMPTY_PELANGGAN_SOURCES: PelangganLaporanSources = {
+  pelanggan: [],
+  sewa: [],
+  jual: [],
 };
+
+const SERVER_PELANGGAN_SOURCES: PelangganLaporanSources = isSupabaseConfigured()
+  ? EMPTY_PELANGGAN_SOURCES
+  : {
+      pelanggan: INITIAL_PELANGGAN,
+      sewa: INITIAL_TRANSAKSI_SEWA,
+      jual: INITIAL_TRANSAKSI_JUAL,
+    };
 
 let cachedPelSig: string | undefined = undefined;
 let cachedPelSources: PelangganLaporanSources = SERVER_PELANGGAN_SOURCES;
@@ -60,6 +81,13 @@ const BULAN_MAP: Record<string, string> = {
 
 export function subscribePelangganLaporanSources(callback: () => void): () => void {
   if (typeof window === "undefined") return () => {};
+  if (isSupabaseConfigured()) {
+    void Promise.all([
+      ensurePelangganHydrated(),
+      ensureSewaHydrated(),
+      ensureJualHydrated(),
+    ]);
+  }
   const events = [
     "summit_pelanggan_updated",
     "summit_transaksi_updated",
@@ -75,7 +103,14 @@ export function subscribePelangganLaporanSources(callback: () => void): () => vo
 export function getPelangganLaporanSourcesSnapshot(): PelangganLaporanSources {
   if (typeof window === "undefined") return SERVER_PELANGGAN_SOURCES;
   try {
+    const pelReady = !isSupabaseConfigured() || hasPelangganHydrated();
+    const sewaReady = !isSupabaseConfigured() || hasSewaHydrated();
+    const jualReady = !isSupabaseConfigured() || hasJualHydrated();
+
     const sig = [
+      pelReady ? "1" : "0",
+      sewaReady ? "1" : "0",
+      jualReady ? "1" : "0",
       localStorage.getItem("summit_data_pelanggan") ?? "",
       localStorage.getItem("summit_transaksi_sewa_data") ?? "",
       localStorage.getItem("summit_transaksi_jual_data") ?? "",
@@ -86,16 +121,12 @@ export function getPelangganLaporanSourcesSnapshot(): PelangganLaporanSources {
     }
 
     const next: PelangganLaporanSources = {
-      pelanggan: getStoredPelanggan(),
-      sewa: getStoredTransaksiSewa(),
-      jual: getStoredTransaksiJual(),
+      pelanggan: pelReady ? getStoredPelanggan() : [],
+      sewa: sewaReady ? getStoredTransaksiSewa() : [],
+      jual: jualReady ? getStoredTransaksiJual() : [],
     };
 
-    cachedPelSig = [
-      localStorage.getItem("summit_data_pelanggan") ?? "",
-      localStorage.getItem("summit_transaksi_sewa_data") ?? "",
-      localStorage.getItem("summit_transaksi_jual_data") ?? "",
-    ].join("||");
+    cachedPelSig = sig;
     cachedPelSources = next;
     return cachedPelSources;
   } catch {

@@ -1,5 +1,16 @@
 // components/barang/mockData.ts
-import { BarangRecord, KategoriRecord, PaketRecord } from "./types";
+import { BarangRecord, KategoriRecord, MerekRecord, PaketRecord } from "./types";
+
+export const INITIAL_MEREK: MerekRecord[] = [
+  { id: "mrk-eig", kode: "EIG", nama: "Eiger", aktif: true },
+  { id: "mrk-csn", kode: "CSN", nama: "Consina", aktif: true },
+  { id: "mrk-nh", kode: "NH", nama: "Naturehike", aktif: true },
+  { id: "mrk-rei", kode: "REI", nama: "Rei", aktif: true },
+  { id: "mrk-rmb", kode: "RMB", nama: "Rimba", aktif: true },
+  { id: "mrk-kln", kode: "KLN", nama: "Kelana", aktif: true },
+  { id: "mrk-slm", kode: "SLM", nama: "Salomon", aktif: true },
+  { id: "mrk-kvr", kode: "KVR", nama: "Kovar", aktif: true },
+];
 
 export const INITIAL_KATEGORI: KategoriRecord[] = [
   {
@@ -55,8 +66,10 @@ export const INITIAL_BARANG: BarangRecord[] = [
     variasi: [
       {
         id: "v-jkt-1",
+        merekId: "mrk-rmb",
         merek: "Rimba",
         ukuran: "M",
+        kodeVariasi: "JKT-RMB-M",
         namaVariasi: "Rimba · M",
         kodeUnitRange: "JKT001–JKT008",
         spesifikasi: "Merek Rimba, ukuran M",
@@ -65,8 +78,10 @@ export const INITIAL_BARANG: BarangRecord[] = [
       },
       {
         id: "v-jkt-2",
+        merekId: "mrk-rmb",
         merek: "Rimba",
         ukuran: "L",
+        kodeVariasi: "JKT-RMB-L",
         namaVariasi: "Rimba · L",
         kodeUnitRange: "JKT009–JKT016",
         spesifikasi: "Merek Rimba, ukuran L",
@@ -75,8 +90,10 @@ export const INITIAL_BARANG: BarangRecord[] = [
       },
       {
         id: "v-jkt-3",
+        merekId: "mrk-kln",
         merek: "Kelana",
         ukuran: "XL",
+        kodeVariasi: "JKT-KLN-XL",
         namaVariasi: "Kelana · XL",
         kodeUnitRange: "JKT017–JKT022",
         spesifikasi: "Merek Kelana, ukuran XL",
@@ -85,8 +102,10 @@ export const INITIAL_BARANG: BarangRecord[] = [
       },
       {
         id: "v-jkt-4",
+        merekId: "mrk-kln",
         merek: "Kelana",
         ukuran: "XXL",
+        kodeVariasi: "JKT-KLN-XXL",
         namaVariasi: "Kelana · XXL",
         kodeUnitRange: "JKT023–JKT030",
         spesifikasi: "Merek Kelana, ukuran XXL",
@@ -95,8 +114,10 @@ export const INITIAL_BARANG: BarangRecord[] = [
       },
       {
         id: "v-jkt-5",
+        merekId: "mrk-rmb",
         merek: "Rimba",
         ukuran: "S",
+        kodeVariasi: "JKT-RMB-S",
         namaVariasi: "Rimba · S",
         kodeUnitRange: "JKT031–JKT038",
         spesifikasi: "Merek Rimba, ukuran S",
@@ -119,8 +140,10 @@ export const INITIAL_BARANG: BarangRecord[] = [
     variasi: [
       {
         id: "v-tnd-1",
+        merekId: "mrk-rmb",
         merek: "Rimba",
         kapasitas: "2P",
+        kodeVariasi: "TND-RMB-2P",
         namaVariasi: "Dome 2P",
         kodeUnitRange: "TND001–TND008",
         spesifikasi: "Kapasitas 2 Orang, Double Layer",
@@ -129,8 +152,10 @@ export const INITIAL_BARANG: BarangRecord[] = [
       },
       {
         id: "v-tnd-2",
+        merekId: "mrk-rmb",
         merek: "Rimba",
         kapasitas: "4P",
+        kodeVariasi: "TND-RMB-4P",
         namaVariasi: "Dome 4P",
         kodeUnitRange: "TND009–TND018",
         spesifikasi: "Kapasitas 4 Orang, Double Layer",
@@ -139,8 +164,10 @@ export const INITIAL_BARANG: BarangRecord[] = [
       },
       {
         id: "v-tnd-3",
+        merekId: "mrk-rmb",
         merek: "Rimba",
         kapasitas: "6P",
+        kodeVariasi: "TND-RMB-6P",
         namaVariasi: "Dome 6P",
         kodeUnitRange: "TND019–TND024",
         spesifikasi: "Kapasitas 6 Orang, Double Layer",
@@ -163,8 +190,10 @@ export const INITIAL_BARANG: BarangRecord[] = [
     variasi: [
       {
         id: "v-crr-1",
+        merekId: "mrk-kln",
         merek: "Kelana",
         kapasitas: "40L",
+        kodeVariasi: "CRR-KLN-40L",
         namaVariasi: "Carrier 40L",
         kodeUnitRange: "CRR001–CRR006",
         spesifikasi: "Kapasitas 40L + Rain Cover",
@@ -173,8 +202,10 @@ export const INITIAL_BARANG: BarangRecord[] = [
       },
       {
         id: "v-crr-2",
+        merekId: "mrk-kln",
         merek: "Kelana",
         kapasitas: "60L",
+        kodeVariasi: "CRR-KLN-60L",
         namaVariasi: "Carrier 60L",
         kodeUnitRange: "CRR007–CRR016",
         spesifikasi: "Kapasitas 60L + Rain Cover",
@@ -183,8 +214,10 @@ export const INITIAL_BARANG: BarangRecord[] = [
       },
       {
         id: "v-crr-3",
+        merekId: "mrk-kln",
         merek: "Kelana",
         kapasitas: "75L",
+        kodeVariasi: "CRR-KLN-75L",
         namaVariasi: "Carrier 75L",
         kodeUnitRange: "CRR017–CRR022",
         spesifikasi: "Kapasitas 75L + Rain Cover",
@@ -193,8 +226,10 @@ export const INITIAL_BARANG: BarangRecord[] = [
       },
       {
         id: "v-crr-4",
+        merekId: "mrk-kln",
         merek: "Kelana",
         kapasitas: "80L",
+        kodeVariasi: "CRR-KLN-80L",
         namaVariasi: "Carrier 80L",
         kodeUnitRange: "CRR023–CRR026",
         spesifikasi: "Kapasitas 80L + Rain Cover",
@@ -217,8 +252,10 @@ export const INITIAL_BARANG: BarangRecord[] = [
     variasi: [
       {
         id: "v-sbg-1",
+        merekId: "mrk-kln",
         merek: "Kelana",
         jenisSpec: "Mummy",
+        kodeVariasi: "SBG-KLN-MMY",
         namaVariasi: "Kelana · Mummy",
         kodeUnitRange: "SBG001–SBG014",
         spesifikasi: "Jenis Mummy, suhu 5C",
@@ -241,8 +278,10 @@ export const INITIAL_BARANG: BarangRecord[] = [
     variasi: [
       {
         id: "v-hdl-1",
+        merekId: "mrk-rmb",
         merek: "Rimba",
         jenisSpec: "Rechargeable",
+        kodeVariasi: "HDL-RMB-RCH",
         namaVariasi: "Rimba · Rechargeable",
         kodeUnitRange: "HDL001–HDL010",
         spesifikasi: "Rechargeable LED 300 Lumens",
@@ -265,8 +304,10 @@ export const INITIAL_BARANG: BarangRecord[] = [
     variasi: [
       {
         id: "v-spt-1",
+        merekId: "mrk-slm",
         merek: "Salomon",
         ukuran: "42",
+        kodeVariasi: "SPT-SLM-42",
         namaVariasi: "Salomon · 42",
         kodeUnitRange: "SPT001–SPT008",
         spesifikasi: "Merek Salomon, ukuran 42",

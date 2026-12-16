@@ -5,7 +5,13 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { PaketRecord, BarangRecord } from "./types";
-import { getStoredPaket, saveOrUpdatePaket, getStoredBarang, getStoredKategori } from "./barangStore";
+import {
+  ensureBarangHydrated,
+  getStoredPaket,
+  saveOrUpdatePaketAsync,
+  getStoredBarang,
+  getStoredKategori,
+} from "./barangStore";
 import "./barang.css";
 
 interface FormPaketPageContentProps {
@@ -14,6 +20,8 @@ interface FormPaketPageContentProps {
 
 interface ItemPenyusun {
   id: string;
+  barangId?: string;
+  variasiId?: string;
   nama: string;
   qty: number;
   spesifikasi?: string;
@@ -57,61 +65,92 @@ export function FormPaketPageContent({ role }: FormPaketPageContentProps) {
   const [kategoriList, setKategoriList] = useState<string[]>([]);
   const [errorMsg, setErrorMsg] = useState("");
   const [isEditMode, setIsEditMode] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
-    const rawBarang = getStoredBarang().filter((b) => b.jenis === "sewa");
-    setAllSewaBarang(rawBarang);
+    const syncCatalogAndEdit = () => {
+      const rawBarang = getStoredBarang().filter((b) => b.jenis === "sewa");
+      setAllSewaBarang(rawBarang);
 
-    const kats = getStoredKategori().map((k) => k.nama);
-    setKategoriList(kats);
+      const kats = getStoredKategori().map((k) => k.nama);
+      setKategoriList(kats);
 
-    if (editId) {
-      const allPaket = getStoredPaket();
-      const target = allPaket.find(
-        (p) => p.id === editId || p.kode.toLowerCase() === editId.toLowerCase()
-      );
-      if (target) {
-        setIsEditMode(true);
-        setKode(target.kode);
-        setNama(target.nama);
-        setDeskripsi(typeof target.deskripsi === "string" ? target.deskripsi : "");
-        setHargaPerHari(target.hargaPerHari);
-        setStatus(target.status);
-        setFoto(target.foto || null);
+      if (editId) {
+        const allPaket = getStoredPaket();
+        const target = allPaket.find(
+          (p) => p.id === editId || p.kode.toLowerCase() === editId.toLowerCase()
+        );
+        if (target) {
+          setIsEditMode(true);
+          setKode(target.kode);
+          setNama(target.nama);
+          setDeskripsi(typeof target.deskripsi === "string" ? target.deskripsi : "");
+          setHargaPerHari(target.hargaPerHari);
+          setStatus(target.status);
+          setFoto(target.foto || null);
 
-        // Parse items string array e.g. "Tenda Dome 2P ×1"
-        const parsedItems: ItemPenyusun[] = target.barangPenyusun.map((itemStr, idx) => {
-          const parts = itemStr.split("×");
-          if (parts.length === 2) {
-            return {
-              id: `edit-p-${idx}-${Date.now()}`,
-              nama: parts[0].trim(),
-              qty: parseInt(parts[1].trim(), 10) || 1,
-            };
+          if (target.items && target.items.length > 0) {
+            setItems(
+              target.items.map((it, idx) => ({
+                id: `edit-p-${idx}-${it.variasiId || it.barangId || idx}`,
+                barangId: it.barangId,
+                variasiId: it.variasiId,
+                nama: it.namaBarang,
+                qty: it.jumlah || 1,
+              }))
+            );
+          } else {
+            const parsedItems: ItemPenyusun[] = target.barangPenyusun.map((itemStr, idx) => {
+              const parts = itemStr.split("×");
+              if (parts.length === 2) {
+                return {
+                  id: `edit-p-${idx}`,
+                  nama: parts[0].trim(),
+                  qty: parseInt(parts[1].trim(), 10) || 1,
+                };
+              }
+              return {
+                id: `edit-p-${idx}`,
+                nama: itemStr.trim(),
+                qty: 1,
+              };
+            });
+            setItems(
+              parsedItems.length > 0
+                ? parsedItems
+                : [{ id: "p-1", nama: "Tenda Dome 2P", qty: 1 }]
+            );
           }
-          return {
-            id: `edit-p-${idx}-${Date.now()}`,
-            nama: itemStr.trim(),
-            qty: 1,
-          };
-        });
-        setItems(parsedItems.length > 0 ? parsedItems : [{ id: "p-1", nama: "Tenda Dome 2P", qty: 1 }]);
-        return;
+          return true;
+        }
       }
+      return false;
+    };
+
+    const loadedEdit = syncCatalogAndEdit();
+    void ensureBarangHydrated();
+    const onStoreUpdate = () => {
+      syncCatalogAndEdit();
+    };
+    window.addEventListener("summit_barang_updated", onStoreUpdate);
+
+    if (!editId || !loadedEdit) {
+      const allExisting = getStoredPaket();
+      const highestNum = allExisting.reduce((max, p) => {
+        const match = p.kode.match(/PKT-(\d+)/i);
+        if (match) {
+          const num = parseInt(match[1], 10);
+          return Math.max(max, num);
+        }
+        return max;
+      }, 0);
+      const nextKode = `PKT-${String(highestNum + 1).padStart(3, "0")}`;
+      setKode(nextKode);
     }
 
-    // Default New Paket: Generate Next Sequential Code (PKT-001, PKT-002, ...)
-    const allExisting = getStoredPaket();
-    const highestNum = allExisting.reduce((max, p) => {
-      const match = p.kode.match(/PKT-(\d+)/i);
-      if (match) {
-        const num = parseInt(match[1], 10);
-        return Math.max(max, num);
-      }
-      return max;
-    }, 0);
-    const nextKode = `PKT-${String(highestNum + 1).padStart(3, "0")}`;
-    setKode(nextKode);
+    return () => {
+      window.removeEventListener("summit_barang_updated", onStoreUpdate);
+    };
   }, [editId]);
 
   // Handle Local File Upload
@@ -182,6 +221,8 @@ export function FormPaketPageContent({ role }: FormPaketPageContentProps) {
         ...items,
         {
           id: `item-${Date.now()}-${Math.random()}`,
+          barangId: b.id,
+          variasiId: b.variasi?.[0]?.id,
           nama: itemName,
           qty: addQty,
           spesifikasi: specDetail || b.informasiSpesifikasi || b.kategori,
@@ -213,8 +254,9 @@ export function FormPaketPageContent({ role }: FormPaketPageContentProps) {
     });
   }, [allSewaBarang, pickerKategori, pickerSearch]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     if (!nama.trim()) {
       setErrorMsg("Nama paket penyewaan wajib diisi.");
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -244,10 +286,28 @@ export function FormPaketPageContent({ role }: FormPaketPageContentProps) {
       foto: foto || undefined,
     };
 
-    saveOrUpdatePaket(paketToSave);
+    setIsSaving(true);
+    try {
+      const saveRes = await saveOrUpdatePaketAsync(
+        paketToSave,
+        items.map((it) => ({
+          barangId: it.barangId,
+          variasiId: it.variasiId,
+          nama: it.nama,
+          qty: it.qty,
+        }))
+      );
+      if (!saveRes.ok) {
+        setErrorMsg(saveRes.error || "Gagal menyimpan paket ke database.");
+        setIsSaving(false);
+        return;
+      }
 
-    const backUrl = role === "owner" ? "/owner/paket" : "/admin/paket";
-    router.push(backUrl);
+      const backUrl = role === "owner" ? "/owner/paket" : "/admin/paket";
+      router.push(backUrl);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const backUrl = role === "owner" ? "/owner/paket" : "/admin/paket";

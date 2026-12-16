@@ -7,6 +7,7 @@ import "@/features/barang/barang.css";
 import "@/features/transaksi-sewa/transaksi.css";
 import {
   PaketRecord,
+  ensureBarangHydrated,
   getStoredPaket,
   toggleStatusPaket,
   FormPaketModal,
@@ -26,6 +27,7 @@ export default function AdminPaketPage() {
 
   useEffect(() => {
     reloadData();
+    void ensureBarangHydrated();
     const handleUpdate = () => reloadData();
     window.addEventListener("summit_barang_updated", handleUpdate);
     window.addEventListener("storage", handleUpdate);

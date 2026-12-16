@@ -1,14 +1,27 @@
 // src/features/pengguna/penggunaStore.ts
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
 import { appendRiwayatAktivitas } from "@/features/riwayat/riwayatStore";
 import { PerubahanField } from "@/features/riwayat/types";
 import { INITIAL_PENGGUNA, IZIN_KHUSUS_MAP } from "./mockData";
 import { IzinKhususKode, PenggunaRecord, RiwayatPenggunaItem, StatusAkun } from "./types";
+import {
+  fetchAllPenggunaFromSupabase,
+  syncCreateAdminViaApi,
+  syncResetPasswordViaApi,
+  syncUpdateIzinKhususInSupabase,
+  syncUpdatePenggunaInSupabase,
+} from "./penggunaSupabase";
 
 const KEY_PENGGUNA = "summit_data_pengguna";
 const EVENT_PENGGUNA = "summit_pengguna_updated";
 
-let cachedRaw: string | null | undefined = undefined;
-let cachedList: PenggunaRecord[] = INITIAL_PENGGUNA;
+const EMPTY_PENGGUNA: PenggunaRecord[] = [];
+
+let penggunaHydrated = false;
+let penggunaHydrationPromise: Promise<boolean> | null = null;
+let cachedList: PenggunaRecord[] = isSupabaseConfigured()
+  ? EMPTY_PENGGUNA
+  : INITIAL_PENGGUNA;
 
 function formatWaktuSingkat(): string {
   const now = new Date();
@@ -36,15 +49,74 @@ function isValidUsername(username: string): boolean {
 }
 
 function persistPengguna(nextList: PenggunaRecord[]): void {
-  if (typeof window === "undefined") return;
-  localStorage.setItem(KEY_PENGGUNA, JSON.stringify(nextList));
-  cachedRaw = localStorage.getItem(KEY_PENGGUNA);
   cachedList = nextList;
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(KEY_PENGGUNA, JSON.stringify(nextList));
+  } catch {
+    // Abaikan quota storage error
+  }
   window.dispatchEvent(new Event(EVENT_PENGGUNA));
 }
 
+export function hasPenggunaHydrated(): boolean {
+  return penggunaHydrated;
+}
+
+export async function ensurePenggunaHydrated(force = false): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+
+  if (!isSupabaseConfigured()) {
+    penggunaHydrated = true;
+    return false;
+  }
+
+  if (penggunaHydrated && !force) return true;
+  if (penggunaHydrationPromise && !force) return penggunaHydrationPromise;
+
+  penggunaHydrationPromise = (async () => {
+    try {
+      const rows = await fetchAllPenggunaFromSupabase();
+      if (!rows) return false;
+      penggunaHydrated = true;
+      persistPengguna(rows);
+      return true;
+    } catch (err) {
+      console.error("[penggunaStore] Gagal menyinkronkan pengguna dari Supabase:", err);
+      return false;
+    } finally {
+      penggunaHydrationPromise = null;
+    }
+  })();
+
+  return penggunaHydrationPromise;
+}
+
 export function getStoredPengguna(): PenggunaRecord[] {
-  if (typeof window === "undefined") return INITIAL_PENGGUNA;
+  if (typeof window === "undefined") {
+    return isSupabaseConfigured() ? EMPTY_PENGGUNA : INITIAL_PENGGUNA;
+  }
+
+  if (isSupabaseConfigured()) {
+    if (!penggunaHydrated) {
+      void ensurePenggunaHydrated();
+      return cachedList;
+    }
+    try {
+      const raw = localStorage.getItem(KEY_PENGGUNA);
+      if (raw) {
+        const parsed: PenggunaRecord[] = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          cachedList = parsed;
+          return cachedList;
+        }
+      }
+    } catch {
+      // Gunakan cache memori
+    }
+    return cachedList;
+  }
+
   try {
     const raw = localStorage.getItem(KEY_PENGGUNA);
     if (!raw) {
@@ -60,6 +132,9 @@ export function getStoredPengguna(): PenggunaRecord[] {
 
 export function subscribePengguna(callback: () => void): () => void {
   if (typeof window === "undefined") return () => {};
+  if (!penggunaHydrated) {
+    void ensurePenggunaHydrated();
+  }
   window.addEventListener(EVENT_PENGGUNA, callback);
   window.addEventListener("storage", callback);
   return () => {
@@ -69,23 +144,11 @@ export function subscribePengguna(callback: () => void): () => void {
 }
 
 export function getPenggunaSnapshot(): PenggunaRecord[] {
-  if (typeof window === "undefined") return INITIAL_PENGGUNA;
-  try {
-    const raw = localStorage.getItem(KEY_PENGGUNA);
-    if (cachedRaw !== undefined && raw === cachedRaw) {
-      return cachedList;
-    }
-    const resolved = getStoredPengguna();
-    cachedRaw = localStorage.getItem(KEY_PENGGUNA);
-    cachedList = resolved;
-    return cachedList;
-  } catch {
-    return cachedList;
-  }
+  return cachedList;
 }
 
 export function getPenggunaServerSnapshot(): PenggunaRecord[] {
-  return INITIAL_PENGGUNA;
+  return isSupabaseConfigured() ? EMPTY_PENGGUNA : INITIAL_PENGGUNA;
 }
 
 export type PenggunaMutationResult =
@@ -184,6 +247,45 @@ export function createAdminAccount(input: {
   return { ok: true, record: newRecord };
 }
 
+export async function createAdminAccountAsync(input: {
+  namaLengkap: string;
+  username: string;
+  email?: string;
+  telepon?: string;
+  password: string;
+  wajibGantiPassword: boolean;
+  izinKhusus?: IzinKhususKode[];
+}): Promise<PenggunaMutationResult> {
+  if (!isSupabaseConfigured()) {
+    return createAdminAccount(input);
+  }
+
+  const res = await syncCreateAdminViaApi(input);
+  if (!res.ok) {
+    return { ok: false, error: res.error };
+  }
+
+  await ensurePenggunaHydrated(true);
+  const uname = normalizeUsername(input.username);
+  const found =
+    getStoredPengguna().find((u) => u.username.toLowerCase() === uname) || {
+      id: `usr-${Date.now()}`,
+      namaLengkap: input.namaLengkap.trim(),
+      username: uname,
+      email: input.email?.trim() || `${uname}@summit.local`,
+      telepon: input.telepon?.trim() || "",
+      peran: "admin",
+      status: "aktif",
+      izinKhusus: input.izinKhusus || [],
+      perluGantiPassword: input.wajibGantiPassword,
+      terakhirLogin: "Belum pernah masuk",
+      dibuatPada: formatTanggalSingkat(),
+      diubahPada: formatTanggalSingkat(),
+      riwayat: [],
+    };
+  return { ok: true, record: found };
+}
+
 export function updatePenggunaAccount(
   id: string,
   patch: {
@@ -277,23 +379,56 @@ export function updatePenggunaAccount(
 
   persistPengguna(list.map((item) => (item.id === id ? updatedRecord : item)));
 
-  const statusOnlyChanged =
-    changes.length === 1 && changes[0].field === "Status akun";
-
-  appendRiwayatAktivitas({
-    penggunaNama: "Pemilik Toko",
-    penggunaPeran: "owner",
-    jenis: statusOnlyChanged ? "ubah_status" : "ubah",
-    entitas: "pengguna",
-    entitasLabel: "Pengguna",
-    dataTerkaitKode: `@${username}`,
-    keterangan: statusOnlyChanged
-      ? `Mengubah status akun ${nama} (@${username}) menjadi ${patch.status === "aktif" ? "Aktif" : "Nonaktif"}.`
-      : `Memperbarui data akun ${nama} (@${username}).`,
-    perubahan: changes,
-  });
+  if (!isSupabaseConfigured()) {
+    const statusOnlyChanged =
+      changes.length === 1 && changes[0].field === "Status akun";
+    appendRiwayatAktivitas({
+      penggunaNama: "Pemilik Toko",
+      penggunaPeran: "owner",
+      jenis: statusOnlyChanged ? "ubah_status" : "ubah",
+      entitas: "pengguna",
+      entitasLabel: "Pengguna",
+      dataTerkaitKode: `@${username}`,
+      keterangan: statusOnlyChanged
+        ? `Mengubah status akun ${nama} (@${username}) menjadi ${patch.status === "aktif" ? "Aktif" : "Nonaktif"}.`
+        : `Memperbarui data akun ${nama} (@${username}).`,
+      perubahan: changes,
+    });
+  }
 
   return { ok: true, record: updatedRecord };
+}
+
+export async function updatePenggunaAccountAsync(
+  id: string,
+  patch: {
+    namaLengkap: string;
+    username: string;
+    email?: string;
+    telepon?: string;
+    status: StatusAkun;
+  }
+): Promise<PenggunaMutationResult> {
+  if (!isSupabaseConfigured()) {
+    return updatePenggunaAccount(id, patch);
+  }
+  const existing = getStoredPengguna().find((u) => u.id === id);
+  if (!existing) {
+    return { ok: false, error: "Akun pengguna tidak ditemukan." };
+  }
+  if (existing.isPrimaryOwner && patch.status === "nonaktif") {
+    return {
+      ok: false,
+      error: "Akun Owner utama tidak dapat dinonaktifkan agar akses pengelolaan sistem tetap terjaga.",
+    };
+  }
+  const res = await syncUpdatePenggunaInSupabase(id, patch);
+  if (!res.ok) {
+    return { ok: false, error: res.error };
+  }
+  await ensurePenggunaHydrated(true);
+  const updated = getStoredPengguna().find((u) => u.id === id) || existing;
+  return { ok: true, record: updated };
 }
 
 export function resetPasswordPengguna(
@@ -333,24 +468,47 @@ export function resetPasswordPengguna(
 
   persistPengguna(list.map((item) => (item.id === id ? updatedRecord : item)));
 
-  appendRiwayatAktivitas({
-    penggunaNama: "Pemilik Toko",
-    penggunaPeran: "owner",
-    jenis: "ubah",
-    entitas: "pengguna",
-    entitasLabel: "Pengguna",
-    dataTerkaitKode: `@${existing.username}`,
-    keterangan: `Mengatur ulang password akun ${existing.namaLengkap} (@${existing.username}).`,
-    perubahan: [
-      {
-        field: "Wajib ganti password",
-        sebelum: existing.perluGantiPassword ? "Ya" : "Tidak",
-        sesudah: wajibGantiPassword ? "Ya" : "Tidak",
-      },
-    ],
-  });
+  if (!isSupabaseConfigured()) {
+    appendRiwayatAktivitas({
+      penggunaNama: "Pemilik Toko",
+      penggunaPeran: "owner",
+      jenis: "ubah",
+      entitas: "pengguna",
+      entitasLabel: "Pengguna",
+      dataTerkaitKode: `@${existing.username}`,
+      keterangan: `Mengatur ulang password akun ${existing.namaLengkap} (@${existing.username}).`,
+      perubahan: [
+        {
+          field: "Wajib ganti password",
+          sebelum: existing.perluGantiPassword ? "Ya" : "Tidak",
+          sesudah: wajibGantiPassword ? "Ya" : "Tidak",
+        },
+      ],
+    });
+  }
 
   return { ok: true, record: updatedRecord };
+}
+
+export async function resetPasswordPenggunaAsync(
+  id: string,
+  tempPassword: string,
+  wajibGantiPassword: boolean
+): Promise<PenggunaMutationResult> {
+  if (!isSupabaseConfigured()) {
+    return resetPasswordPengguna(id, tempPassword, wajibGantiPassword);
+  }
+  const existing = getStoredPengguna().find((u) => u.id === id);
+  if (!existing) {
+    return { ok: false, error: "Akun pengguna tidak ditemukan." };
+  }
+  const res = await syncResetPasswordViaApi(id, tempPassword, wajibGantiPassword);
+  if (!res.ok) {
+    return { ok: false, error: res.error };
+  }
+  await ensurePenggunaHydrated(true);
+  const updated = getStoredPengguna().find((u) => u.id === id) || existing;
+  return { ok: true, record: updated };
 }
 
 export function updateIzinKhususPengguna(
@@ -403,22 +561,51 @@ export function updateIzinKhususPengguna(
 
   persistPengguna(list.map((item) => (item.id === id ? updatedRecord : item)));
 
-  appendRiwayatAktivitas({
-    penggunaNama: "Pemilik Toko",
-    penggunaPeran: "owner",
-    jenis: "ubah",
-    entitas: "pengguna",
-    entitasLabel: "Pengguna",
-    dataTerkaitKode: `@${existing.username}`,
-    keterangan: `Mengatur hak akses khusus untuk ${existing.namaLengkap} (@${existing.username}).`,
-    perubahan: [
-      {
-        field: "Hak akses khusus",
-        sebelum: prevLabels,
-        sesudah: nextLabels,
-      },
-    ],
-  });
+  if (!isSupabaseConfigured()) {
+    appendRiwayatAktivitas({
+      penggunaNama: "Pemilik Toko",
+      penggunaPeran: "owner",
+      jenis: "ubah",
+      entitas: "pengguna",
+      entitasLabel: "Pengguna",
+      dataTerkaitKode: `@${existing.username}`,
+      keterangan: `Mengatur hak akses khusus untuk ${existing.namaLengkap} (@${existing.username}).`,
+      perubahan: [
+        {
+          field: "Hak akses khusus",
+          sebelum: prevLabels,
+          sesudah: nextLabels,
+        },
+      ],
+    });
+  }
 
   return { ok: true, record: updatedRecord };
+}
+
+export async function updateIzinKhususPenggunaAsync(
+  id: string,
+  izinKhusus: IzinKhususKode[]
+): Promise<PenggunaMutationResult> {
+  if (!isSupabaseConfigured()) {
+    return updateIzinKhususPengguna(id, izinKhusus);
+  }
+  const existing = getStoredPengguna().find((u) => u.id === id);
+  if (!existing) {
+    return { ok: false, error: "Akun pengguna tidak ditemukan." };
+  }
+  if (existing.peran === "owner") {
+    return { ok: false, error: "Akun Owner sudah memiliki seluruh hak akses." };
+  }
+  if (existing.status === "nonaktif") {
+    return { ok: false, error: "Aktifkan akun terlebih dahulu sebelum mengubah hak akses khusus." };
+  }
+
+  const res = await syncUpdateIzinKhususInSupabase(id, izinKhusus);
+  if (!res.ok) {
+    return { ok: false, error: res.error };
+  }
+  await ensurePenggunaHydrated(true);
+  const updated = getStoredPengguna().find((u) => u.id === id) || existing;
+  return { ok: true, record: updated };
 }

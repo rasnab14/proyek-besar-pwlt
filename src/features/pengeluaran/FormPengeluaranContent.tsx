@@ -1,7 +1,7 @@
 // src/features/pengeluaran/FormPengeluaranContent.tsx
 "use client";
 
-import React, { useState, useMemo, useSyncExternalStore } from "react";
+import React, { useState, useMemo, useEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -11,14 +11,15 @@ import {
   StatusBayarBiaya,
 } from "./types";
 import {
+  ensurePengeluaranHydrated,
   subscribePengeluaran,
   getPengeluaranSnapshot,
   getPengeluaranServerSnapshot,
   subscribeKategoriPengeluaran,
   getKategoriPengeluaranSnapshot,
   getKategoriPengeluaranServerSnapshot,
-  saveOrUpdatePengeluaran,
-  deletePengeluaran,
+  saveOrUpdatePengeluaranAsync,
+  deletePengeluaranAsync,
 } from "./pengeluaranStore";
 import "./pengeluaran.css";
 
@@ -82,22 +83,30 @@ function FormPengeluaranInner({
   const [jatuhTempo, setJatuhTempo] = useState(existingRecord?.jatuhTempo || "");
   const [catatan, setCatatan] = useState(existingRecord?.catatan || "");
   const [lampiranNama, setLampiranNama] = useState(existingRecord?.lampiranNama || "");
+  const [lampiranFile, setLampiranFile] = useState<File | null>(null);
+  const [clearLampiran, setClearLampiran] = useState(false);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const effectiveKategoriId = availableCategories.some((k) => k.id === kategoriId)
+    ? kategoriId
+    : availableCategories[0]?.id || "";
 
   const numericNominal = Number(nominalInput.replace(/\D/g, "")) || 0;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setSavedMsg(null);
 
     if (!keterangan.trim()) {
       setErrorMsg("Nama / keterangan pengeluaran wajib diisi.");
       return;
     }
-    if (!kategoriId) {
+    if (!effectiveKategoriId) {
       setErrorMsg("Pilih kategori pengeluaran terlebih dahulu.");
       return;
     }
@@ -110,39 +119,57 @@ function FormPengeluaranInner({
       return;
     }
 
-    const selectedKat = kategoriList.find((k) => k.id === kategoriId);
+    const selectedKat = kategoriList.find((k) => k.id === effectiveKategoriId);
     const kategoriNama = selectedKat?.nama || existingRecord?.kategoriNama || "Operasional";
 
     setErrorMsg(null);
-    const res = saveOrUpdatePengeluaran(
-      {
-        id: existingRecord?.id,
-        keterangan: keterangan.trim(),
-        kategoriId,
-        kategoriNama,
-        tanggal,
-        nominal: numericNominal,
-        statusBayar,
-        metode: statusBayar === "sudah_dibayar" ? metode : undefined,
-        tglBayar: statusBayar === "sudah_dibayar" ? tglBayar || tanggal : undefined,
-        jatuhTempo: statusBayar === "belum_dibayar" && jatuhTempo ? jatuhTempo : undefined,
-        catatan: catatan.trim() || undefined,
-        lampiranNama: lampiranNama || undefined,
-      },
-      role
-    );
+    setIsSubmitting(true);
+    try {
+      const res = await saveOrUpdatePengeluaranAsync(
+        {
+          id: existingRecord?.id,
+          keterangan: keterangan.trim(),
+          kategoriId: effectiveKategoriId,
+          kategoriNama,
+          tanggal,
+          nominal: numericNominal,
+          statusBayar,
+          metode: statusBayar === "sudah_dibayar" ? metode : undefined,
+          tglBayar: statusBayar === "sudah_dibayar" ? tglBayar || tanggal : undefined,
+          jatuhTempo: statusBayar === "belum_dibayar" && jatuhTempo ? jatuhTempo : undefined,
+          catatan: catatan.trim() || undefined,
+          lampiranNama: lampiranNama || undefined,
+          lampiranFile,
+          clearLampiran,
+        },
+        role
+      );
 
-    setSavedMsg(
-      isEdit
-        ? `Perubahan pada "${res.record.keterangan}" berhasil disimpan.`
-        : `Pengeluaran "${res.record.keterangan}" berhasil dicatat.`
-    );
+      setLampiranFile(null);
+      setClearLampiran(false);
+      setSavedMsg(
+        isEdit
+          ? `Perubahan pada "${res.record.keterangan}" berhasil disimpan.`
+          : `Pengeluaran "${res.record.keterangan}" berhasil dicatat.`
+      );
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : "Gagal menyimpan pengeluaran ke database.");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleDelete = () => {
-    if (!existingRecord) return;
-    deletePengeluaran(existingRecord.id);
-    router.push(listPath);
+  const handleDelete = async () => {
+    if (!existingRecord || isSubmitting) return;
+    setIsSubmitting(true);
+    setErrorMsg(null);
+    try {
+      await deletePengeluaranAsync(existingRecord.id);
+      router.push(listPath);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : "Gagal menghapus pengeluaran.");
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -196,7 +223,7 @@ function FormPengeluaranInner({
               <label className="pgl-label">Kategori</label>
               <select
                 className="pgl-select"
-                value={kategoriId}
+                value={effectiveKategoriId}
                 onChange={(e) => setKategoriId(e.target.value)}
               >
                 {availableCategories.length === 0 ? (
@@ -351,7 +378,11 @@ function FormPengeluaranInner({
                 accept="image/*,.pdf"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
-                  if (file) setLampiranNama(file.name);
+                  if (file) {
+                    setLampiranFile(file);
+                    setLampiranNama(file.name);
+                    setClearLampiran(false);
+                  }
                 }}
               />
               {lampiranNama && (
@@ -359,7 +390,11 @@ function FormPengeluaranInner({
                   <span>{lampiranNama}</span>
                   <button
                     type="button"
-                    onClick={() => setLampiranNama("")}
+                    onClick={() => {
+                      setLampiranNama("");
+                      setLampiranFile(null);
+                      setClearLampiran(true);
+                    }}
                     style={{
                       background: "none",
                       border: "none",
@@ -462,6 +497,10 @@ function FormPengeluaranInner({
 export function FormPengeluaranContent({ role }: FormPengeluaranContentProps) {
   const searchParams = useSearchParams();
   const editId = searchParams.get("id") || "";
+
+  useEffect(() => {
+    void ensurePengeluaranHydrated();
+  }, []);
 
   const pengeluaranList = useSyncExternalStore(
     subscribePengeluaran,

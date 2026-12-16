@@ -5,7 +5,17 @@ import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BarangRecord, VariasiBarang } from "./types";
-import { getStoredBarang, saveOrUpdateBarang } from "./barangStore";
+import {
+  addUnitsToVariasiAsync,
+  ensureBarangHydrated,
+  getAllUnitsMap,
+  getStoredBarang,
+  getStoredStockHistory,
+  getUnitsForVariasi,
+  hasBarangHydrated,
+  saveOrUpdateBarang,
+} from "./barangStore";
+import { isNumericDbId } from "./barangSupabase";
 import "./barang.css";
 
 interface DetailBarangContentProps {
@@ -23,6 +33,10 @@ export function DetailBarangContent({ kode, role }: DetailBarangContentProps) {
   const [selectedVarIndex, setSelectedVarIndex] = useState(0);
   const [addQty, setAddQty] = useState(1);
   const [addNotes, setAddNotes] = useState("");
+  const [isHydrated, setIsHydrated] = useState(false);
+  const [unitsMap, setUnitsMap] = useState<ReturnType<typeof getAllUnitsMap>>({});
+  const [dbStockHistory, setDbStockHistory] = useState<ReturnType<typeof getStoredStockHistory>>([]);
+  const [isSavingUnit, setIsSavingUnit] = useState(false);
   const [riwayatStok, setRiwayatStok] = useState([
     {
       waktu: "20 Okt, 10.05",
@@ -41,13 +55,23 @@ export function DetailBarangContent({ kode, role }: DetailBarangContentProps) {
   const basePath = role === "owner" ? "/owner/barang" : "/admin/barang";
 
   useEffect(() => {
-    const all = getStoredBarang();
-    const found = all.find(
-      (b) => b.kode.toLowerCase() === kode.toLowerCase() || b.id.toLowerCase() === kode.toLowerCase()
-    );
-    if (found) {
-      setBarang(found);
-    }
+    const syncFromStore = () => {
+      const all = getStoredBarang();
+      const found = all.find(
+        (b) => b.kode.toLowerCase() === kode.toLowerCase() || b.id.toLowerCase() === kode.toLowerCase()
+      );
+      setBarang(found || null);
+      setIsHydrated(hasBarangHydrated());
+      setUnitsMap(getAllUnitsMap());
+      setDbStockHistory(getStoredStockHistory());
+    };
+
+    syncFromStore();
+    void ensureBarangHydrated();
+    window.addEventListener("summit_barang_updated", syncFromStore);
+    return () => {
+      window.removeEventListener("summit_barang_updated", syncFromStore);
+    };
   }, [kode]);
 
   // Variasi calculations
@@ -67,9 +91,30 @@ export function DetailBarangContent({ kode, role }: DetailBarangContentProps) {
 
   const totalUnitCount = (barang?.variasi || []).reduce((acc, v) => acc + (Number(v.stok) || 0), 0);
 
-  // Next unit codes calculation
+  const targetVar = barang?.variasi?.[selectedVarIndex] || null;
+
+  // Next unit codes calculation (sesuai format SKU variasi atau kode barang)
   const nextCodePreview = useMemo(() => {
     if (!barang) return { prefix: "UNT", startNum: 1, endNum: 1, padLen: 3, previewText: "" };
+    if (isHydrated && targetVar) {
+      const existingUnits = unitsMap[targetVar.id] ?? [];
+      const rawPrefix = String(
+        targetVar.awalanKodeUnit ||
+          (targetVar.kodeVariasi ? `${targetVar.kodeVariasi}-` : `${barang.kode}-`)
+      );
+      const lastCounter = Math.max(
+        Number(targetVar.unitTerakhir ?? 0),
+        existingUnits.length
+      );
+      const qty = Math.max(1, Number(addQty) || 1);
+      const startNum = lastCounter + 1;
+      const endNum = lastCounter + qty;
+      const startCode = `${rawPrefix}${String(startNum).padStart(3, "0")}`;
+      const endCode = `${rawPrefix}${String(endNum).padStart(3, "0")}`;
+      const previewText = qty > 1 ? `${startCode} – ${endCode}` : startCode;
+      return { prefix: rawPrefix, startNum, endNum, padLen: 3, previewText };
+    }
+
     let prefix = barang.kode || "UNT";
     let maxNum = 0;
     let padLen = 3;
@@ -96,7 +141,7 @@ export function DetailBarangContent({ kode, role }: DetailBarangContentProps) {
     const previewText = qty > 1 ? `${startCode} – ${endCode}` : startCode;
 
     return { prefix, startNum, endNum, padLen, previewText };
-  }, [barang, totalUnitCount, addQty]);
+  }, [barang, totalUnitCount, addQty, isHydrated, targetVar, unitsMap]);
 
   if (!barang) {
     return (
@@ -118,17 +163,63 @@ export function DetailBarangContent({ kode, role }: DetailBarangContentProps) {
     );
   }
 
-  // Summary counts
+  // Summary counts (pakai unit fisik nyata bila terhubung ke Supabase)
   const totalVariasiCount = (barang.variasi || []).length;
-  // Estimated available vs rented for demo/display
-  const totalTersedia = Math.max(1, Math.round(totalUnitCount * 0.7));
-  const totalTidakSiap = Math.max(0, totalUnitCount - totalTersedia);
+  const { totalTersedia, totalTidakSiap } = (() => {
+    if (isHydrated) {
+      let tersedia = 0;
+      let tidakSiap = 0;
+      (barang.variasi || []).forEach((v) => {
+        const list = unitsMap[v.id] ?? getUnitsForVariasi(v.id);
+        list.forEach((u) => {
+          if (u.kondisi === "Tersedia") tersedia++;
+          else tidakSiap++;
+        });
+      });
+      return { totalTersedia: tersedia, totalTidakSiap: tidakSiap };
+    }
+    const t = totalUnitCount > 0 ? Math.max(1, Math.round(totalUnitCount * 0.7)) : 0;
+    return { totalTersedia: t, totalTidakSiap: Math.max(0, totalUnitCount - t) };
+  })();
 
-  const targetVar = barang?.variasi?.[selectedVarIndex] || null;
+  const displayedRiwayatStok = (() => {
+    if (!isHydrated) return riwayatStok;
+    const varIds = new Set((barang.variasi || []).map((v) => v.id));
+    return dbStockHistory
+      .filter((h) => varIds.has(h.variasiId))
+      .map((h) => ({
+        waktu: h.waktu,
+        variasi: h.variasiNama,
+        perubahan: h.keterangan,
+        oleh: h.petugas,
+      }));
+  })();
 
   // Handler Tambah Unit Otomatis ke Variasi
-  const handleAddUnits = () => {
-    if (!barang || !barang.variasi || !targetVar) return;
+  const handleAddUnits = async () => {
+    if (!barang || !barang.variasi || !targetVar || isSavingUnit) return;
+
+    if (isHydrated && isNumericDbId(targetVar.id)) {
+      setIsSavingUnit(true);
+      try {
+        const res = await addUnitsToVariasiAsync(
+          targetVar.id,
+          Math.max(1, Number(addQty) || 1),
+          "Tersedia",
+          addNotes
+        );
+        if (!res.ok) {
+          alert(res.error || "Gagal menambah unit fisik ke Supabase.");
+          return;
+        }
+      } finally {
+        setIsSavingUnit(false);
+      }
+      setIsAddUnitOpen(false);
+      setAddQty(1);
+      setAddNotes("");
+      return;
+    }
 
     const { prefix, startNum, endNum, padLen, previewText } = nextCodePreview;
     const all = getStoredBarang();
@@ -318,9 +409,19 @@ export function DetailBarangContent({ kode, role }: DetailBarangContentProps) {
                   Rentang Unit Terdaftar
                 </span>
                 <span style={{ fontSize: "13.5px", fontWeight: 700, color: "#0F172A", fontFamily: "monospace" }}>
-                  {barang.variasi && barang.variasi.length > 0
-                    ? `${barang.variasi[0]?.kodeUnitRange?.split("–")[0]?.trim() || barang.kode + "001"} – ${barang.variasi[barang.variasi.length - 1]?.kodeUnitRange?.split("–")[1]?.trim() || barang.kode + "022"}`
-                    : `${barang.kode}001 – ${barang.kode}022`}
+                  {(() => {
+                    if (isHydrated) {
+                      const allUnits = (barang.variasi || []).flatMap(
+                        (v) => unitsMap[v.id] ?? []
+                      );
+                      if (allUnits.length === 0) return "Belum ada unit fisik";
+                      if (allUnits.length === 1) return allUnits[0].kodeUnit;
+                      return `${allUnits[0].kodeUnit} – ${allUnits[allUnits.length - 1].kodeUnit}`;
+                    }
+                    return barang.variasi && barang.variasi.length > 0
+                      ? `${barang.variasi[0]?.kodeUnitRange?.split("–")[0]?.trim() || barang.kode + "001"} – ${barang.variasi[barang.variasi.length - 1]?.kodeUnitRange?.split("–")[1]?.trim() || barang.kode + "022"}`
+                      : `${barang.kode}001 – ${barang.kode}022`;
+                  })()}
                 </span>
               </div>
 
@@ -454,10 +555,23 @@ export function DetailBarangContent({ kode, role }: DetailBarangContentProps) {
               </thead>
               <tbody>
                 {filteredVariasi.map((v, idx) => {
-                  const unitTotal = Number(v.stok) || 1;
-                  const unitTersedia = Math.max(1, Math.round(unitTotal * 0.7));
-                  const unitDisewa = Math.max(0, Math.round(unitTotal * 0.2));
-                  const unitTidakSiap = Math.max(0, unitTotal - unitTersedia - unitDisewa);
+                  const realUnits = isHydrated ? (unitsMap[v.id] ?? []) : null;
+                  const unitTotal = realUnits ? realUnits.length : Number(v.stok) || 0;
+                  const unitTersedia = realUnits
+                    ? realUnits.filter((u) => u.kondisi === "Tersedia").length
+                    : unitTotal > 0
+                      ? Math.max(1, Math.round(unitTotal * 0.7))
+                      : 0;
+                  const unitDisewa = realUnits
+                    ? realUnits.filter((u) => u.kondisi === "Disewa").length
+                    : unitTotal > 0
+                      ? Math.max(0, Math.round(unitTotal * 0.2))
+                      : 0;
+                  const unitTidakSiap = realUnits
+                    ? realUnits.filter(
+                        (u) => u.kondisi !== "Tersedia" && u.kondisi !== "Disewa"
+                      ).length
+                    : Math.max(0, unitTotal - unitTersedia - unitDisewa);
                   const unitTargetId = encodeURIComponent(v.id || `var-${idx}`);
 
                   return (
@@ -490,7 +604,12 @@ export function DetailBarangContent({ kode, role }: DetailBarangContentProps) {
                         {unitTidakSiap}
                       </td>
                       <td style={{ padding: "12px 14px", color: "#0284C7", fontFamily: "monospace", fontSize: "12px" }}>
-                        {v.kodeUnitRange || "-"}
+                        <div>{v.kodeUnitRange || "-"}</div>
+                        {v.kodeVariasi && (
+                          <div style={{ fontSize: "11px", color: "#64748B", marginTop: "2px" }}>
+                            SKU: {v.kodeVariasi}
+                          </div>
+                        )}
                       </td>
                       <td style={{ padding: "12px 14px", textAlign: "right" }}>
                         {/* Tombol "Detail Unit" mengarahkan ke halaman Detail Unit (Gambar 3) */}
@@ -539,14 +658,22 @@ export function DetailBarangContent({ kode, role }: DetailBarangContentProps) {
                 </tr>
               </thead>
               <tbody>
-                {riwayatStok.map((r, idx) => (
-                  <tr key={idx} style={{ borderBottom: idx < riwayatStok.length - 1 ? "1px solid #F1F5F9" : "none" }}>
-                    <td style={{ padding: "12px 16px", color: "#64748B" }}>{r.waktu}</td>
-                    <td style={{ padding: "12px 16px", fontWeight: 600, color: "#0F172A" }}>{r.variasi}</td>
-                    <td style={{ padding: "12px 16px", color: "#166534", fontWeight: 500 }}>{r.perubahan}</td>
-                    <td style={{ padding: "12px 16px", textAlign: "right", color: "#475569" }}>{r.oleh}</td>
+                {displayedRiwayatStok.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} style={{ padding: "24px 16px", textAlign: "center", color: "#64748B" }}>
+                      Belum ada riwayat pergerakan stok untuk produk ini.
+                    </td>
                   </tr>
-                ))}
+                ) : (
+                  displayedRiwayatStok.map((r, idx) => (
+                    <tr key={idx} style={{ borderBottom: idx < displayedRiwayatStok.length - 1 ? "1px solid #F1F5F9" : "none" }}>
+                      <td style={{ padding: "12px 16px", color: "#64748B" }}>{r.waktu}</td>
+                      <td style={{ padding: "12px 16px", fontWeight: 600, color: "#0F172A" }}>{r.variasi}</td>
+                      <td style={{ padding: "12px 16px", color: "#166534", fontWeight: 500 }}>{r.perubahan}</td>
+                      <td style={{ padding: "12px 16px", textAlign: "right", color: "#475569" }}>{r.oleh}</td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>

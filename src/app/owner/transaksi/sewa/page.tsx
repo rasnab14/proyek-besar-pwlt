@@ -6,6 +6,7 @@ import "@/features/transaksi-sewa/transaksi.css";
 import {
   TransaksiSewaRecord,
   SewaFilterState,
+  ensureSewaHydrated,
   getStoredTransaksiSewa,
   SewaHeader,
   SewaSummaryCards,
@@ -29,17 +30,18 @@ export default function OwnerTransaksiSewaPage() {
   const [receiptRecord, setReceiptRecord] = useState<TransaksiSewaRecord | null>(null);
   const [isReceiptOpen, setIsReceiptOpen] = useState(false);
 
-  // Sync data with storage (Single source of truth with Admin)
-  const reloadData = () => {
-    setRecords(getStoredTransaksiSewa());
-  };
-
   useEffect(() => {
-    reloadData();
-    const handleUpdate = () => reloadData();
+    let active = true;
+    const handleUpdate = () => {
+      if (active) setRecords(getStoredTransaksiSewa());
+    };
     window.addEventListener("summit_transaksi_updated", handleUpdate);
     window.addEventListener("storage", handleUpdate);
+    void ensureSewaHydrated().then(() => {
+      if (active) handleUpdate();
+    });
     return () => {
+      active = false;
       window.removeEventListener("summit_transaksi_updated", handleUpdate);
       window.removeEventListener("storage", handleUpdate);
     };

@@ -4,9 +4,23 @@
 import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { getStoredBarang, saveOrUpdateBarang } from "@/features/barang/barangStore";
-import { BarangRecord, VariasiBarang } from "@/features/barang/types";
+import {
+  addUnitsToVariasiAsync,
+  adjustJualStockAsync,
+  ensureBarangHydrated,
+  getAllUnitsMap,
+  getStoredBarang,
+  getStoredPaket,
+  getStoredStockHistory,
+  hasBarangHydrated,
+  saveOrUpdateBarang,
+  updateUnitConditionAsync,
+} from "@/features/barang/barangStore";
+import { isNumericDbId } from "@/features/barang/barangSupabase";
+import { BarangRecord, PaketRecord, VariasiBarang } from "@/features/barang/types";
 import { appendRiwayatAktivitas } from "@/features/riwayat/riwayatStore";
+import { calculatePeriodBaseStock, PACKAGE_COMPONENTS_MAP } from "@/features/booking/create/stockService";
+import { MOCK_PRODUCTS } from "@/features/booking/create/mockData";
 import "@/features/barang/barang.css";
 
 interface StokPageContentProps {
@@ -24,6 +38,7 @@ interface CheckItemResult {
 }
 
 interface UnitRow {
+  dbId?: string;
   kodeUnit: string;
   produkNama: string;
   variasiNama: string;
@@ -38,16 +53,16 @@ export function StokPageContent({ role }: StokPageContentProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<TabType>("sewa");
   const [barangList, setBarangList] = useState<BarangRecord[]>([]);
+  const [paketList, setPaketList] = useState<PaketRecord[]>([]);
+  const [unitsMap, setUnitsMap] = useState<ReturnType<typeof getAllUnitsMap>>({});
+  const [dbStockHistory, setDbStockHistory] = useState<ReturnType<typeof getStoredStockHistory>>([]);
+  const [isHydrated, setIsHydrated] = useState(false);
 
   // Cek ketersediaan form state
   const [tglMulai, setTglMulai] = useState("2026-11-05");
   const [tglSelesai, setTglSelesai] = useState("2026-11-08");
-  const [selectedTarget, setSelectedTarget] = useState("pkt-1");
-  const [checkResults, setCheckResults] = useState<CheckItemResult[]>([
-    { variasi: "Tenda Dome - 2P - Rimba", dibutuhkan: 1, tersedia: 5, status: "Cukup" },
-    { variasi: "Carrier - 60L - Kelana", dibutuhkan: 2, tersedia: 1, status: "Kurang", selisih: 1 },
-    { variasi: "Sleeping Bag - Mummy - Kelana", dibutuhkan: 2, tersedia: 9, status: "Cukup" },
-  ]);
+  const [selectedTarget, setSelectedTarget] = useState("pkg-brm4");
+  const [checkResults, setCheckResults] = useState<CheckItemResult[]>([]);
 
   // Filters state untuk Ringkasan per Variasi
   const [searchVariasi, setSearchVariasi] = useState("");
@@ -112,10 +127,25 @@ export function StokPageContent({ role }: StokPageContentProps) {
   const basePath = role === "owner" ? "/owner/barang" : "/admin/barang";
 
   useEffect(() => {
-    setBarangList(getStoredBarang());
-    const handleUpdate = () => setBarangList(getStoredBarang());
-    window.addEventListener("summit_barang_updated", handleUpdate);
-    return () => window.removeEventListener("summit_barang_updated", handleUpdate);
+    const syncAll = () => {
+      const hydrated = hasBarangHydrated();
+      setIsHydrated(hydrated);
+      setBarangList(getStoredBarang());
+      const pakets = getStoredPaket();
+      setPaketList(pakets);
+      setUnitsMap(getAllUnitsMap());
+      setDbStockHistory(getStoredStockHistory());
+      if (hydrated && pakets.length > 0) {
+        setSelectedTarget((prev) =>
+          prev === "pkg-brm4" ? `paket-${pakets[0].id}` : prev
+        );
+      }
+    };
+
+    syncAll();
+    void ensureBarangHydrated();
+    window.addEventListener("summit_barang_updated", syncAll);
+    return () => window.removeEventListener("summit_barang_updated", syncAll);
   }, []);
 
   // Filter Barang Sewa vs Barang Jual
@@ -173,22 +203,42 @@ export function StokPageContent({ role }: StokPageContentProps) {
     });
   }, [jualProducts, filterStatusJual, searchJual]);
 
-  // KPI calculations for Barang Sewa (Matching screenshot total 202, tersedia 142, disewa 38, tidak siap 22)
+  // KPI calculations for Barang Sewa (real DB unit_barang saat terhidrasi)
   const kpiSewa = useMemo(() => {
+    if (isHydrated) {
+      let totalUnit = 0;
+      let tersedia = 0;
+      let disewa = 0;
+      let tidakSiap = 0;
+
+      sewaProducts.forEach((b) => {
+        (b.variasi || []).forEach((v) => {
+          const list = unitsMap[v.id] ?? [];
+          totalUnit += list.length;
+          list.forEach((u) => {
+            if (u.kondisi === "Tersedia") tersedia++;
+            else if (u.kondisi === "Disewa") disewa++;
+            else tidakSiap++;
+          });
+        });
+      });
+
+      return { totalUnit, tersedia, disewa, tidakSiap };
+    }
+
     let totalUnit = 0;
     sewaProducts.forEach((b) => {
       (b.variasi || []).forEach((v) => {
         totalUnit += Number(v.stok) || 0;
       });
     });
-    // Fallback default jika data kecil
     if (totalUnit === 0) totalUnit = 202;
     const tersedia = Math.round(totalUnit * 0.703);
     const disewa = Math.round(totalUnit * 0.188);
     const tidakSiap = totalUnit - tersedia - disewa;
 
     return { totalUnit, tersedia, disewa, tidakSiap };
-  }, [sewaProducts]);
+  }, [sewaProducts, isHydrated, unitsMap]);
 
   // Flattened variations for table "Ringkasan per variasi"
   const variationRows = useMemo(() => {
@@ -305,6 +355,37 @@ export function StokPageContent({ role }: StokPageContentProps) {
     // Combine with current stored sewaProducts
     const customList = sewaProducts.flatMap((b) =>
       (b.variasi || []).map((v, idx) => {
+        if (isHydrated) {
+          const varUnits = unitsMap[v.id] ?? [];
+          const total = varUnits.length;
+          const tersedia = varUnits.filter((u) => u.kondisi === "Tersedia").length;
+          const disewa = varUnits.filter((u) => u.kondisi === "Disewa").length;
+          const tidakSiap = varUnits.filter(
+            (u) => u.kondisi !== "Tersedia" && u.kondisi !== "Disewa"
+          ).length;
+
+          return {
+            bId: b.id,
+            kode: b.kode,
+            produk: b.nama,
+            merek: v.merek || "-",
+            spesifikasi:
+              v.jenisSpec || v.ukuran || v.kapasitas
+                ? [v.jenisSpec, v.ukuran || v.kapasitas].filter(Boolean).join(" · ")
+                : v.spesifikasi || "-",
+            total,
+            tersedia,
+            disewa,
+            tidakSiap,
+            dibooking: 0,
+            vId: v.id || `var-${idx}`,
+            kategori: b.kategori,
+            ukuran: v.ukuran,
+            kapasitas: v.kapasitas,
+            jenisSpec: v.jenisSpec,
+          };
+        }
+
         const total = Number(v.stok) || 8;
         const tersedia = Math.max(1, Math.round(total * 0.7));
         const disewa = Math.max(0, Math.round(total * 0.2));
@@ -331,7 +412,11 @@ export function StokPageContent({ role }: StokPageContentProps) {
       })
     );
 
-    // Merge without exact duplicates
+    if (isHydrated) {
+      return customList;
+    }
+
+    // Merge without exact duplicates (offline fallback)
     const combined = [...baseList];
     customList.forEach((c) => {
       if (!combined.some((item) => (item.kode === c.kode && item.vId === c.vId) || (item.produk === c.produk && item.merek === c.merek && item.spesifikasi === c.spesifikasi))) {
@@ -340,7 +425,7 @@ export function StokPageContent({ role }: StokPageContentProps) {
     });
 
     return combined;
-  }, [sewaProducts]);
+  }, [sewaProducts, isHydrated, unitsMap]);
 
   // Filtered rows for "Ringkasan per variasi"
   const filteredVariations = useMemo(() => {
@@ -357,10 +442,18 @@ export function StokPageContent({ role }: StokPageContentProps) {
       const matchUkuran = filterUkuran === "semua" ? true : (r.ukuran || "").toLowerCase() === filterUkuran.toLowerCase();
       const matchKapasitas = filterKapasitas === "semua" ? true : (r.kapasitas || "").toLowerCase() === filterKapasitas.toLowerCase();
       const matchJenis = filterJenis === "semua" ? true : (r.jenisSpec || "").toLowerCase() === filterJenis.toLowerCase();
+      const matchKondisi =
+        filterKondisi === "semua"
+          ? true
+          : filterKondisi === "Tersedia"
+            ? r.tersedia > 0
+            : filterKondisi === "Disewa"
+              ? r.disewa > 0
+              : r.tidakSiap > 0;
 
-      return matchSearch && matchKategori && matchMerek && matchUkuran && matchKapasitas && matchJenis;
+      return matchSearch && matchKategori && matchMerek && matchUkuran && matchKapasitas && matchJenis && matchKondisi;
     });
-  }, [variationRows, searchVariasi, filterKategori, filterMerek, filterUkuran, filterKapasitas, filterJenis]);
+  }, [variationRows, searchVariasi, filterKategori, filterMerek, filterUkuran, filterKapasitas, filterJenis, filterKondisi]);
 
   // Unit Individual List (peeking at the bottom of screenshot)
   const [individualUnits, setIndividualUnits] = useState<UnitRow[]>([
@@ -416,30 +509,174 @@ export function StokPageContent({ role }: StokPageContentProps) {
     },
   ]);
 
+  // Hitung ketersediaan real-time menggunakan data Supabase + stockService fallback
+  const computeAvailability = React.useCallback(
+    (mulai: string, selesai: string, targetId: string) => {
+      const effectiveEnd = !selesai || (mulai && selesai < mulai) ? mulai : selesai;
+
+      if (isHydrated) {
+        if (targetId.startsWith("paket-")) {
+          const pId = targetId.replace("paket-", "");
+          const pkt = paketList.find((p) => p.id === pId);
+          if (pkt && pkt.items && pkt.items.length > 0) {
+            const rows: CheckItemResult[] = pkt.items.map((it) => {
+              const varUnits = it.variasiId ? (unitsMap[it.variasiId] ?? []) : [];
+              const tersedia = varUnits.filter((u) => u.kondisi === "Tersedia").length;
+              const kurang = Math.max(0, it.jumlah - tersedia);
+              return {
+                variasi: it.namaBarang,
+                dibutuhkan: it.jumlah,
+                tersedia,
+                status: kurang === 0 ? "Cukup" : "Kurang",
+                selisih: kurang > 0 ? kurang : undefined,
+              };
+            });
+            setCheckResults(rows);
+            return;
+          }
+        }
+
+        if (targetId.startsWith("var-")) {
+          const vId = targetId.replace("var-", "");
+          const matchedProd = sewaProducts.find((b) =>
+            (b.variasi || []).some((v) => v.id === vId)
+          );
+          const matchedVar = matchedProd?.variasi?.find((v) => v.id === vId);
+          if (matchedProd && matchedVar) {
+            const varUnits = unitsMap[vId] ?? [];
+            const tersedia = varUnits.filter((u) => u.kondisi === "Tersedia").length;
+            const dibutuhkan = 1;
+            const kurang = Math.max(0, dibutuhkan - tersedia);
+            setCheckResults([
+              {
+                variasi: `${matchedProd.nama} — ${matchedVar.namaVariasi}`,
+                dibutuhkan,
+                tersedia,
+                status: kurang === 0 ? "Cukup" : "Kurang",
+                selisih: kurang > 0 ? kurang : undefined,
+              },
+            ]);
+            return;
+          }
+        }
+      }
+
+      const periodCatalog = calculatePeriodBaseStock(MOCK_PRODUCTS, mulai, effectiveEnd);
+      const pkgComps = PACKAGE_COMPONENTS_MAP[targetId];
+
+      if (pkgComps && pkgComps.length > 0) {
+        const rows: CheckItemResult[] = pkgComps.map((req) => {
+          const comp = periodCatalog.find((p) => p.id === req.productId);
+          const tersedia = comp ? comp.unitTersedia : 0;
+          const kurang = Math.max(0, req.qty - tersedia);
+          return {
+            variasi: comp ? `${comp.nama} (${comp.kode})` : req.productId,
+            dibutuhkan: req.qty,
+            tersedia,
+            status: kurang === 0 ? "Cukup" : "Kurang",
+            selisih: kurang > 0 ? kurang : undefined,
+          };
+        });
+        setCheckResults(rows);
+        return;
+      }
+
+      const targetProd = periodCatalog.find((p) => p.id === targetId) || periodCatalog[0];
+      if (!targetProd) {
+        setCheckResults([]);
+        return;
+      }
+      const dibutuhkan = 1;
+      const tersedia = targetProd.unitTersedia;
+      const kurang = Math.max(0, dibutuhkan - tersedia);
+      setCheckResults([
+        {
+          variasi: `${targetProd.nama} (${targetProd.kode})`,
+          dibutuhkan,
+          tersedia,
+          status: kurang === 0 ? "Cukup" : "Kurang",
+          selisih: kurang > 0 ? kurang : undefined,
+        },
+      ]);
+    },
+    [isHydrated, paketList, sewaProducts, unitsMap]
+  );
+
+  useEffect(() => {
+    computeAvailability(tglMulai, tglSelesai, selectedTarget);
+    const onStoreChange = () => computeAvailability(tglMulai, tglSelesai, selectedTarget);
+    window.addEventListener("summit_bookings_updated", onStoreChange);
+    window.addEventListener("summit_transaksi_updated", onStoreChange);
+    return () => {
+      window.removeEventListener("summit_bookings_updated", onStoreChange);
+      window.removeEventListener("summit_transaksi_updated", onStoreChange);
+    };
+  }, [tglMulai, tglSelesai, selectedTarget, computeAvailability]);
+
+  // Sync daftar unit individual dari Supabase bila sudah terhidrasi
+  const displayedIndividualUnits = useMemo<UnitRow[]>(() => {
+    if (!isHydrated) return individualUnits;
+    const rows: UnitRow[] = [];
+    sewaProducts.forEach((b) => {
+      (b.variasi || []).forEach((v) => {
+        const list = unitsMap[v.id] ?? [];
+        list.forEach((u) => {
+          if (u.kondisi !== "Tersedia") {
+            rows.push({
+              dbId: u.id,
+              kodeUnit: u.kodeUnit,
+              produkNama: b.nama,
+              variasiNama: v.namaVariasi,
+              kodeBarang: b.kode,
+              varParam: v.id,
+              kondisi: u.kondisi,
+              alokasi: u.catatan || (u.kondisi === "Disewa" ? "Sedang disewa" : "Dalam penanganan"),
+              diperbarui: new Date(u.dibuatPada).toLocaleString("id-ID", {
+                day: "numeric",
+                month: "short",
+                hour: "2-digit",
+                minute: "2-digit",
+              }),
+            });
+          }
+        });
+      });
+    });
+    return rows;
+  }, [isHydrated, individualUnits, sewaProducts, unitsMap]);
+
+  const displayedStockHistory = useMemo(() => {
+    if (!isHydrated) return stockAdjustmentHistory;
+    return dbStockHistory.map((h) => ({
+      id: h.id,
+      waktu: h.waktu,
+      produkNama: `${h.produkNama} — ${h.variasiNama}`,
+      keterangan: h.keterangan,
+      petugas: h.petugas,
+      delta: h.delta,
+    }));
+  }, [isHydrated, stockAdjustmentHistory, dbStockHistory]);
+
   // Handler Periksa Ketersediaan
   const handleCheckAvailability = () => {
-    if (selectedTarget === "pkt-1") {
-      setCheckResults([
-        { variasi: "Tenda Dome - 2P - Rimba", dibutuhkan: 1, tersedia: 5, status: "Cukup" },
-        { variasi: "Carrier - 60L - Kelana", dibutuhkan: 2, tersedia: 1, status: "Kurang", selisih: 1 },
-        { variasi: "Sleeping Bag - Mummy - Kelana", dibutuhkan: 2, tersedia: 9, status: "Cukup" },
-      ]);
-    } else if (selectedTarget === "pkt-2") {
-      setCheckResults([
-        { variasi: "Tenda Dome - 4P - Rimba", dibutuhkan: 1, tersedia: 6, status: "Cukup" },
-        { variasi: "Kompor Portable - Kovar", dibutuhkan: 1, tersedia: 4, status: "Cukup" },
-        { variasi: "Nesting / Cooking Set - DS-308", dibutuhkan: 1, tersedia: 3, status: "Cukup" },
-        { variasi: "Matras Spon - Hitam", dibutuhkan: 4, tersedia: 12, status: "Cukup" },
-      ]);
-    } else {
-      setCheckResults([
-        { variasi: "Jaket Gunung - Rimba · L", dibutuhkan: 1, tersedia: 5, status: "Cukup" },
-      ]);
-    }
+    computeAvailability(tglMulai, tglSelesai, selectedTarget);
   };
 
   // Handler Tandai Siap Cepat
-  const handleMarkAsReady = (unitCode: string) => {
+  const handleMarkAsReady = async (unitCode: string) => {
+    if (isHydrated) {
+      const target = displayedIndividualUnits.find((u) => u.kodeUnit === unitCode);
+      if (target?.dbId && isNumericDbId(target.dbId)) {
+        await updateUnitConditionAsync(
+          target.dbId,
+          target.kondisi,
+          "Tersedia",
+          "Ditandai siap disewa melalui halaman Stok."
+        );
+        return;
+      }
+    }
+
     setIndividualUnits((prev) =>
       prev.map((u) => {
         if (u.kodeUnit === unitCode) {
@@ -456,8 +693,20 @@ export function StokPageContent({ role }: StokPageContentProps) {
   };
 
   // Handler Simpan Ubah Kondisi Unit Cepat
-  const handleSaveUnitCondition = () => {
+  const handleSaveUnitCondition = async () => {
     if (!unitToChangeCondition) return;
+
+    if (isHydrated && unitToChangeCondition.dbId && isNumericDbId(unitToChangeCondition.dbId)) {
+      await updateUnitConditionAsync(
+        unitToChangeCondition.dbId,
+        unitToChangeCondition.kondisi,
+        newUnitCondition,
+        unitConditionNotes
+      );
+      setUnitToChangeCondition(null);
+      setUnitConditionNotes("");
+      return;
+    }
 
     setIndividualUnits((prev) =>
       prev.map((u) => {
@@ -478,7 +727,7 @@ export function StokPageContent({ role }: StokPageContentProps) {
   };
 
   // Handler Simpan Penyesuaian Stok
-  const handleSaveStockAdjustment = () => {
+  const handleSaveStockAdjustment = async () => {
     if (!adjustTargetVar || adjustQty < 0) return;
 
     const all = getStoredBarang();
@@ -507,6 +756,33 @@ export function StokPageContent({ role }: StokPageContentProps) {
           delta = newStock - oldStock;
         }
 
+        const adjDesc =
+          adjustReason ||
+          (adjustType === "tambah"
+            ? "Barang masuk / pembelian"
+            : adjustType === "kurang"
+              ? "Penyesuaian pengurangan"
+              : "Hasil koreksi opname");
+
+        if (isHydrated && isNumericDbId(curV.id)) {
+          if (targetB.jenis === "jual") {
+            await adjustJualStockAsync(curV.id, oldStock, newStock, adjustType, adjDesc);
+            setIsAdjustModalOpen(false);
+            setAdjustTargetVar(null);
+            setAdjustQty(1);
+            setAdjustReason("");
+            return;
+          }
+          if (targetB.jenis === "sewa" && adjustType === "tambah" && adjustQty > 0) {
+            await addUnitsToVariasiAsync(curV.id, adjustQty, "Tersedia", adjDesc);
+            setIsAdjustModalOpen(false);
+            setAdjustTargetVar(null);
+            setAdjustQty(1);
+            setAdjustReason("");
+            return;
+          }
+        }
+
         curV.stok = newStock;
         varList[vIdx] = curV;
         targetB.variasi = varList;
@@ -517,13 +793,6 @@ export function StokPageContent({ role }: StokPageContentProps) {
         saveOrUpdateBarang(targetB);
         setBarangList(getStoredBarang());
 
-        const adjDesc =
-          adjustReason ||
-          (adjustType === "tambah"
-            ? "Barang masuk / pembelian"
-            : adjustType === "kurang"
-              ? "Penyesuaian pengurangan"
-              : "Hasil koreksi opname");
         appendRiwayatAktivitas({
           penggunaNama: role === "owner" ? "Pemilik Toko" : "Admin Toko",
           penggunaPeran: role,
@@ -786,17 +1055,43 @@ export function StokPageContent({ role }: StokPageContentProps) {
                       className="tx-select"
                       style={{ width: "100%", height: "40px", fontSize: "13px", borderRadius: "8px", border: "1.5px solid #CBD5E1", padding: "0 10px" }}
                     >
-                      <optgroup label="Paket Penyewaan">
-                        <option value="pkt-1">Paket Pendakian 2 Orang</option>
-                        <option value="pkt-2">Paket Camping Keluarga</option>
-                        <option value="pkt-3">Paket Solo Hiking</option>
-                      </optgroup>
-                      <optgroup label="Barang / Variasi Satuan">
-                        <option value="var-jkt-l">Jaket Gunung - Rimba · L</option>
-                        <option value="var-jkt-m">Jaket Gunung - Rimba · M</option>
-                        <option value="var-tnd">Tenda Dome - Rimba · 4P</option>
-                        <option value="var-crr">Carrier - Kelana · 60L</option>
-                      </optgroup>
+                      {isHydrated ? (
+                        <>
+                          <optgroup label="Paket Penyewaan">
+                            {paketList.map((pkt) => (
+                              <option key={`paket-${pkt.id}`} value={`paket-${pkt.id}`}>
+                                {pkt.nama} ({pkt.kode})
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="Variasi Barang Sewa">
+                            {sewaProducts.flatMap((b) =>
+                              (b.variasi || []).map((v) => (
+                                <option key={`var-${v.id}`} value={`var-${v.id}`}>
+                                  {b.nama} — {v.namaVariasi} ({v.kodeVariasi || b.kode})
+                                </option>
+                              ))
+                            )}
+                          </optgroup>
+                        </>
+                      ) : (
+                        <>
+                          <optgroup label="Paket Penyewaan">
+                            {MOCK_PRODUCTS.filter((p) => p.tipe === "paket").map((pkt) => (
+                              <option key={pkt.id} value={pkt.id}>
+                                {pkt.nama} ({pkt.kode})
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="Barang / Variasi Satuan">
+                            {MOCK_PRODUCTS.filter((p) => p.tipe === "satuan").map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.nama} ({item.kode})
+                              </option>
+                            ))}
+                          </optgroup>
+                        </>
+                      )}
                     </select>
                   </div>
 
@@ -1108,8 +1403,15 @@ export function StokPageContent({ role }: StokPageContentProps) {
                     </tr>
                   </thead>
                   <tbody>
-                    {individualUnits.map((u, idx) => (
-                      <tr key={u.kodeUnit} style={{ borderBottom: idx < individualUnits.length - 1 ? "1px solid #F1F5F9" : "none" }}>
+                    {displayedIndividualUnits.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} style={{ padding: "28px 14px", textAlign: "center", color: "#64748B" }}>
+                          Tidak ada unit fisik yang memerlukan perhatian operasional saat ini.
+                        </td>
+                      </tr>
+                    ) : (
+                      displayedIndividualUnits.map((u, idx) => (
+                      <tr key={u.kodeUnit} style={{ borderBottom: idx < displayedIndividualUnits.length - 1 ? "1px solid #F1F5F9" : "none" }}>
                         <td style={{ padding: "12px 14px", fontWeight: 700, color: "#0284C7", fontFamily: "monospace" }}>
                           {u.kodeUnit}
                         </td>
@@ -1217,7 +1519,8 @@ export function StokPageContent({ role }: StokPageContentProps) {
                           </div>
                         </td>
                       </tr>
-                    ))}
+                    ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -1529,7 +1832,12 @@ export function StokPageContent({ role }: StokPageContentProps) {
               </div>
 
               <div style={{ display: "flex", flexDirection: "column" }}>
-                {stockAdjustmentHistory.map((item, idx) => (
+                {displayedStockHistory.length === 0 ? (
+                  <p style={{ color: "#64748B", fontSize: "13px", margin: "8px 0" }}>
+                    Belum ada riwayat penyesuaian stok.
+                  </p>
+                ) : (
+                  displayedStockHistory.map((item, idx) => (
                   <div
                     key={item.id}
                     style={{
@@ -1537,7 +1845,7 @@ export function StokPageContent({ role }: StokPageContentProps) {
                       alignItems: "center",
                       justifyContent: "space-between",
                       padding: "14px 0",
-                      borderBottom: idx < stockAdjustmentHistory.length - 1 ? "1px solid #F1F5F9" : "none",
+                      borderBottom: idx < displayedStockHistory.length - 1 ? "1px solid #F1F5F9" : "none",
                       gap: "16px",
                       flexWrap: "wrap",
                     }}
@@ -1569,7 +1877,8 @@ export function StokPageContent({ role }: StokPageContentProps) {
                       </span>
                     </div>
                   </div>
-                ))}
+                ))
+                )}
               </div>
             </div>
           </>

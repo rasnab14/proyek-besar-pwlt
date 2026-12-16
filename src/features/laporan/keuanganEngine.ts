@@ -1,15 +1,32 @@
 // src/features/laporan/keuanganEngine.ts
-import { getStoredBookings } from "@/features/booking/bookingStore";
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
+import {
+  ensureBookingHydrated,
+  getStoredBookings,
+  hasBookingHydrated,
+} from "@/features/booking/bookingStore";
 import { INITIAL_BOOKINGS } from "@/features/booking/mockData";
 import { BookingRecord } from "@/features/booking/types";
 import { INITIAL_PENGELUARAN } from "@/features/pengeluaran/mockData";
-import { getStoredPengeluaran } from "@/features/pengeluaran/pengeluaranStore";
+import {
+  ensurePengeluaranHydrated,
+  getStoredPengeluaran,
+  hasPengeluaranHydrated,
+} from "@/features/pengeluaran/pengeluaranStore";
 import { PengeluaranRecord } from "@/features/pengeluaran/types";
 import { INITIAL_TRANSAKSI_JUAL } from "@/features/transaksi-jual/mockData";
-import { getStoredTransaksiJual } from "@/features/transaksi-jual/jualStore";
+import {
+  ensureJualHydrated,
+  getStoredTransaksiJual,
+  hasJualHydrated,
+} from "@/features/transaksi-jual/jualStore";
 import { TransaksiJualRecord } from "@/features/transaksi-jual/types";
 import { INITIAL_TRANSAKSI_SEWA } from "@/features/transaksi-sewa/mockData";
-import { getStoredTransaksiSewa } from "@/features/transaksi-sewa/sewaStore";
+import {
+  ensureSewaHydrated,
+  getStoredTransaksiSewa,
+  hasSewaHydrated,
+} from "@/features/transaksi-sewa/sewaStore";
 import { TransaksiSewaRecord } from "@/features/transaksi-sewa/types";
 import {
   BarisDetailKeuangan,
@@ -26,12 +43,21 @@ export interface KeuanganSources {
   pengeluaran: PengeluaranRecord[];
 }
 
-const SERVER_SOURCES: KeuanganSources = {
-  sewa: INITIAL_TRANSAKSI_SEWA,
-  jual: INITIAL_TRANSAKSI_JUAL,
-  bookings: INITIAL_BOOKINGS,
-  pengeluaran: INITIAL_PENGELUARAN,
+const EMPTY_SOURCES: KeuanganSources = {
+  sewa: [],
+  jual: [],
+  bookings: [],
+  pengeluaran: [],
 };
+
+const SERVER_SOURCES: KeuanganSources = isSupabaseConfigured()
+  ? EMPTY_SOURCES
+  : {
+      sewa: INITIAL_TRANSAKSI_SEWA,
+      jual: INITIAL_TRANSAKSI_JUAL,
+      bookings: INITIAL_BOOKINGS,
+      pengeluaran: INITIAL_PENGELUARAN,
+    };
 
 let cachedSignature: string | undefined = undefined;
 let cachedSources: KeuanganSources = SERVER_SOURCES;
@@ -67,11 +93,12 @@ const BULAN_PENDEK = [
 ];
 
 export function getTodayIso(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
 }
 
 export function getCurrentMonthIso(): string {
@@ -80,11 +107,13 @@ export function getCurrentMonthIso(): string {
 
 export function getDefaultLaporanBulan(): string {
   const current = getCurrentMonthIso();
+  if (isSupabaseConfigured()) return current;
   return "2026-11" <= current ? "2026-11" : current;
 }
 
 export function getDefaultLaporanTanggal(): string {
   const today = getTodayIso();
+  if (isSupabaseConfigured()) return today;
   return "2026-11-02" <= today ? "2026-11-02" : today;
 }
 
@@ -198,6 +227,14 @@ export function canStepPeriodeForward(mode: PeriodeMode, value: string): boolean
 
 export function subscribeKeuanganSources(callback: () => void): () => void {
   if (typeof window === "undefined") return () => {};
+  if (isSupabaseConfigured()) {
+    void Promise.all([
+      ensureSewaHydrated(),
+      ensureJualHydrated(),
+      ensureBookingHydrated(),
+      ensurePengeluaranHydrated(),
+    ]);
+  }
   const events = [
     "summit_transaksi_updated",
     "summit_transaksijual_updated",
@@ -214,7 +251,16 @@ export function subscribeKeuanganSources(callback: () => void): () => void {
 export function getKeuanganSourcesSnapshot(): KeuanganSources {
   if (typeof window === "undefined") return SERVER_SOURCES;
   try {
+    const sewaReady = !isSupabaseConfigured() || hasSewaHydrated();
+    const jualReady = !isSupabaseConfigured() || hasJualHydrated();
+    const bookReady = !isSupabaseConfigured() || hasBookingHydrated();
+    const pglReady = !isSupabaseConfigured() || hasPengeluaranHydrated();
+
     const sig = [
+      sewaReady ? "1" : "0",
+      jualReady ? "1" : "0",
+      bookReady ? "1" : "0",
+      pglReady ? "1" : "0",
       localStorage.getItem("summit_transaksi_sewa_data") ?? "",
       localStorage.getItem("summit_transaksi_jual_data") ?? "",
       localStorage.getItem("summit_bookings_data") ?? "",
@@ -226,18 +272,13 @@ export function getKeuanganSourcesSnapshot(): KeuanganSources {
     }
 
     const next: KeuanganSources = {
-      sewa: getStoredTransaksiSewa(),
-      jual: getStoredTransaksiJual(),
-      bookings: getStoredBookings(),
-      pengeluaran: getStoredPengeluaran(),
+      sewa: sewaReady ? getStoredTransaksiSewa() : [],
+      jual: jualReady ? getStoredTransaksiJual() : [],
+      bookings: bookReady ? getStoredBookings() : [],
+      pengeluaran: pglReady ? getStoredPengeluaran() : [],
     };
 
-    cachedSignature = [
-      localStorage.getItem("summit_transaksi_sewa_data") ?? "",
-      localStorage.getItem("summit_transaksi_jual_data") ?? "",
-      localStorage.getItem("summit_bookings_data") ?? "",
-      localStorage.getItem("summit_data_pengeluaran") ?? "",
-    ].join("||");
+    cachedSignature = sig;
     cachedSources = next;
     return cachedSources;
   } catch {

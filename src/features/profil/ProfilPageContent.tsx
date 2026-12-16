@@ -1,7 +1,16 @@
 // src/features/profil/ProfilPageContent.tsx
 "use client";
 
-import React, { useState, useRef, useMemo, useSyncExternalStore } from "react";
+import React, {
+  useState,
+  useEffect,
+  useRef,
+  useMemo,
+  useSyncExternalStore,
+} from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { createClient, isSupabaseConfigured } from "@/lib/supabase/browser";
+import { resolveAuthAccount } from "@/lib/supabase/auth-profile";
 import { AvatarColor, ProfilAkunRecord, ProfilRole } from "./types";
 import {
   AVATAR_COLOR_MAP,
@@ -10,7 +19,7 @@ import {
   getProfilSnapshot,
   recordPasswordChanged,
   subscribeProfil,
-  updateProfilAkun,
+  updateProfilAkunAsync,
 } from "./profilStore";
 import "./profil.css";
 
@@ -22,6 +31,10 @@ interface InnerProps {
   role: ProfilRole;
   profil: ProfilAkunRecord;
 }
+
+const subscribeNoop = () => () => {};
+const getClientSearch = () => window.location.search;
+const getServerSearch = () => "";
 
 function evaluatePasswordStrength(pw: string): {
   score: number;
@@ -82,6 +95,16 @@ function evaluatePasswordStrength(pw: string): {
 }
 
 function ProfilPageInner({ role, profil }: InnerProps) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const locationSearch = useSyncExternalStore(
+    subscribeNoop,
+    getClientSearch,
+    getServerSearch
+  );
+  const mustChangeFromUrl =
+    new URLSearchParams(locationSearch).get("wajibGantiPassword") === "1";
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // State informasi profil
@@ -101,10 +124,40 @@ function ProfilPageInner({ role, profil }: InnerProps) {
   const [showOldPw, setShowOldPw] = useState(false);
   const [showNewPw, setShowNewPw] = useState(false);
   const [showConfirmPw, setShowConfirmPw] = useState(false);
+  const [dbMustChangePassword, setDbMustChangePassword] = useState(false);
+  const [passwordResetDone, setPasswordResetDone] = useState(false);
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
 
   // State notifikasi
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const isMustChangePassword =
+    !passwordResetDone && (mustChangeFromUrl || dbMustChangePassword);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    const supabase = createClient();
+    if (!supabase) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } = await supabase.auth.getUser();
+        if (!data?.user || cancelled) return;
+        const account = await resolveAuthAccount(supabase, data.user);
+        if (!cancelled && account.perluGantiPassword) {
+          setDbMustChangePassword(true);
+        }
+      } catch {
+        // Abaikan jika pengecekan status password gagal
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const initials = useMemo(() => getInitials(namaLengkap, role), [namaLengkap, role]);
   const pwStrength = useMemo(() => evaluatePasswordStrength(newPassword), [newPassword]);
@@ -155,7 +208,7 @@ function ProfilPageInner({ role, profil }: InnerProps) {
     setErrorMsg(null);
   };
 
-  const handleSaveProfil = (e: React.FormEvent) => {
+  const handleSaveProfil = async (e: React.FormEvent) => {
     e.preventDefault();
     setSuccessMsg(null);
 
@@ -174,20 +227,24 @@ function ProfilPageInner({ role, profil }: InnerProps) {
     }
 
     setErrorMsg(null);
-    updateProfilAkun(role, {
-      namaLengkap: namaLengkap.trim(),
-      username: trimmedUser,
-      email: email.trim(),
-      telepon: telepon.trim(),
-      bio: bio.trim(),
-      cabang: cabang.trim() || "19 Summit Adventure — Pusat",
-      fotoDataUrl,
-      avatarColor,
-    });
-    setSuccessMsg("Profil berhasil disimpan.");
+    try {
+      await updateProfilAkunAsync(role, {
+        namaLengkap: namaLengkap.trim(),
+        username: trimmedUser,
+        email: email.trim(),
+        telepon: telepon.trim(),
+        bio: bio.trim(),
+        cabang: cabang.trim() || "19 Summit Adventure — Pusat",
+        fotoDataUrl,
+        avatarColor,
+      });
+      setSuccessMsg("Profil berhasil disimpan.");
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : "Gagal menyimpan profil ke database.");
+    }
   };
 
-  const handleChangePassword = (e: React.FormEvent) => {
+  const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setSuccessMsg(null);
 
@@ -209,6 +266,93 @@ function ProfilPageInner({ role, profil }: InnerProps) {
     }
 
     setErrorMsg(null);
+
+    if (isSupabaseConfigured()) {
+      const supabase = createClient();
+      if (supabase) {
+        setIsUpdatingPassword(true);
+        try {
+          const { data: userData, error: userErr } = await supabase.auth.getUser();
+          if (userErr || !userData?.user) {
+            setErrorMsg(
+              "Sesi login tidak ditemukan atau sudah kedaluwarsa. Silakan masuk ulang."
+            );
+            return;
+          }
+
+          if (userData.user.email) {
+            const { error: verifyErr } = await supabase.auth.signInWithPassword({
+              email: userData.user.email,
+              password: oldPassword,
+            });
+            if (verifyErr) {
+              setErrorMsg("Password lama yang Anda masukkan tidak sesuai.");
+              return;
+            }
+          }
+
+          const { error: updateErr } = await supabase.auth.updateUser({
+            password: newPassword,
+          });
+          if (updateErr) {
+            setErrorMsg(updateErr.message || "Gagal memperbarui password akun.");
+            return;
+          }
+
+          const account = await resolveAuthAccount(supabase, userData.user);
+          let dbErr: { message: string } | null = null;
+          try {
+            const query = supabase
+              .from("pengguna")
+              .update({
+                perlu_ganti_password: false,
+                diubah_pada: new Date().toISOString(),
+              });
+            const { error } = account.penggunaId
+              ? await query.eq("id", account.penggunaId)
+              : await query.eq("auth_user_id", userData.user.id);
+            dbErr = error;
+          } catch (err) {
+            dbErr = {
+              message: err instanceof Error ? err.message : "Gagal memperbarui database.",
+            };
+          }
+
+          if (dbErr && isMustChangePassword) {
+            setErrorMsg(
+              "Password berhasil diubah di Auth, namun status wajib ganti password gagal diperbarui di database. Silakan coba lagi atau hubungi Owner."
+            );
+            return;
+          }
+
+          recordPasswordChanged(role);
+          setOldPassword("");
+          setNewPassword("");
+          setConfirmPassword("");
+          setShowOldPw(false);
+          setShowNewPw(false);
+          setShowConfirmPw(false);
+          setPasswordResetDone(true);
+          setDbMustChangePassword(false);
+          if (mustChangeFromUrl) {
+            router.replace(pathname);
+          }
+          router.refresh();
+          setSuccessMsg(
+            "Password akun berhasil diperbarui. Anda kini dapat mengakses seluruh menu aplikasi."
+          );
+          return;
+        } catch (err) {
+          setErrorMsg(
+            err instanceof Error ? err.message : "Terjadi kesalahan saat memperbarui password."
+          );
+          return;
+        } finally {
+          setIsUpdatingPassword(false);
+        }
+      }
+    }
+
     recordPasswordChanged(role);
     setOldPassword("");
     setNewPassword("");
@@ -216,6 +360,11 @@ function ProfilPageInner({ role, profil }: InnerProps) {
     setShowOldPw(false);
     setShowNewPw(false);
     setShowConfirmPw(false);
+    setPasswordResetDone(true);
+    setDbMustChangePassword(false);
+    if (mustChangeFromUrl) {
+      router.replace(pathname);
+    }
     setSuccessMsg("Password akun berhasil diperbarui.");
   };
 
@@ -231,6 +380,15 @@ function ProfilPageInner({ role, profil }: InnerProps) {
       </div>
 
       {/* Banners */}
+      {isMustChangePassword && (
+        <div className="prf-banner warn" role="alert">
+          <span>
+            <strong>Wajib Ganti Password:</strong> Password akun Anda telah diatur ulang oleh Owner.
+            Silakan buat password baru pada formulir Ubah Password sebelum mengakses menu lainnya.
+          </span>
+        </div>
+      )}
+
       {successMsg && (
         <div className="prf-banner ok" role="status">
           <span>{successMsg}</span>
@@ -547,8 +705,12 @@ function ProfilPageInner({ role, profil }: InnerProps) {
             </div>
 
             <div className="prf-card-footer">
-              <button type="submit" className="btn pri">
-                Ubah password
+              <button
+                type="submit"
+                className="btn pri"
+                disabled={isUpdatingPassword}
+              >
+                {isUpdatingPassword ? "Menyimpan..." : "Ubah password"}
               </button>
             </div>
           </form>
@@ -599,7 +761,7 @@ export function ProfilPageContent({ role }: ProfilPageContentProps) {
   return (
     <div className="main">
       <ProfilPageInner
-        key={`${role}-${profil.terakhirDiubah}-${profil.fotoDataUrl ? "img" : "init"}`}
+        key={`${role}-${profil.username}-${profil.namaLengkap}-${profil.terakhirDiubah}-${profil.fotoDataUrl ? "img" : "init"}`}
         role={role}
         profil={profil}
       />
