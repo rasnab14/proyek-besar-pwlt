@@ -16,21 +16,32 @@ import {
   MOCK_PRODUCTS,
   ProductCatalogCard,
   calculateEndDate,
+  getTodayString,
 } from "@/features/booking/create";
 import {
   calculatePeriodBaseStock,
   calculateDynamicCatalogWithCart,
 } from "@/features/booking/create/stockService";
+import { getRentalCatalogProducts } from "@/features/booking/create/catalogService";
 import { NewCustomerModal } from "@/features/booking/create/NewCustomerModal";
+import { ensureBookingHydrated } from "@/features/booking/bookingStore";
+import { ensureBarangHydrated } from "@/features/barang/barangStore";
 import {
-  createTransaksiLangsung,
+  ensureSewaHydrated,
+  createTransaksiLangsungAsync,
   generateNextTransaksiKode,
   getTransaksiByIdOrKode,
-  updateExistingTransaksiSewa,
+  updateExistingTransaksiSewaAsync,
 } from "@/features/transaksi-sewa/sewaStore";
 import { TransaksiSewaRecord, SewaItem } from "@/features/transaksi-sewa/types";
 import { PrintReceiptModal } from "@/features/transaksi-sewa/PrintReceiptModal";
 import { formatRupiah } from "@/lib/format";
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
+import {
+  ensurePelangganHydrated,
+  getStoredPelanggan,
+  hasPelangganHydrated,
+} from "@/features/pelanggan/pelangganStore";
 
 const DEFAULT_RENTAL_START = "2026-11-27";
 
@@ -45,13 +56,83 @@ function DirectRentalFormInner() {
   const isEditMode = Boolean(existingTx);
 
   // ─── Kode Transaksi ───
-  const [trxKode, setTrxKode] = useState("TRX-0451");
+  const [trxKode, setTrxKode] = useState(
+    isSupabaseConfigured() ? "TS-0001" : "TRX-0451"
+  );
 
   // ─── Pelanggan State ───
-  const [customers, setCustomers] = useState<CustomerData[]>(MOCK_CUSTOMERS);
-  const [selectedCustomer, setSelectedCustomer] = useState<CustomerData | null>(MOCK_CUSTOMERS[0]);
+  const [customers, setCustomers] = useState<CustomerData[]>(
+    isSupabaseConfigured() ? [] : MOCK_CUSTOMERS
+  );
+  const [selectedCustomer, setSelectedCustomer] = useState<CustomerData | null>(
+    isSupabaseConfigured() ? null : MOCK_CUSTOMERS[0]
+  );
   const [customerSearchQuery, setCustomerSearchQuery] = useState("");
   const [isNewCustModalOpen, setIsNewCustModalOpen] = useState(false);
+
+  // ─── Rental Catalog State ───
+  const [catalogProducts, setCatalogProducts] = useState<CatalogProduct[]>(
+    isSupabaseConfigured() ? [] : MOCK_PRODUCTS
+  );
+
+  useEffect(() => {
+    const syncCustomers = () => {
+      const stored: CustomerData[] = getStoredPelanggan().map((p) => ({
+        id: p.id,
+        nama: p.nama,
+        telepon: p.telepon,
+        alamat: p.alamat && p.alamat !== "-" ? p.alamat : undefined,
+      }));
+      if (isSupabaseConfigured()) {
+        if (hasPelangganHydrated()) {
+          setCustomers(stored);
+          if (!editId && stored.length > 0) {
+            setSelectedCustomer((prev) => prev || stored[0]);
+          }
+        }
+        return;
+      }
+      const merged: CustomerData[] = [...stored];
+      MOCK_CUSTOMERS.forEach((mc) => {
+        const phoneKey = mc.telepon.replace(/\D/g, "");
+        if (
+          !merged.some(
+            (s) =>
+              (phoneKey && s.telepon.replace(/\D/g, "") === phoneKey) ||
+              s.nama.toLowerCase() === mc.nama.toLowerCase()
+          )
+        ) {
+          merged.push(mc);
+        }
+      });
+      setCustomers(merged);
+    };
+
+    const syncCatalog = () => {
+      setCatalogProducts(getRentalCatalogProducts());
+    };
+
+    syncCustomers();
+    syncCatalog();
+    void Promise.all([
+      ensurePelangganHydrated(),
+      ensureBarangHydrated(),
+      ensureBookingHydrated(),
+      ensureSewaHydrated(),
+    ]).then(() => {
+      syncCustomers();
+      syncCatalog();
+    });
+
+    window.addEventListener("summit_pelanggan_updated", syncCustomers);
+    window.addEventListener("summit_barang_updated", syncCatalog);
+    window.addEventListener("summit_paket_updated", syncCatalog);
+    return () => {
+      window.removeEventListener("summit_pelanggan_updated", syncCustomers);
+      window.removeEventListener("summit_barang_updated", syncCatalog);
+      window.removeEventListener("summit_paket_updated", syncCatalog);
+    };
+  }, [editId]);
 
   // ─── Tanggal & Durasi (Hari-H Walk-in) ───
   const [tanggalSewa, setTanggalSewa] = useState<string>(DEFAULT_RENTAL_START);
@@ -115,25 +196,39 @@ function DirectRentalFormInner() {
         }
 
         // Matching Cart Items
-        const mappedCart: CartItem[] = tx.items.map((it) => ({
-          id: it.id,
-          kode: it.id.toUpperCase(),
-          nama: it.nama,
-          tipe: it.tipe,
-          kategori: it.kategori,
-          hargaPerHari: it.hargaPerHari,
-          jumlah: it.jumlah,
-          unitTersedia: 99,
-          subtotal: it.subtotal,
-          itemsPaket: it.rincianPaket,
-        }));
+        const mappedCart: CartItem[] = tx.items.map((it) => {
+          const catProd = catalogProducts.find((p) => p.id === it.id);
+          return {
+            id: it.id,
+            kode: catProd ? catProd.kode : it.id.toUpperCase(),
+            nama: it.nama,
+            tipe: it.tipe,
+            kategori: it.kategori,
+            hargaPerHari: it.hargaPerHari,
+            jumlah: it.jumlah,
+            unitTersedia: catProd ? catProd.totalUnit : 99,
+            subtotal: it.subtotal,
+            itemsPaket: it.rincianPaket,
+          };
+        });
         setCart(mappedCart);
       }
       setIsTxLoaded(true);
     } else if (!editId && typeof window !== "undefined") {
       setTrxKode(generateNextTransaksiKode());
+      const today = getTodayString();
+      if (today && today !== DEFAULT_RENTAL_START) {
+        setTanggalSewa(today);
+      }
     }
-  }, [editId, isTxLoaded, customers]);
+  }, [editId, isTxLoaded, customers, catalogProducts, router]);
+
+  useEffect(() => {
+    if (!editId) return;
+    const onHydrated = () => setIsTxLoaded(false);
+    window.addEventListener("summit_transaksi_updated", onHydrated);
+    return () => window.removeEventListener("summit_transaksi_updated", onHydrated);
+  }, [editId]);
 
   // Update default jaminan ketika pelanggan berubah (hanya jika mode tambah baru)
   useEffect(() => {
@@ -166,13 +261,13 @@ function DirectRentalFormInner() {
   // Base stock ketersediaan (mengecualikan transaksi/booking yang sedang diedit agar tidak double-counting)
   const baseProducts = useMemo(() => {
     return calculatePeriodBaseStock(
-      MOCK_PRODUCTS,
+      catalogProducts,
       tanggalSewa,
       tanggalSelesaiSewa,
       existingTx?.bookingId,
       existingTx?.id
     );
-  }, [tanggalSewa, tanggalSelesaiSewa, existingTx]);
+  }, [catalogProducts, tanggalSewa, tanggalSelesaiSewa, existingTx]);
 
   // Ketersediaan dinamis real-time
   const { dynamicProducts, remainingSingleStockMap, remainingPackageStockMap } = useMemo(() => {
@@ -305,7 +400,7 @@ function DirectRentalFormInner() {
     setIsConfirmSewaOpen(true);
   };
 
-  const executeProcessTransaksiLangsung = () => {
+  const executeProcessTransaksiLangsung = async () => {
     setIsConfirmSewaOpen(false);
     if (!selectedCustomer) return;
 
@@ -353,7 +448,7 @@ function DirectRentalFormInner() {
           metodePelunasan: metodePembayaran,
         };
 
-        const res = updateExistingTransaksiSewa(updatedTx, true);
+        const res = await updateExistingTransaksiSewaAsync(updatedTx, true);
         if (res.success) {
           setSuccessTx(updatedTx);
         } else {
@@ -363,7 +458,7 @@ function DirectRentalFormInner() {
       }
 
       // Poin 5: Menghasilkan transaksi sewa langsung baru
-      const created = createTransaksiLangsung({
+      const created = await createTransaksiLangsungAsync({
         pelanggan: {
           nama: selectedCustomer.nama,
           telepon: selectedCustomer.telepon,
@@ -385,7 +480,7 @@ function DirectRentalFormInner() {
   const handleResetForm = () => {
     setSuccessTx(null);
     setCart([]);
-    setSelectedCustomer(MOCK_CUSTOMERS[0]);
+    setSelectedCustomer(customers[0] || null);
     setTrxKode(generateNextTransaksiKode());
   };
 

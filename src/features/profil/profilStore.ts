@@ -1,5 +1,10 @@
 // src/features/profil/profilStore.ts
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
 import { AvatarColor, ProfilAkunRecord, ProfilMap, ProfilRole } from "./types";
+import {
+  fetchCurrentProfilFromSupabase,
+  syncSaveProfilToSupabase,
+} from "./profilSupabase";
 
 const KEY_PROFIL = "summit_profil_akun";
 const EVENT_PROFIL = "summit_profil_updated";
@@ -40,7 +45,8 @@ export const INITIAL_PROFIL_MAP: ProfilMap = {
   },
 };
 
-let cachedRaw: string | null | undefined = undefined;
+let profilHydrated = false;
+let profilHydrationPromise: Promise<boolean> | null = null;
 let cachedMap: ProfilMap = INITIAL_PROFIL_MAP;
 
 function formatWaktuSekarang(): string {
@@ -64,8 +70,58 @@ export function getInitials(nama: string, fallbackRole: ProfilRole = "admin"): s
   return clean.slice(0, 2).toUpperCase();
 }
 
+function commitProfilMap(next: ProfilMap): ProfilMap {
+  cachedMap = next;
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.setItem(KEY_PROFIL, JSON.stringify(next));
+    } catch {
+      // Abaikan quota storage error
+    }
+    window.dispatchEvent(new Event(EVENT_PROFIL));
+  }
+  return next;
+}
+
+export async function ensureProfilHydrated(force = false): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  if (!isSupabaseConfigured()) {
+    profilHydrated = true;
+    return false;
+  }
+  if (profilHydrated && !force) return true;
+  if (profilHydrationPromise && !force) return profilHydrationPromise;
+
+  profilHydrationPromise = (async () => {
+    try {
+      const res = await fetchCurrentProfilFromSupabase();
+      profilHydrated = true;
+      if (res) {
+        commitProfilMap({
+          ...cachedMap,
+          [res.role]: res.record,
+        });
+      }
+      return true;
+    } catch (err) {
+      console.error("[profilStore] Gagal memuat profil dari Supabase:", err);
+      return false;
+    } finally {
+      profilHydrationPromise = null;
+    }
+  })();
+
+  return profilHydrationPromise;
+}
+
 export function getStoredProfilMap(): ProfilMap {
   if (typeof window === "undefined") return INITIAL_PROFIL_MAP;
+  if (isSupabaseConfigured()) {
+    if (!profilHydrated) {
+      void ensureProfilHydrated();
+    }
+    return cachedMap;
+  }
   try {
     const raw = localStorage.getItem(KEY_PROFIL);
     if (!raw) {
@@ -84,6 +140,9 @@ export function getStoredProfilMap(): ProfilMap {
 
 export function subscribeProfil(callback: () => void): () => void {
   if (typeof window === "undefined") return () => {};
+  if (!profilHydrated) {
+    void ensureProfilHydrated();
+  }
   window.addEventListener(EVENT_PROFIL, callback);
   window.addEventListener("storage", callback);
   return () => {
@@ -93,31 +152,11 @@ export function subscribeProfil(callback: () => void): () => void {
 }
 
 export function getProfilSnapshot(): ProfilMap {
-  if (typeof window === "undefined") return INITIAL_PROFIL_MAP;
-  try {
-    const raw = localStorage.getItem(KEY_PROFIL);
-    if (cachedRaw !== undefined && raw === cachedRaw) {
-      return cachedMap;
-    }
-    const resolved = getStoredProfilMap();
-    cachedRaw = localStorage.getItem(KEY_PROFIL);
-    cachedMap = resolved;
-    return cachedMap;
-  } catch {
-    return cachedMap;
-  }
+  return cachedMap;
 }
 
 export function getProfilServerSnapshot(): ProfilMap {
   return INITIAL_PROFIL_MAP;
-}
-
-function commitProfilMap(next: ProfilMap): ProfilMap {
-  localStorage.setItem(KEY_PROFIL, JSON.stringify(next));
-  cachedRaw = localStorage.getItem(KEY_PROFIL);
-  cachedMap = next;
-  window.dispatchEvent(new Event(EVENT_PROFIL));
-  return next;
 }
 
 export function updateProfilAkun(
@@ -135,7 +174,29 @@ export function updateProfilAkun(
       terakhirDiubah: formatWaktuSekarang(),
     },
   };
-  return commitProfilMap(next);
+  const committed = commitProfilMap(next);
+
+  if (isSupabaseConfigured()) {
+    void syncSaveProfilToSupabase(patch)
+      .then(() => ensureProfilHydrated(true))
+      .catch((err) => {
+        console.error("[profilStore] Gagal menyimpan profil ke Supabase:", err);
+      });
+  }
+
+  return committed;
+}
+
+export async function updateProfilAkunAsync(
+  role: ProfilRole,
+  patch: Partial<Omit<ProfilAkunRecord, "role">>
+): Promise<ProfilMap> {
+  if (!isSupabaseConfigured()) {
+    return updateProfilAkun(role, patch);
+  }
+  await syncSaveProfilToSupabase(patch);
+  await ensureProfilHydrated(true);
+  return cachedMap;
 }
 
 export function recordPasswordChanged(role: ProfilRole): ProfilMap {

@@ -3,7 +3,7 @@
 
 import React, { useState, useEffect } from "react";
 import { TransaksiJualRecord, MetodePembayaranJual } from "./types";
-import { saveOrUpdateTransaksiJual } from "./jualStore";
+import { quickEditTransaksiJualAsync } from "./jualStore";
 
 interface JualEditModalProps {
   isOpen: boolean;
@@ -34,7 +34,7 @@ export function JualEditModal({
 
   if (!isOpen || !record) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const updated: TransaksiJualRecord = {
       ...record,
@@ -47,9 +47,13 @@ export function JualEditModal({
       catatan: catatan.trim(),
     };
 
-    saveOrUpdateTransaksiJual(updated);
-    onSuccess(updated);
-    onClose();
+    try {
+      await quickEditTransaksiJualAsync(updated);
+      onSuccess(updated);
+      onClose();
+    } catch (err) {
+      console.error("Gagal memperbarui transaksi:", err);
+    }
   };
 
   return (

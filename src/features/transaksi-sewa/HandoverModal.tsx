@@ -4,7 +4,8 @@
 import React, { useState, useEffect } from "react";
 import { TransaksiSewaRecord, MetodePembayaran } from "./types";
 import { formatRupiah } from "@/lib/format";
-import { saveOrUpdateTransaksiSewa } from "./sewaStore";
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
+import { handoverTransaksiSewaAsync } from "./sewaStore";
 import { getStoredBookings, saveOrUpdateBooking } from "@/features/booking/bookingStore";
 
 interface HandoverModalProps {
@@ -58,7 +59,7 @@ export function HandoverModal({
     setIsConfirmOpen(true);
   };
 
-  const handleExecuteHandover = () => {
+  const handleExecuteHandover = async () => {
     if (record.statusPengambilan === "sudah_diambil") {
       setErrorMsg("Transaksi ini sudah pernah diserahterimakan.");
       setIsConfirmOpen(false);
@@ -88,37 +89,40 @@ export function HandoverModal({
       ],
     };
 
-    // Update transaksi penyewaan
-    saveOrUpdateTransaksiSewa(updated);
+    try {
+      const saved = await handoverTransaksiSewaAsync(updated, sisa);
 
-    // Sinkronisasi pembaruan ke booking terkait (§F.1.B Poin 2)
-    if (record.tipeAsal === "booking" && (record.bookingId || record.bookingKode)) {
-      const allBookings = getStoredBookings();
-      const originBooking = allBookings.find(
-        (b) =>
-          (record.bookingId && b.id.toLowerCase() === record.bookingId.toLowerCase()) ||
-          (record.bookingKode && b.kode.toLowerCase() === record.bookingKode.toLowerCase())
-      );
+      if (!isSupabaseConfigured() && record.tipeAsal === "booking" && (record.bookingId || record.bookingKode)) {
+        const allBookings = getStoredBookings();
+        const originBooking = allBookings.find(
+          (b) =>
+            (record.bookingId && b.id.toLowerCase() === record.bookingId.toLowerCase()) ||
+            (record.bookingKode && b.kode.toLowerCase() === record.bookingKode.toLowerCase())
+        );
 
-      if (originBooking) {
-        originBooking.isTodayPickup = false;
-        originBooking.sisaPelunasan = 0;
-        originBooking.riwayat = [
-          {
-            waktu: nowStr,
-            user: "Admin Toko",
-            aksi: `Serah Terima Transaksi ${record.kode} Berhasil`,
-            catatan: `Barang fisik telah diserahkan (Sudah diambil). Jaminan: ${jaminanFisik.trim()}. Sisa sewa LUNAS.`,
-          },
-          ...(originBooking.riwayat || []),
-        ];
-        saveOrUpdateBooking(originBooking);
+        if (originBooking) {
+          originBooking.isTodayPickup = false;
+          originBooking.sisaPelunasan = 0;
+          originBooking.riwayat = [
+            {
+              waktu: nowStr,
+              user: "Admin Toko",
+              aksi: `Serah Terima Transaksi ${record.kode} Berhasil`,
+              catatan: `Barang fisik telah diserahkan (Sudah diambil). Jaminan: ${jaminanFisik.trim()}. Sisa sewa LUNAS.`,
+            },
+            ...(originBooking.riwayat || []),
+          ];
+          saveOrUpdateBooking(originBooking);
+        }
       }
-    }
 
-    setIsConfirmOpen(false);
-    onSuccess(updated);
-    onClose();
+      setIsConfirmOpen(false);
+      onSuccess(saved);
+      onClose();
+    } catch (err: unknown) {
+      setIsConfirmOpen(false);
+      setErrorMsg(err instanceof Error ? err.message : "Gagal memproses serah terima ke database.");
+    }
   };
 
   return (

@@ -27,19 +27,30 @@ import {
   calculatePeriodBaseStock,
   calculateDynamicCatalogWithCart,
 } from "@/features/booking/create/stockService";
+import { getRentalCatalogProducts } from "@/features/booking/create/catalogService";
 import {
+  ensureBookingHydrated,
   getBookingByIdOrCode,
-  saveOrUpdateBooking,
+  getStoredBookings,
+  saveOrUpdateBookingAsync,
   BookingRecord,
   BookingItem,
 } from "@/features/booking";
 import {
+  ensureSewaHydrated,
   getStoredTransaksiSewa,
-  saveOrUpdateTransaksiSewa,
+  updateExistingTransaksiSewaAsync,
   getTransaksiByIdOrKode,
   TransaksiSewaRecord,
   SewaItem,
 } from "@/features/transaksi-sewa";
+import { ensureBarangHydrated } from "@/features/barang/barangStore";
+import {
+  ensurePelangganHydrated,
+  getStoredPelanggan,
+  hasPelangganHydrated,
+} from "@/features/pelanggan/pelangganStore";
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
 
 // Deterministic default dates for safe SSR hydration matching
 const DEFAULT_BOOKING_DATE = "2026-11-27";
@@ -57,16 +68,86 @@ function BookingFormInner() {
   const [isDraftLoaded, setIsDraftLoaded] = useState(false);
 
   // ─── Customer State ───
-  const [customers, setCustomers] = useState<CustomerData[]>(MOCK_CUSTOMERS);
-  const [selectedCustomer, setSelectedCustomer] = useState<CustomerData | null>(MOCK_CUSTOMERS[0]); // Default Maya Sari
+  const [customers, setCustomers] = useState<CustomerData[]>(
+    isSupabaseConfigured() ? [] : MOCK_CUSTOMERS
+  );
+  const [selectedCustomer, setSelectedCustomer] = useState<CustomerData | null>(
+    isSupabaseConfigured() ? null : MOCK_CUSTOMERS[0]
+  );
+
+  // ─── Rental Catalog State (Synced with Supabase Barang + Paket) ───
+  const [catalogProducts, setCatalogProducts] = useState<CatalogProduct[]>(
+    isSupabaseConfigured() ? [] : MOCK_PRODUCTS
+  );
+
+  useEffect(() => {
+    const syncCustomers = () => {
+      const stored: CustomerData[] = getStoredPelanggan().map((p) => ({
+        id: p.id,
+        nama: p.nama,
+        telepon: p.telepon,
+        alamat: p.alamat && p.alamat !== "-" ? p.alamat : undefined,
+      }));
+      if (isSupabaseConfigured()) {
+        if (hasPelangganHydrated()) {
+          setCustomers(stored);
+          if (!editId && !searchTransaksiId && stored.length > 0) {
+            setSelectedCustomer((prev) => prev || stored[0]);
+          }
+        }
+        return;
+      }
+      const merged: CustomerData[] = [...stored];
+      MOCK_CUSTOMERS.forEach((mc) => {
+        const phoneKey = mc.telepon.replace(/\D/g, "");
+        if (
+          !merged.some(
+            (s) =>
+              (phoneKey && s.telepon.replace(/\D/g, "") === phoneKey) ||
+              s.nama.toLowerCase() === mc.nama.toLowerCase()
+          )
+        ) {
+          merged.push(mc);
+        }
+      });
+      setCustomers(merged);
+    };
+
+    const syncCatalog = () => {
+      setCatalogProducts(getRentalCatalogProducts());
+    };
+
+    syncCustomers();
+    syncCatalog();
+    void Promise.all([
+      ensurePelangganHydrated(),
+      ensureBarangHydrated(),
+      ensureBookingHydrated(),
+      ensureSewaHydrated(),
+    ]).then(() => {
+      syncCustomers();
+      syncCatalog();
+    });
+
+    window.addEventListener("summit_pelanggan_updated", syncCustomers);
+    window.addEventListener("summit_barang_updated", syncCatalog);
+    window.addEventListener("summit_paket_updated", syncCatalog);
+    return () => {
+      window.removeEventListener("summit_pelanggan_updated", syncCustomers);
+      window.removeEventListener("summit_barang_updated", syncCatalog);
+      window.removeEventListener("summit_paket_updated", syncCatalog);
+    };
+  }, [editId, searchTransaksiId]);
 
   // ─── Date & Duration States (§1, §2, §3, §4 & Reference Screenshot) ───
   const [tanggalBooking, setTanggalBooking] = useState<string>(DEFAULT_BOOKING_DATE);
   const [tanggalMulaiSewa, setTanggalMulaiSewa] = useState<string>(DEFAULT_RENTAL_START);
-  const [durasiHari, setDurasiHari] = useState<number>(5);
+  const [durasiHari, setDurasiHari] = useState<number>(2);
 
   // ─── Booking Code ───
-  const [createdBookingCode, setCreatedBookingCode] = useState("BK-0451");
+  const [createdBookingCode, setCreatedBookingCode] = useState(
+    isSupabaseConfigured() ? "BK-0001" : "BK-0451"
+  );
 
   // ─── Products & Cart State ───
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -199,7 +280,7 @@ function BookingFormInner() {
 
         // 3. Cart Items
         const mappedCart: CartItem[] = (draft.items || []).map((it) => {
-          const catProd = MOCK_PRODUCTS.find((p) => p.id === it.id);
+          const catProd = catalogProducts.find((p) => p.id === it.id);
           return {
             id: it.id,
             kode: catProd ? catProd.kode : it.id.toUpperCase(),
@@ -231,8 +312,31 @@ function BookingFormInner() {
         setTanggalBooking(today);
         setTanggalMulaiSewa(addDays(today, 3));
       }
+      if (isSupabaseConfigured()) {
+        const list = getStoredBookings();
+        let maxN = 0;
+        list.forEach((b) => {
+          const m = b.kode.match(/BK-0*(\d+)/i);
+          if (m) maxN = Math.max(maxN, parseInt(m[1], 10));
+        });
+        setCreatedBookingCode(`BK-${String(maxN + 1).padStart(4, "0")}`);
+      }
     }
-  }, [editId, searchTransaksiId, isDraftLoaded, customers]);
+  }, [editId, searchTransaksiId, isDraftLoaded, customers, catalogProducts]);
+
+  // Trigger ulang lookup draft ketika data booking/sewa selesai dimuat dari Supabase
+  useEffect(() => {
+    if (!editId && !searchTransaksiId) return;
+    const onHydrated = () => {
+      setIsDraftLoaded(false);
+    };
+    window.addEventListener("summit_bookings_updated", onHydrated);
+    window.addEventListener("summit_transaksi_updated", onHydrated);
+    return () => {
+      window.removeEventListener("summit_bookings_updated", onHydrated);
+      window.removeEventListener("summit_transaksi_updated", onHydrated);
+    };
+  }, [editId, searchTransaksiId]);
 
   // ─── Derived Calculations ───
   const hDiff = useMemo(() => {
@@ -253,13 +357,13 @@ function BookingFormInner() {
   // Base stock ketersediaan per rentang tanggal pemesanan (mengecualikan booking & transaksi yang sedang diubah agar tidak double-counted)
   const baseProducts = useMemo(() => {
     return calculatePeriodBaseStock(
-      MOCK_PRODUCTS,
+      catalogProducts,
       tanggalMulaiSewa,
       tanggalSelesaiSewa,
       existingDraft?.id || (editId ? editId : undefined),
       linkedTxRecord?.id || (searchTransaksiId ? searchTransaksiId : undefined)
     );
-  }, [tanggalMulaiSewa, tanggalSelesaiSewa, existingDraft, editId, linkedTxRecord, searchTransaksiId]);
+  }, [catalogProducts, tanggalMulaiSewa, tanggalSelesaiSewa, existingDraft, editId, linkedTxRecord, searchTransaksiId]);
 
   // Ketersediaan dinamis real-time (base stock dikurangi item & paket di dalam keranjang)
   const { dynamicProducts, remainingSingleStockMap, remainingPackageStockMap } = useMemo(() => {
@@ -455,17 +559,23 @@ function BookingFormInner() {
   };
 
   // ─── Simpan Sebagai Draft (§5) ───
-  const handleSaveDraft = () => {
+  const handleSaveDraft = async () => {
     if (!selectedCustomer) {
       showToast("Pilih data pelanggan terlebih dahulu untuk menyimpan draft!");
       return;
     }
 
-    const draftRecord = buildBookingRecord("draft");
-    saveOrUpdateBooking(draftRecord);
+    try {
+      const draftRecord = buildBookingRecord("draft");
+      const saved = await saveOrUpdateBookingAsync(draftRecord, dpDiterimaSekarang);
+      setCreatedBookingCode(saved.kode);
+      setExistingDraft(saved);
 
-    setIsSuccessDraft(true);
-    setIsSuccessOpen(true);
+      setIsSuccessDraft(true);
+      setIsSuccessOpen(true);
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Gagal menyimpan draft booking ke database.");
+    }
   };
 
   // ─── Selesaikan Booking (§6 & §8 dengan Konfirmasi) ───
@@ -490,77 +600,83 @@ function BookingFormInner() {
     setIsConfirmBookingOpen(true);
   };
 
-  const handleExecuteCreateBooking = () => {
+  const handleExecuteCreateBooking = async () => {
     setIsConfirmBookingOpen(false);
-    const finishedRecord = buildBookingRecord("selesai");
-    saveOrUpdateBooking(finishedRecord);
+    try {
+      const finishedRecord = buildBookingRecord("selesai");
+      const saved = await saveOrUpdateBookingAsync(finishedRecord, dpDiterimaSekarang);
+      setCreatedBookingCode(saved.kode);
+      setExistingDraft(saved);
 
-    // Sinkronisasi otomatis ke transaksi penyewaan terkait jika ada (§F.1.B & Poin 2 & Poin 4)
-    const allTx = getStoredTransaksiSewa();
-    const targetTx =
-      linkedTxRecord ||
-      (searchTransaksiId ? getTransaksiByIdOrKode(searchTransaksiId) : undefined) ||
-      allTx.find(
-        (t) =>
-          (t.bookingId && t.bookingId.toLowerCase() === finishedRecord.id.toLowerCase()) ||
-          (t.bookingKode && t.bookingKode.toLowerCase() === finishedRecord.kode.toLowerCase())
-      );
+      // Sinkronisasi otomatis ke transaksi penyewaan terkait jika ada (§F.1.B & Poin 2 & Poin 4)
+      const allTx = getStoredTransaksiSewa();
+      const targetTx =
+        linkedTxRecord ||
+        (searchTransaksiId ? getTransaksiByIdOrKode(searchTransaksiId) : undefined) ||
+        allTx.find(
+          (t) =>
+            (t.bookingId && t.bookingId.toLowerCase() === saved.id.toLowerCase()) ||
+            (t.bookingKode && t.bookingKode.toLowerCase() === saved.kode.toLowerCase())
+        );
 
-    if (targetTx && targetTx.statusPengambilan === "belum_diambil") {
-      const formatShort = (dStr: string) => {
-        if (!dStr) return "-";
-        const months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-        const d = new Date(dStr);
-        if (isNaN(d.getTime())) return dStr;
-        return `${d.getDate()} ${months[d.getMonth()]}`;
-      };
+      if (targetTx && targetTx.statusPengambilan === "belum_diambil") {
+        const formatShort = (dStr: string) => {
+          if (!dStr) return "-";
+          const months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+          const d = new Date(dStr);
+          if (isNaN(d.getTime())) return dStr;
+          return `${d.getDate()} ${months[d.getMonth()]}`;
+        };
 
-      const barangSummary = cart.map((it) => `${it.nama} ×${it.jumlah}`).join(", ");
-      const sisa = Math.max(0, totalBiaya - nominalDpDisepakati);
+        const barangSummary = cart.map((it) => `${it.nama} ×${it.jumlah}`).join(", ");
+        const sisa = Math.max(0, totalBiaya - nominalDpDisepakati);
 
-      const updatedTx: TransaksiSewaRecord = {
-        ...targetTx,
-        pelanggan: {
-          nama: selectedCustomer?.nama || targetTx.pelanggan.nama,
-          telepon: selectedCustomer?.telepon || targetTx.pelanggan.telepon,
-          alamat: selectedCustomer?.alamat || targetTx.pelanggan.alamat,
-        },
-        tglMulai: tanggalMulaiSewa,
-        tglSelesai: tanggalSelesaiSewa,
-        durasiHari,
-        periodeDisplay: `${formatShort(tanggalMulaiSewa)} - ${formatShort(tanggalSelesaiSewa)}`,
-        tglKembaliDisplay: `${formatShort(tanggalSelesaiSewa)} (s.d. 21.00)`,
-        items: cart.map((it) => ({
-          id: it.id,
-          nama: it.nama,
-          tipe: it.tipe === "paket" ? "paket" : "satuan",
-          kategori: it.kategori,
-          jumlah: it.jumlah,
-          hargaPerHari: it.hargaPerHari,
-          subtotal: it.subtotal,
-          rincianPaket: it.itemsPaket,
-        })),
-        barangDiPelanggan: barangSummary,
-        totalTagihan: totalBiaya,
-        dpNominal: nominalDpDisepakati,
-        sisaTagihan: sisa,
-        status: sisa === 0 ? "lunas" : "belum_lunas",
-        statusPembayaran: sisa === 0 ? "lunas" : "belum_lunas",
-        riwayat: [
-          {
-            waktu: new Date().toISOString().replace("T", " ").substring(0, 16),
-            user: "Admin Toko",
-            aksi: "Data Transaksi Diperbarui Sinkron dari Form Booking",
-            catatan: `Perubahan tanggal sewa (${tanggalMulaiSewa} s.d. ${tanggalSelesaiSewa}), durasi ${durasiHari} hari, ${cart.length} item, total: Rp ${totalBiaya.toLocaleString("id-ID")}.`,
+        const updatedTx: TransaksiSewaRecord = {
+          ...targetTx,
+          pelanggan: {
+            nama: selectedCustomer?.nama || targetTx.pelanggan.nama,
+            telepon: selectedCustomer?.telepon || targetTx.pelanggan.telepon,
+            alamat: selectedCustomer?.alamat || targetTx.pelanggan.alamat,
           },
-          ...(targetTx.riwayat || []),
-        ],
-      };
-      saveOrUpdateTransaksiSewa(updatedTx);
-    }
+          tglMulai: tanggalMulaiSewa,
+          tglSelesai: tanggalSelesaiSewa,
+          durasiHari,
+          periodeDisplay: `${formatShort(tanggalMulaiSewa)} - ${formatShort(tanggalSelesaiSewa)}`,
+          tglKembaliDisplay: `${formatShort(tanggalSelesaiSewa)} (s.d. 21.00)`,
+          items: cart.map((it) => ({
+            id: it.id,
+            nama: it.nama,
+            tipe: it.tipe === "paket" ? "paket" : "satuan",
+            kategori: it.kategori,
+            jumlah: it.jumlah,
+            hargaPerHari: it.hargaPerHari,
+            subtotal: it.subtotal,
+            rincianPaket: it.itemsPaket,
+          })),
+          barangDiPelanggan: barangSummary,
+          totalTagihan: totalBiaya,
+          dpNominal: nominalDpDisepakati,
+          sisaTagihan: sisa,
+          status: sisa === 0 ? "lunas" : "belum_lunas",
+          statusPembayaran: sisa === 0 ? "lunas" : "belum_lunas",
+          riwayat: [
+            {
+              waktu: new Date().toISOString().replace("T", " ").substring(0, 16),
+              user: "Admin Toko",
+              aksi: "Data Transaksi Diperbarui Sinkron dari Form Booking",
+              catatan: `Perubahan tanggal sewa (${tanggalMulaiSewa} s.d. ${tanggalSelesaiSewa}), durasi ${durasiHari} hari, ${cart.length} item, total: Rp ${totalBiaya.toLocaleString("id-ID")}.`,
+            },
+            ...(targetTx.riwayat || []),
+          ],
+        };
+        await updateExistingTransaksiSewaAsync(updatedTx, false);
+      }
 
-    setIsSuccessDraft(false);
-    setIsSuccessOpen(true);
+      setIsSuccessDraft(false);
+      setIsSuccessOpen(true);
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Gagal menyimpan booking ke database.");
+    }
   };
 
   const handleResetForm = () => {

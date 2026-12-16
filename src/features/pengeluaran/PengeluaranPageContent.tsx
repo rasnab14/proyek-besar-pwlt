@@ -1,10 +1,11 @@
 // src/features/pengeluaran/PengeluaranPageContent.tsx
 "use client";
 
-import React, { useState, useMemo, useSyncExternalStore } from "react";
+import React, { useState, useMemo, useEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { PengeluaranRecord } from "./types";
 import {
+  ensurePengeluaranHydrated,
   subscribePengeluaran,
   getPengeluaranSnapshot,
   getPengeluaranServerSnapshot,
@@ -16,6 +17,11 @@ import {
   restorePengeluaran,
 } from "./pengeluaranStore";
 import { KelolaKategoriModal } from "./KelolaKategoriModal";
+import {
+  getCurrentPermissionsServerSnapshot,
+  getCurrentPermissionsSnapshot,
+  subscribeCurrentPermissions,
+} from "@/features/pengguna/currentPermissionsStore";
 import "./pengeluaran.css";
 
 interface PengeluaranPageContentProps {
@@ -74,10 +80,21 @@ export function PengeluaranPageContent({ role }: PengeluaranPageContentProps) {
     getKategoriPengeluaranSnapshot,
     getKategoriPengeluaranServerSnapshot
   );
+  const permissions = useSyncExternalStore(
+    subscribeCurrentPermissions,
+    getCurrentPermissionsSnapshot,
+    getCurrentPermissionsServerSnapshot
+  );
+  const canManageKategori =
+    role === "owner" || permissions.matriks.kategori_pengeluaran;
 
-  const [startDate, setStartDate] = useState("2026-10-01");
-  const [endDate, setEndDate] = useState("2026-11-30");
-  const [activePreset, setActivePreset] = useState<PresetKey>("okt_nov");
+  useEffect(() => {
+    void ensurePengeluaranHydrated();
+  }, []);
+
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [activePreset, setActivePreset] = useState<PresetKey>("semua");
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"semua" | "sudah_dibayar" | "belum_dibayar">(
     "semua"
@@ -202,7 +219,7 @@ export function PengeluaranPageContent({ role }: PengeluaranPageContentProps) {
     setSearchQuery("");
     setStatusFilter("semua");
     setKategoriFilter("semua");
-    handleApplyPreset("okt_nov");
+    handleApplyPreset("semua");
   };
 
   const handleDeleteRow = (item: PengeluaranRecord) => {
@@ -230,13 +247,15 @@ export function PengeluaranPageContent({ role }: PengeluaranPageContentProps) {
           </div>
 
           <div className="pgl-header-actions">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setIsKategoriOpen(true)}
-            >
-              Kelola kategori
-            </button>
+            {canManageKategori && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setIsKategoriOpen(true)}
+              >
+                Kelola kategori
+              </button>
+            )}
             <Link
               href={formBasePath}
               className="btn pri"

@@ -3,9 +3,9 @@
 import { useEffect, useState } from "react";
 import { DAFTAR_IZIN_KHUSUS } from "./mockData";
 import {
-  createAdminAccount,
-  resetPasswordPengguna,
-  updatePenggunaAccount,
+  createAdminAccountAsync,
+  resetPasswordPenggunaAsync,
+  updatePenggunaAccountAsync,
 } from "./penggunaStore";
 import { IzinKhususKode, PenggunaRecord, StatusAkun } from "./types";
 
@@ -46,6 +46,7 @@ function FormPenggunaInner({ record, onClose, onSuccess }: FormPenggunaInnerProp
   const [resetMsg, setResetMsg] = useState<{ type: "ok" | "er"; text: string } | null>(null);
 
   const [formError, setFormError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -61,49 +62,55 @@ function FormPenggunaInner({ record, onClose, onSuccess }: FormPenggunaInnerProp
     );
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setFormError(null);
+    setIsSubmitting(true);
 
-    if (!isEdit) {
-      const res = createAdminAccount({
+    try {
+      if (!isEdit) {
+        const res = await createAdminAccountAsync({
+          namaLengkap,
+          username,
+          email,
+          telepon,
+          password: passwordAwal,
+          wajibGantiPassword: wajibGantiCreate,
+          izinKhusus: izinAwal,
+        });
+        if (!res.ok) {
+          setFormError(res.error);
+          return;
+        }
+        onSuccess(
+          `Akun Admin "${res.record.namaLengkap}" (@${res.record.username}) berhasil dibuat.`
+        );
+        onClose();
+        return;
+      }
+
+      if (!record) return;
+      const res = await updatePenggunaAccountAsync(record.id, {
         namaLengkap,
         username,
         email,
         telepon,
-        password: passwordAwal,
-        wajibGantiPassword: wajibGantiCreate,
-        izinKhusus: izinAwal,
+        status,
       });
       if (!res.ok) {
         setFormError(res.error);
         return;
       }
-      onSuccess(
-        `Akun Admin "${res.record.namaLengkap}" (@${res.record.username}) berhasil dibuat.`
-      );
+      onSuccess(`Perubahan akun "${res.record.namaLengkap}" berhasil disimpan.`);
       onClose();
-      return;
+    } finally {
+      setIsSubmitting(false);
     }
-
-    if (!record) return;
-    const res = updatePenggunaAccount(record.id, {
-      namaLengkap,
-      username,
-      email,
-      telepon,
-      status,
-    });
-    if (!res.ok) {
-      setFormError(res.error);
-      return;
-    }
-    onSuccess(`Perubahan akun "${res.record.namaLengkap}" berhasil disimpan.`);
-    onClose();
   };
 
-  const handleResetPassword = () => {
-    if (!record) return;
+  const handleResetPassword = async () => {
+    if (!record || isSubmitting) return;
     setResetMsg(null);
     if (tempPassword.length < 8) {
       setResetMsg({ type: "er", text: "Password sementara minimal 8 karakter." });
@@ -114,19 +121,24 @@ function FormPenggunaInner({ record, onClose, onSuccess }: FormPenggunaInnerProp
       return;
     }
 
-    const res = resetPasswordPengguna(record.id, tempPassword, wajibGantiReset);
-    if (!res.ok) {
-      setResetMsg({ type: "er", text: res.error });
-      return;
+    setIsSubmitting(true);
+    try {
+      const res = await resetPasswordPenggunaAsync(record.id, tempPassword, wajibGantiReset);
+      if (!res.ok) {
+        setResetMsg({ type: "er", text: res.error });
+        return;
+      }
+      setTempPassword("");
+      setConfirmTempPassword("");
+      setResetMsg({
+        type: "ok",
+        text: wajibGantiReset
+          ? "Password berhasil diatur ulang. Pengguna diminta mengganti password saat masuk berikutnya."
+          : "Password berhasil diatur ulang.",
+      });
+    } finally {
+      setIsSubmitting(false);
     }
-    setTempPassword("");
-    setConfirmTempPassword("");
-    setResetMsg({
-      type: "ok",
-      text: wajibGantiReset
-        ? "Password berhasil diatur ulang. Pengguna diminta mengganti password saat masuk berikutnya."
-        : "Password berhasil diatur ulang.",
-    });
   };
 
   return (

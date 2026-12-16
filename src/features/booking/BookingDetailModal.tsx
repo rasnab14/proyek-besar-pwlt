@@ -16,6 +16,7 @@ interface BookingDetailModalProps {
   onConfirmBooking?: (booking: BookingRecord) => void;
   onCancelBooking?: (booking: BookingRecord) => void;
   onProcessRental?: (booking: BookingRecord) => void;
+  canCancelBooking?: boolean;
 }
 
 export function BookingDetailModal({
@@ -27,6 +28,7 @@ export function BookingDetailModal({
   onConfirmBooking,
   onCancelBooking,
   onProcessRental,
+  canCancelBooking = true,
 }: BookingDetailModalProps) {
   if (!isOpen || !booking) return null;
 
@@ -358,7 +360,7 @@ export function BookingDetailModal({
                 </>
               )}
 
-              {booking.status === "selesai" && (
+              {booking.status === "selesai" && canCancelBooking && (
                 <button
                   type="button"
                   onClick={() => {

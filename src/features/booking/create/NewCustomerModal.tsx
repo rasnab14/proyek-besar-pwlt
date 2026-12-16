@@ -3,6 +3,7 @@
 
 import React, { useState } from "react";
 import { CustomerData } from "./types";
+import { upsertPelangganFromQuickAdd } from "@/features/pelanggan/pelangganStore";
 
 interface NewCustomerModalProps {
   isOpen: boolean;
@@ -32,11 +33,17 @@ export function NewCustomerModal({ isOpen, onClose, onAddCustomer }: NewCustomer
       return;
     }
 
-    const newCustomer: CustomerData = {
-      id: `cust-${Date.now()}`,
+    const saved = upsertPelangganFromQuickAdd({
       nama: nama.trim(),
       telepon: telepon.trim(),
       alamat: alamat.trim() || undefined,
+    });
+
+    const newCustomer: CustomerData = {
+      id: saved.id,
+      nama: saved.nama,
+      telepon: saved.telepon,
+      alamat: saved.alamat && saved.alamat !== "-" ? saved.alamat : undefined,
     };
 
     onAddCustomer(newCustomer);

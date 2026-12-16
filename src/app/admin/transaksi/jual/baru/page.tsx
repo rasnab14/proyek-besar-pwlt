@@ -11,16 +11,23 @@ import {
   ProdukJualItem,
   TransaksiJualRecord,
   MetodePembayaranJual,
+  ensureJualHydrated,
   getStoredProdukJual,
   getStoredTransaksiJual,
   generateNextJualKode,
-  createTransaksiJual,
-  updateTransaksiJual,
+  createTransaksiJualAsync,
+  updateTransaksiJualAsync,
   PrintReceiptJualModal,
 } from "@/features/transaksi-jual";
 import { CustomerData, MOCK_CUSTOMERS } from "@/features/booking/create";
 import { NewCustomerModal } from "@/features/booking/create/NewCustomerModal";
 import { formatRupiah } from "@/lib/format";
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
+import {
+  ensurePelangganHydrated,
+  getStoredPelanggan,
+  hasPelangganHydrated,
+} from "@/features/pelanggan/pelangganStore";
 
 interface CartJualItem {
   id: string;
@@ -43,16 +50,53 @@ function TransaksiJualFormInner() {
   const [existingRecord, setExistingRecord] = useState<TransaksiJualRecord | null>(null);
 
   // ─── Kode Transaksi & Kasir ───
-  const [kodeTransaksi, setKodeTransaksi] = useState("TJ-0129");
-  const tanggalHariIni = "2026-11-27";
+  const [kodeTransaksi, setKodeTransaksi] = useState("TJ-0001");
+  const tanggalHariIni = useMemo(() => new Date().toISOString().split("T")[0], []);
   const [tanggalTransaksi, setTanggalTransaksi] = useState(tanggalHariIni);
   const kasir = "Admin Toko";
 
   // ─── Pelanggan State ───
-  const [customers, setCustomers] = useState<CustomerData[]>(MOCK_CUSTOMERS);
+  const [customers, setCustomers] = useState<CustomerData[]>(
+    isSupabaseConfigured() ? [] : MOCK_CUSTOMERS
+  );
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerData | null>(null); // default null = Pelanggan Umum
   const [customerSearchQuery, setCustomerSearchQuery] = useState("");
   const [isNewCustModalOpen, setIsNewCustModalOpen] = useState(false);
+
+  useEffect(() => {
+    const syncCustomers = () => {
+      const stored: CustomerData[] = getStoredPelanggan().map((p) => ({
+        id: p.id,
+        nama: p.nama,
+        telepon: p.telepon,
+        alamat: p.alamat && p.alamat !== "-" ? p.alamat : undefined,
+      }));
+      if (isSupabaseConfigured()) {
+        if (hasPelangganHydrated()) {
+          setCustomers(stored);
+        }
+        return;
+      }
+      const merged: CustomerData[] = [...stored];
+      MOCK_CUSTOMERS.forEach((mc) => {
+        const phoneKey = mc.telepon.replace(/\D/g, "");
+        if (
+          !merged.some(
+            (s) =>
+              (phoneKey && s.telepon.replace(/\D/g, "") === phoneKey) ||
+              s.nama.toLowerCase() === mc.nama.toLowerCase()
+          )
+        ) {
+          merged.push(mc);
+        }
+      });
+      setCustomers(merged);
+    };
+    syncCustomers();
+    void ensurePelangganHydrated();
+    window.addEventListener("summit_pelanggan_updated", syncCustomers);
+    return () => window.removeEventListener("summit_pelanggan_updated", syncCustomers);
+  }, []);
 
   // ─── Produk & Keranjang State ───
   const [products, setProducts] = useState<ProdukJualItem[]>([]);
@@ -75,45 +119,56 @@ function TransaksiJualFormInner() {
   const [successTx, setSuccessTx] = useState<TransaksiJualRecord | null>(null);
   const [isPrintReceiptOpen, setIsPrintReceiptOpen] = useState(false);
   const [isConfirmPaymentOpen, setIsConfirmPaymentOpen] = useState(false);
+  const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [toastError, setToastError] = useState<string | null>(null);
 
   // Load products & handle edit prefill or generate new code
   useEffect(() => {
-    if (typeof window !== "undefined") {
+    if (typeof window === "undefined") return;
+
+    let editApplied = false;
+    const syncInitialData = () => {
       const masterProds = getStoredProdukJual();
       setProducts(masterProds);
 
-      if (editParam) {
+      if (editParam && !editApplied) {
         const allTx = getStoredTransaksiJual();
         const target = allTx.find(
           (t) => t.id === editParam || t.kode.toLowerCase() === editParam.toLowerCase()
         );
         if (target) {
+          editApplied = true;
           setIsEditMode(true);
           setExistingRecord(target);
           setKodeTransaksi(target.kode);
           setTanggalTransaksi(target.waktu.split(" ")[0] || tanggalHariIni);
 
-          // Pelanggan
           if (target.pelanggan?.nama && target.pelanggan.nama !== "Pelanggan Umum") {
-            const matched = customers.find(
+            const latestCustomers = getStoredPelanggan();
+            const matched = latestCustomers.find(
               (c) =>
                 c.nama.toLowerCase() === target.pelanggan.nama.toLowerCase() ||
                 (target.pelanggan.telepon && c.telepon === target.pelanggan.telepon)
             );
             setSelectedCustomer(
-              matched || {
-                id: "cust-loaded",
-                nama: target.pelanggan.nama,
-                telepon: target.pelanggan.telepon || "",
-                alamat: target.pelanggan.alamat || "",
-              }
+              matched
+                ? {
+                    id: matched.id,
+                    nama: matched.nama,
+                    telepon: matched.telepon,
+                    alamat: matched.alamat && matched.alamat !== "-" ? matched.alamat : undefined,
+                  }
+                : {
+                    id: "cust-loaded",
+                    nama: target.pelanggan.nama,
+                    telepon: target.pelanggan.telepon || "",
+                    alamat: target.pelanggan.alamat || "",
+                  }
             );
           } else {
             setSelectedCustomer(null);
           }
 
-          // Keranjang items
           const loadedCart: CartJualItem[] = target.items.map((it) => {
             const p = masterProds.find((prod) => prod.id === it.id);
             return {
@@ -135,9 +190,29 @@ function TransaksiJualFormInner() {
         }
       }
 
-      setKodeTransaksi(generateNextJualKode());
-    }
-  }, [editParam]);
+      if (!editParam) {
+        setKodeTransaksi(generateNextJualKode());
+      }
+    };
+
+    syncInitialData();
+    void ensureJualHydrated();
+    window.addEventListener("summit_transaksijual_updated", syncInitialData);
+    return () => {
+      window.removeEventListener("summit_transaksijual_updated", syncInitialData);
+    };
+  }, [editParam, tanggalHariIni]);
+
+  // Sinkronkan produk jual saat stok berubah dari modul Stok / Barang
+  useEffect(() => {
+    const refreshProducts = () => setProducts(getStoredProdukJual());
+    window.addEventListener("summit_barang_updated", refreshProducts);
+    window.addEventListener("summit_produkjual_updated", refreshProducts);
+    return () => {
+      window.removeEventListener("summit_barang_updated", refreshProducts);
+      window.removeEventListener("summit_produkjual_updated", refreshProducts);
+    };
+  }, []);
 
   const showToast = (msg: string) => {
     setToastError(msg);
@@ -324,13 +399,15 @@ function TransaksiJualFormInner() {
     setIsConfirmPaymentOpen(true);
   };
 
-  const executeProcessPayment = () => {
+  const executeProcessPayment = async () => {
+    if (isProcessingPayment) return;
     setIsConfirmPaymentOpen(false);
+    setIsProcessingPayment(true);
 
     try {
       if (isEditMode && existingRecord) {
         // Mode Koreksi / Edit Pesanan: perbarui transaksi dan sesuaikan stok
-        const updated = updateTransaksiJual(existingRecord.id, {
+        const updated = await updateTransaksiJualAsync(existingRecord.id, {
           pelanggan: {
             nama: selectedCustomer?.nama || "Pelanggan Umum",
             telepon: selectedCustomer?.telepon,
@@ -349,6 +426,7 @@ function TransaksiJualFormInner() {
           nominalBayar: nominalDiterima,
           metodeBayar: metodePembayaran,
           kasir: kasir,
+          waktu: tanggalTransaksi,
           catatan: "Perubahan pesanan penjualan ritel kasir",
         });
 
@@ -359,7 +437,7 @@ function TransaksiJualFormInner() {
         }
       } else {
         // Mode Transaksi Baru
-        const created = createTransaksiJual({
+        const created = await createTransaksiJualAsync({
           pelanggan: {
             nama: selectedCustomer?.nama || "Pelanggan Umum",
             telepon: selectedCustomer?.telepon,
@@ -378,6 +456,7 @@ function TransaksiJualFormInner() {
           nominalBayar: nominalDiterima,
           metodeBayar: metodePembayaran,
           kasir: kasir,
+          waktu: tanggalTransaksi,
           catatan: "Penjualan ritel toko langsung",
         });
 
@@ -385,6 +464,8 @@ function TransaksiJualFormInner() {
       }
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : "Gagal memproses transaksi penjualan.");
+    } finally {
+      setIsProcessingPayment(false);
     }
   };
 

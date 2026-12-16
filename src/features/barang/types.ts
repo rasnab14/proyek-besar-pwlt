@@ -7,10 +7,19 @@
 
 export type JenisBarang = "sewa" | "jual";
 
+export interface MerekRecord {
+  id: string;
+  kode: string; // e.g. "EIG", "CSN", "NH", "REI"
+  nama: string; // e.g. "Eiger", "Consina", "Naturehike", "Rei"
+  aktif: boolean;
+}
+
 export interface VariasiBarang {
   id: string;
   namaVariasi: string; // e.g. "Rimba · M" | "Kapasitas 4P"
+  merekId?: string;
   merek?: string; // e.g. "Rimba", "Kelana"
+  kodeVariasi?: string; // SKU variasi unik, e.g. "JKT-RMB-M", "TND-NH-2P"
   ukuran?: string; // e.g. "S", "M", "L", "XL", "XXL"
   kapasitas?: string; // e.g. "2P", "4P", "60L"
   jenisSpec?: string;
@@ -51,6 +60,7 @@ export interface KategoriRecord {
 
 export interface PaketItem {
   barangId: string;
+  variasiId?: string;
   namaBarang: string;
   jumlah: number;
 }

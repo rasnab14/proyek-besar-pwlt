@@ -1,6 +1,13 @@
 // components/pengembalian/pengembalianStore.ts
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
+import { ensureBarangHydrated } from "@/features/barang/barangStore";
 import { StatusPengembalian } from "@/features/transaksi-sewa/types";
-import { getStoredTransaksiSewa, saveOrUpdateTransaksiSewa } from "@/features/transaksi-sewa/sewaStore";
+import {
+  ensureSewaHydrated,
+  getStoredTransaksiSewa,
+  saveOrUpdateTransaksiSewa,
+} from "@/features/transaksi-sewa/sewaStore";
+import { syncSelesaikanPengembalianToSupabase } from "@/features/transaksi-sewa/rentalSupabase";
 import { StatusMasaSewa } from "./types";
 
 /**
@@ -106,4 +113,30 @@ export function selesaikanPengembalian(
 
   saveOrUpdateTransaksiSewa(tx);
   return tx;
+}
+
+export async function selesaikanPengembalianAsync(
+  trxId: string,
+  data: {
+    statusPengembalian: StatusPengembalian;
+    biayaTambahan?: number;
+    biayaTambahanKet?: string;
+    catatan?: string;
+    kembalikanJaminan: boolean;
+  }
+) {
+  if (!isSupabaseConfigured()) {
+    return selesaikanPengembalian(trxId, data);
+  }
+  const all = getStoredTransaksiSewa();
+  const tx = all.find((t) => t.id === trxId || t.kode.toLowerCase() === trxId.toLowerCase());
+  const tracking = tx ? hitungMasaSewa(tx.tglSelesai, tx.statusPengembalian) : null;
+  const terlambatMenit = tracking ? tracking.hariTerlambat * 24 * 60 : 0;
+
+  await syncSelesaikanPengembalianToSupabase(tx?.id || trxId, {
+    ...data,
+    terlambatMenit,
+  });
+  await Promise.all([ensureSewaHydrated(true), ensureBarangHydrated(true)]);
+  return getStoredTransaksiSewa().find((t) => t.id === (tx?.id || trxId)) || tx || null;
 }

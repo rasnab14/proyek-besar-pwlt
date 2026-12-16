@@ -1,16 +1,83 @@
 // components/pelanggan/pelangganStore.ts
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
 import { PelangganRecord } from "./types";
 import { INITIAL_PELANGGAN } from "./mockData";
+import {
+  fetchAllPelangganFromSupabase,
+  syncUpsertPelangganToSupabase,
+} from "./pelangganSupabase";
 
 const KEY_PELANGGAN = "summit_data_pelanggan";
+const KEY_PELANGGAN_HYDRATED = "summit_pelanggan_supabase_hydrated";
 
 let cachedRaw: string | null | undefined = undefined;
 let cachedList: PelangganRecord[] = INITIAL_PELANGGAN;
+
+let memoryHydrated = false;
+let inFlightHydration: Promise<boolean> | null = null;
+let lastHydratedAt = 0;
+
+export function hasPelangganHydrated(): boolean {
+  if (memoryHydrated) return true;
+  if (typeof window === "undefined") return false;
+  try {
+    return sessionStorage.getItem(KEY_PELANGGAN_HYDRATED) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function notifyPelangganUpdated() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("summit_pelanggan_updated"));
+  }
+}
+
+export function ensurePelangganHydrated(force = false): Promise<boolean> {
+  if (typeof window === "undefined" || !isSupabaseConfigured()) {
+    return Promise.resolve(false);
+  }
+  if (!force && memoryHydrated && Date.now() - lastHydratedAt < 4000) {
+    return Promise.resolve(true);
+  }
+  if (!force && inFlightHydration) {
+    return inFlightHydration;
+  }
+
+  const run = (async () => {
+    try {
+      const list = await fetchAllPelangganFromSupabase();
+      if (!list) return false;
+
+      localStorage.setItem(KEY_PELANGGAN, JSON.stringify(list));
+      try {
+        sessionStorage.setItem(KEY_PELANGGAN_HYDRATED, "1");
+      } catch {
+        // ignore
+      }
+      cachedRaw = localStorage.getItem(KEY_PELANGGAN);
+      cachedList = list;
+      memoryHydrated = true;
+      lastHydratedAt = Date.now();
+      notifyPelangganUpdated();
+      return true;
+    } catch (err) {
+      console.warn("ensurePelangganHydrated gagal:", err);
+      return false;
+    } finally {
+      inFlightHydration = null;
+    }
+  })();
+
+  inFlightHydration = run;
+  return run;
+}
 
 export function subscribePelanggan(callback: () => void): () => void {
   if (typeof window === "undefined") return () => {};
   window.addEventListener("summit_pelanggan_updated", callback);
   window.addEventListener("storage", callback);
+  void ensurePelangganHydrated();
   return () => {
     window.removeEventListener("summit_pelanggan_updated", callback);
     window.removeEventListener("storage", callback);
@@ -39,13 +106,24 @@ export function getPelangganServerSnapshot(): PelangganRecord[] {
 
 export function getStoredPelanggan(): PelangganRecord[] {
   if (typeof window === "undefined") return INITIAL_PELANGGAN;
+  if (!memoryHydrated && isSupabaseConfigured()) {
+    void ensurePelangganHydrated();
+  }
   try {
     const raw = localStorage.getItem(KEY_PELANGGAN);
     if (!raw) {
+      if (hasPelangganHydrated()) return [];
       localStorage.setItem(KEY_PELANGGAN, JSON.stringify(INITIAL_PELANGGAN));
       return INITIAL_PELANGGAN;
     }
     const parsed: PelangganRecord[] = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return INITIAL_PELANGGAN;
+
+    // Jika sudah terhidrasi dari Supabase, jangan campur mock data
+    if (hasPelangganHydrated()) {
+      return parsed;
+    }
+
     let hasUpdated = false;
     INITIAL_PELANGGAN.forEach((initP) => {
       const existingIdx = parsed.findIndex(
@@ -129,14 +207,21 @@ export function saveOrUpdatePelanggan(item: PelangganRecord): PelangganRecord[] 
   const current = getStoredPelanggan();
   const idx = current.findIndex((p) => p.id === item.id || p.kode === item.kode);
   let updated: PelangganRecord[];
+  let recordToSync: PelangganRecord;
+
   if (idx >= 0) {
+    recordToSync = { ...current[idx], ...item };
     updated = [...current];
-    updated[idx] = { ...updated[idx], ...item };
+    updated[idx] = recordToSync;
   } else {
-    // Generate auto code if not provided
-    const nextNum = current.length + 1;
-    const autoKode = item.kode || `PLG-${String(nextNum).padStart(4, "0")}`;
-    const newItem: PelangganRecord = {
+    const maxNum = current.reduce((max, p) => {
+      const m = p.kode?.match(/PLG?-(\d+)/i);
+      const n = m ? parseInt(m[1], 10) : 0;
+      return n > max ? n : max;
+    }, current.length);
+    const nextNum = maxNum + 1;
+    const autoKode = item.kode || `PL-${String(nextNum).padStart(4, "0")}`;
+    recordToSync = {
       ...item,
       id: item.id || `plg-${Date.now()}`,
       kode: autoKode,
@@ -144,17 +229,105 @@ export function saveOrUpdatePelanggan(item: PelangganRecord): PelangganRecord[] 
       transaksiJual: item.transaksiJual ?? 0,
       dibuatPada: item.dibuatPada || new Date().toISOString().split("T")[0],
     };
-    updated = [newItem, ...current];
+    updated = [recordToSync, ...current];
   }
   localStorage.setItem(KEY_PELANGGAN, JSON.stringify(updated));
-  window.dispatchEvent(new Event("summit_pelanggan_updated"));
+  cachedRaw = localStorage.getItem(KEY_PELANGGAN);
+  cachedList = updated;
+  notifyPelangganUpdated();
+
+  if (isSupabaseConfigured()) {
+    void syncUpsertPelangganToSupabase(recordToSync).then((res) => {
+      if (res.ok) {
+        void ensurePelangganHydrated(true);
+      } else {
+        console.warn("Gagal sinkronisasi pelanggan ke Supabase:", res.error);
+      }
+    });
+  }
+
   return updated;
+}
+
+/**
+ * Menyimpan pelanggan baru dari modal "+ Tambah Pelanggan Baru" ke pelangganStore
+ * sekaligus menyinkronkan ke Supabase agar persisten lintas perangkat & halaman.
+ */
+export function upsertPelangganFromQuickAdd(input: {
+  nama: string;
+  telepon: string;
+  alamat?: string;
+}): PelangganRecord {
+  const namaClean = input.nama.trim();
+  const teleponClean = input.telepon.trim();
+  const alamatClean = input.alamat?.trim();
+  const normalizePhone = (v: string) => v.replace(/\D/g, "");
+  const phoneKey = normalizePhone(teleponClean);
+
+  const current = getStoredPelanggan();
+  const existing = current.find(
+    (p) =>
+      (phoneKey && normalizePhone(p.telepon) === phoneKey) ||
+      (p.nama.trim().toLowerCase() === namaClean.toLowerCase() &&
+        p.telepon.trim() === teleponClean)
+  );
+
+  if (existing) {
+    const nextAlamat =
+      alamatClean && (!existing.alamat || existing.alamat === "-" || existing.alamat === "—")
+        ? alamatClean
+        : existing.alamat;
+    if (nextAlamat !== existing.alamat) {
+      const updatedRecord: PelangganRecord = { ...existing, alamat: nextAlamat };
+      saveOrUpdatePelanggan(updatedRecord);
+      return updatedRecord;
+    }
+    return existing;
+  }
+
+  const maxNum = current.reduce((max, p) => {
+    const m = p.kode?.match(/PLG?-(\d+)/i);
+    const n = m ? parseInt(m[1], 10) : 0;
+    return n > max ? n : max;
+  }, current.length);
+  const autoKode = `PL-${String(maxNum + 1).padStart(4, "0")}`;
+  const newRecord: PelangganRecord = {
+    id: `plg-${Date.now()}`,
+    kode: autoKode,
+    nama: namaClean,
+    telepon: teleponClean,
+    alamat: alamatClean || "—",
+    transaksiSewa: 0,
+    transaksiJual: 0,
+    dibuatPada: new Date().toISOString().split("T")[0],
+    riwayatTransaksi: [],
+  };
+
+  const updated = [newRecord, ...current];
+  localStorage.setItem(KEY_PELANGGAN, JSON.stringify(updated));
+  cachedRaw = localStorage.getItem(KEY_PELANGGAN);
+  cachedList = updated;
+  notifyPelangganUpdated();
+
+  if (isSupabaseConfigured()) {
+    void syncUpsertPelangganToSupabase(newRecord).then((res) => {
+      if (res.ok) {
+        void ensurePelangganHydrated(true);
+      } else {
+        console.warn("Gagal menyimpan quick-add pelanggan ke Supabase:", res.error);
+      }
+    });
+  }
+
+  return newRecord;
 }
 
 export function deletePelanggan(id: string): PelangganRecord[] {
   const current = getStoredPelanggan();
   const updated = current.filter((p) => p.id !== id && p.kode !== id);
   localStorage.setItem(KEY_PELANGGAN, JSON.stringify(updated));
-  window.dispatchEvent(new Event("summit_pelanggan_updated"));
+  cachedRaw = localStorage.getItem(KEY_PELANGGAN);
+  cachedList = updated;
+  notifyPelangganUpdated();
   return updated;
 }

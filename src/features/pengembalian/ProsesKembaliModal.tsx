@@ -4,7 +4,7 @@
 import React, { useState, useEffect } from "react";
 import { TransaksiSewaRecord, StatusPengembalian } from "@/features/transaksi-sewa/types";
 import "@/features/transaksi-sewa/transaksi.css";
-import { selesaikanPengembalian, hitungMasaSewa } from "./pengembalianStore";
+import { selesaikanPengembalianAsync, hitungMasaSewa } from "./pengembalianStore";
 import "./pengembalian.css";
 
 interface ProsesKembaliModalProps {
@@ -55,11 +55,11 @@ export function ProsesKembaliModal({
     setKembalikanJaminan(nextStatus === "seluruhnya");
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
     try {
-      selesaikanPengembalian(record.id, {
+      await selesaikanPengembalianAsync(record.id, {
         statusPengembalian: statusKembali,
         biayaTambahan: dendaNominal,
         biayaTambahanKet: dendaKet,
@@ -68,6 +68,8 @@ export function ProsesKembaliModal({
       });
       onSuccess();
       onClose();
+    } catch (err) {
+      console.error("Gagal memproses pengembalian:", err);
     } finally {
       setIsSubmitting(false);
     }

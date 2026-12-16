@@ -19,7 +19,7 @@ CREATE TYPE tipe_item                 AS ENUM ('barang','paket');
 CREATE TYPE status_sewa               AS ENUM ('aktif','selesai','batal');
 CREATE TYPE status_pengambilan        AS ENUM ('belum_diambil','sudah_diambil');
 CREATE TYPE status_pengembalian       AS ENUM ('belum_dikembalikan','sebagian','seluruhnya');
-CREATE TYPE status_pembayaran         AS ENUM ('belum_lunas','lunas');
+CREATE TYPE status_pembayaran         AS ENUM ('belum_dibayar','belum_lunas','lunas');
 CREATE TYPE metode_bayar              AS ENUM ('tunai','qris','transfer');
 CREATE TYPE jenis_pembayaran          AS ENUM ('dp','pelunasan','biaya_tambahan','penjualan');
 CREATE TYPE jenis_biaya_tambahan      AS ENUM ('denda_keterlambatan','kerusakan','kehilangan');
@@ -126,6 +126,14 @@ CREATE TABLE kategori_barang (
   aktif boolean NOT NULL DEFAULT true
 );
 
+CREATE TABLE merek (
+  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  kode        text   NOT NULL UNIQUE,                 -- mis. EIG, CSN, NH, REI
+  nama        citext NOT NULL UNIQUE,                 -- tanpa beda huruf besar-kecil (cegah Eiger vs eiger)
+  aktif       boolean NOT NULL DEFAULT true,
+  dibuat_pada timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE barang (
   id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   kode         text NOT NULL UNIQUE,
@@ -146,7 +154,7 @@ CREATE INDEX ix_barang_nama ON barang (lower(nama));
 CREATE TABLE barang_spesifikasi (
   id        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   barang_id bigint NOT NULL REFERENCES barang(id) ON DELETE CASCADE,
-  kunci     text   NOT NULL,                        -- merek, ukuran, kapasitas, jenis, atau nama kustom
+  kunci     text   NOT NULL,                        -- ukuran, kapasitas, jenis, suhu, atau nama kustom (merek dikelola di tabel merek)
   bawaan    boolean NOT NULL,                       -- true = spesifikasi bawaan, false = "Spesifikasi lain"
   urutan    int    NOT NULL DEFAULT 0,
   UNIQUE (barang_id, kunci)
@@ -167,7 +175,9 @@ CREATE TRIGGER trg_batasi_spesifikasi_lain
 CREATE TABLE variasi_barang (
   id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   barang_id        bigint NOT NULL REFERENCES barang(id) ON DELETE CASCADE,
-  spesifikasi      jsonb  NOT NULL DEFAULT '{}'::jsonb,  -- {"merek":"Eiger","ukuran":"L","kapasitas":"60L"}
+  merek_id         bigint REFERENCES merek(id),          -- opsional bila ada barang generik tanpa merek
+  kode_variasi     text   NOT NULL UNIQUE,               -- SKU variasi, mis. JKT-EIG-M, TND-NH-2P
+  spesifikasi      jsonb  NOT NULL DEFAULT '{}'::jsonb,  -- {"ukuran":"L","kapasitas":"60L"}
   harga_sewa       bigint CHECK (harga_sewa >= 0),       -- per hari, barang sewa
   harga_jual       bigint CHECK (harga_jual >= 0),       -- barang jual
   stok_jual        int    CHECK (stok_jual >= 0),        -- barang jual (kuantitas)
@@ -176,9 +186,10 @@ CREATE TABLE variasi_barang (
   awalan_kode_unit text,                                 -- mis. SPT, TND
   unit_terakhir    int    NOT NULL DEFAULT 0,            -- penomoran kode unit berlanjut
   aktif            boolean NOT NULL DEFAULT true,
-  UNIQUE (barang_id, spesifikasi)                        -- tidak boleh variasi ganda
+  CONSTRAINT uq_variasi_kombinasi UNIQUE NULLS NOT DISTINCT (barang_id, merek_id, spesifikasi) -- tidak boleh variasi ganda
 );
 CREATE INDEX ix_variasi_barang      ON variasi_barang(barang_id);
+CREATE INDEX ix_variasi_merek       ON variasi_barang(merek_id);
 CREATE INDEX ix_variasi_spesifikasi ON variasi_barang USING gin (spesifikasi);
 
 -- Unit fisik Barang Sewa
@@ -604,7 +615,7 @@ CREATE INDEX ix_pengeluaran_kategori ON pengeluaran(kategori_id, tanggal) WHERE 
 -- ---------- VIEW BANTU UNTUK LAPORAN & MONITORING ----------
 -- Ringkasan stok per variasi (barang sewa aktif)
 CREATE VIEW v_stok_variasi AS
-SELECT v.id AS variasi_id, b.kode AS kode_barang, b.nama, v.spesifikasi,
+SELECT v.id AS variasi_id, b.kode AS kode_barang, b.nama, m.nama AS merek, v.kode_variasi, v.spesifikasi,
        count(u.id)                                     AS total,
        count(*) FILTER (WHERE u.kondisi = 'tersedia')  AS tersedia,
        count(*) FILTER (WHERE u.kondisi = 'disewa')    AS disewa,
@@ -614,8 +625,9 @@ SELECT v.id AS variasi_id, b.kode AS kode_barang, b.nama, v.spesifikasi,
        count(*) FILTER (WHERE u.kondisi = 'perawatan') AS perawatan
 FROM variasi_barang v
 JOIN barang b ON b.id = v.barang_id AND b.jenis = 'sewa' AND b.dihapus_pada IS NULL
+LEFT JOIN merek m ON m.id = v.merek_id
 LEFT JOIN unit_barang u ON u.variasi_id = v.id
-GROUP BY v.id, b.kode, b.nama, v.spesifikasi;
+GROUP BY v.id, b.kode, b.nama, m.nama, v.kode_variasi, v.spesifikasi;
 
 -- Monitoring transaksi sewa & tracking masa sewa real-time (KF H.3 & I)
 CREATE VIEW v_monitoring_sewa AS

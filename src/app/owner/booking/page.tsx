@@ -7,8 +7,10 @@ import {
   BookingRecord,
   BookingFilterState,
   INITIAL_BOOKINGS,
+  ensureBookingHydrated,
   getStoredBookings,
   saveOrUpdateBooking,
+  cancelBookingAsync,
   BookingPageHeader,
   BookingSummaryCards,
   BookingSearchFilters,
@@ -18,18 +20,27 @@ import {
   BookingDetailModal,
   BookingCancellationDialog,
 } from "@/features/booking";
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
 
 export default function OwnerBookingMonitoringPage() {
   // ─── Data State (Synced with Shared Booking Store) ───
-  const [bookings, setBookings] = useState<BookingRecord[]>(INITIAL_BOOKINGS);
+  const [bookings, setBookings] = useState<BookingRecord[]>(
+    isSupabaseConfigured() ? [] : INITIAL_BOOKINGS
+  );
 
   useEffect(() => {
-    setBookings(getStoredBookings());
+    let active = true;
     const handleUpdate = () => {
-      setBookings(getStoredBookings());
+      if (active) setBookings(getStoredBookings());
     };
     window.addEventListener("summit_bookings_updated", handleUpdate);
-    return () => window.removeEventListener("summit_bookings_updated", handleUpdate);
+    void ensureBookingHydrated().then(() => {
+      if (active) handleUpdate();
+    });
+    return () => {
+      active = false;
+      window.removeEventListener("summit_bookings_updated", handleUpdate);
+    };
   }, []);
 
   // ─── Filter State ───
@@ -121,39 +132,48 @@ export default function OwnerBookingMonitoringPage() {
     setCancellingBooking(booking);
   };
 
-  const handleConfirmCancel = (bookingId: string, alasan: string) => {
-    let updatedBooking: BookingRecord | null = null;
-    setBookings((prev) =>
-      prev.map((b) => {
-        if (b.id === bookingId) {
-          updatedBooking = {
-            ...b,
-            status: "dibatalkan",
-            dpStatus: b.dpNominal > 0 ? "hangus" : b.dpStatus,
-            alasanPembatalan: alasan,
-            waktuPembatalan: "Hari Ini, Baru Saja",
-            userPembatalan: "Owner / Pimpinan",
-            riwayat: [
-              {
-                waktu: "Hari Ini, Baru Saja",
-                user: "Owner",
-                aksi: "Booking Dibatalkan oleh Owner",
-                catatan: `Alasan: ${alasan}. DP hangus: Rp ${b.dpNominal.toLocaleString()}`,
-              },
-              ...b.riwayat,
-            ],
-          };
-          return updatedBooking;
-        }
-        return b;
-      })
-    );
+  const handleConfirmCancel = async (bookingId: string, alasan: string) => {
+    try {
+      if (isSupabaseConfigured()) {
+        await cancelBookingAsync(bookingId, alasan);
+        setBookings(getStoredBookings());
+      } else {
+        let updatedBooking: BookingRecord | null = null;
+        setBookings((prev) =>
+          prev.map((b) => {
+            if (b.id === bookingId) {
+              updatedBooking = {
+                ...b,
+                status: "dibatalkan",
+                dpStatus: b.dpNominal > 0 ? "hangus" : b.dpStatus,
+                alasanPembatalan: alasan,
+                waktuPembatalan: "Hari Ini, Baru Saja",
+                userPembatalan: "Owner / Pimpinan",
+                riwayat: [
+                  {
+                    waktu: "Hari Ini, Baru Saja",
+                    user: "Owner",
+                    aksi: "Booking Dibatalkan oleh Owner",
+                    catatan: `Alasan: ${alasan}. DP hangus: Rp ${b.dpNominal.toLocaleString()}`,
+                  },
+                  ...b.riwayat,
+                ],
+              };
+              return updatedBooking;
+            }
+            return b;
+          })
+        );
 
-    if (updatedBooking) {
-      saveOrUpdateBooking(updatedBooking);
+        if (updatedBooking) {
+          saveOrUpdateBooking(updatedBooking);
+        }
+      }
+      setCancellingBooking(null);
+      showToast(`Booking berhasil dibatalkan oleh Owner dengan alasan tercatat.`, "danger");
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Gagal membatalkan booking.", "danger");
     }
-    setCancellingBooking(null);
-    showToast(`Booking berhasil dibatalkan oleh Owner dengan alasan tercatat.`, "danger");
   };
 
   return (

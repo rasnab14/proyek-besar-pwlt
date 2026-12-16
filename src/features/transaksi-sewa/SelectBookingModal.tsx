@@ -5,7 +5,8 @@ import React, { useState, useEffect } from "react";
 import { getStoredBookings } from "@/features/booking/bookingStore";
 import { BookingRecord } from "@/features/booking/types";
 import { MetodePembayaran, TransaksiSewaRecord } from "./types";
-import { createTransaksiFromBooking, getStoredTransaksiSewa } from "./sewaStore";
+import { createTransaksiFromBookingAsync, ensureSewaHydrated, getStoredTransaksiSewa } from "./sewaStore";
+import { ensureBookingHydrated } from "@/features/booking/bookingStore";
 
 interface SelectBookingModalProps {
   isOpen: boolean;
@@ -23,34 +24,38 @@ export function SelectBookingModal({ isOpen, onClose, onSuccess }: SelectBooking
 
   useEffect(() => {
     if (isOpen) {
-      // Sesuai §F.1.2: Transaksi penyewaan hanya dapat dibuat dari booking berstatus 'Selesai' yang belum dikonversi
-      // Booking yang dihapus atau 'dibatalkan' DILARANG diproses menjadi transaksi sewa
-      const allBookings = getStoredBookings();
-      const existingTx = getStoredTransaksiSewa();
-      const convertedBookingIds = new Set(
-        existingTx
-          .filter((t) => t.bookingId || t.bookingKode)
-          .flatMap((t) => [t.bookingId, t.bookingKode].filter(Boolean) as string[])
-          .map((id) => id.toLowerCase())
-      );
+      const syncAvailable = () => {
+        const allBookings = getStoredBookings();
+        const existingTx = getStoredTransaksiSewa();
+        const convertedBookingIds = new Set(
+          existingTx
+            .filter((t) => t.bookingId || t.bookingKode)
+            .flatMap((t) => [t.bookingId, t.bookingKode].filter(Boolean) as string[])
+            .map((id) => id.toLowerCase())
+        );
 
-      const readyBookings = allBookings.filter(
-        (b) =>
-          b.status === "selesai" &&
-          !convertedBookingIds.has(b.id.toLowerCase()) &&
-          !convertedBookingIds.has(b.kode.toLowerCase())
-      );
+        const readyBookings = allBookings.filter(
+          (b) =>
+            b.status === "selesai" &&
+            !convertedBookingIds.has(b.id.toLowerCase()) &&
+            !convertedBookingIds.has(b.kode.toLowerCase())
+        );
 
-      setAvailableBookings(readyBookings);
-      if (readyBookings.length > 0) {
-        setSelectedBookingId(readyBookings[0].id);
-      } else {
-        setSelectedBookingId("");
-      }
-      setLangsungSerahTerima(false);
-      setJaminanFisik("");
-      setMetodePelunasan("tunai");
-      setErrorMsg("");
+        setAvailableBookings(readyBookings);
+        if (readyBookings.length > 0) {
+          setSelectedBookingId(readyBookings[0].id);
+        } else {
+          setSelectedBookingId("");
+        }
+      };
+
+      void Promise.all([ensureBookingHydrated(), ensureSewaHydrated()]).then(() => {
+        syncAvailable();
+        setLangsungSerahTerima(false);
+        setJaminanFisik("");
+        setMetodePelunasan("tunai");
+        setErrorMsg("");
+      });
     }
   }, [isOpen]);
 
@@ -59,7 +64,7 @@ export function SelectBookingModal({ isOpen, onClose, onSuccess }: SelectBooking
   const selectedBooking = availableBookings.find((b) => b.id === selectedBookingId);
   const formatRupiah = (val: number) => `Rp ${val.toLocaleString("id-ID")}`;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedBooking) {
       setErrorMsg("Pilih data booking yang valid.");
@@ -71,7 +76,7 @@ export function SelectBookingModal({ isOpen, onClose, onSuccess }: SelectBooking
     }
 
     try {
-      const newTx = createTransaksiFromBooking(
+      const newTx = await createTransaksiFromBookingAsync(
         selectedBooking,
         jaminanFisik.trim(),
         metodePelunasan,

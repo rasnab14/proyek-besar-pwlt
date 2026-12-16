@@ -3,7 +3,7 @@
 
 import React from "react";
 import { TransaksiJualRecord } from "./types";
-import { deleteTransaksiJual } from "./jualStore";
+import { deleteTransaksiJualAsync } from "./jualStore";
 import { formatRupiah } from "@/lib/format";
 
 interface JualDeleteModalProps {
@@ -21,10 +21,14 @@ export function JualDeleteModal({
 }: JualDeleteModalProps) {
   if (!isOpen || !record) return null;
 
-  const handleDelete = () => {
-    deleteTransaksiJual(record.id);
-    onSuccess();
-    onClose();
+  const handleDelete = async () => {
+    try {
+      await deleteTransaksiJualAsync(record.id);
+      onSuccess();
+      onClose();
+    } catch (err) {
+      console.error("Gagal menghapus transaksi penjualan:", err);
+    }
   };
 
   return (

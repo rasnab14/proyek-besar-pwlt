@@ -20,6 +20,7 @@
 import { CatalogProduct, CartItem } from "./types";
 import { getStoredBookings } from "@/features/booking/bookingStore";
 import { getStoredTransaksiSewa } from "@/features/transaksi-sewa/sewaStore";
+import { getDynamicPackageComponentsMap } from "./catalogService";
 
 export interface PackageComponentRequirement {
   productId: string;
@@ -80,6 +81,10 @@ export function calculatePeriodBaseStock(
   const bookedUnitsMap: Record<string, number> = {};
   const activeBookings = getStoredBookings();
   const activeTransactions = getStoredTransaksiSewa();
+  const packageComponentsMap = {
+    ...PACKAGE_COMPONENTS_MAP,
+    ...getDynamicPackageComponentsMap(),
+  };
 
   if (tanggalMulaiSewa && tanggalSelesaiSewa) {
     const linkedBookingIds = new Set<string>();
@@ -110,7 +115,7 @@ export function calculatePeriodBaseStock(
           if (item.tipe === "satuan") {
             bookedUnitsMap[item.id] = (bookedUnitsMap[item.id] || 0) + item.jumlah;
           } else if (item.tipe === "paket") {
-            const compList = PACKAGE_COMPONENTS_MAP[item.id] || [];
+            const compList = packageComponentsMap[item.id] || [];
             compList.forEach((c) => {
               bookedUnitsMap[c.productId] =
                 (bookedUnitsMap[c.productId] || 0) + c.qty * item.jumlah;
@@ -143,7 +148,7 @@ export function calculatePeriodBaseStock(
             if (item.tipe === "satuan") {
               bookedUnitsMap[item.id] = (bookedUnitsMap[item.id] || 0) + item.jumlah;
             } else if (item.tipe === "paket") {
-              const compList = PACKAGE_COMPONENTS_MAP[item.id] || [];
+              const compList = packageComponentsMap[item.id] || [];
               compList.forEach((c) => {
                 bookedUnitsMap[c.productId] =
                   (bookedUnitsMap[c.productId] || 0) + c.qty * item.jumlah;
@@ -181,7 +186,7 @@ export function calculatePeriodBaseStock(
   const packageProducts = products
     .filter((p) => p.tipe === "paket")
     .map((pkg) => {
-      const components = PACKAGE_COMPONENTS_MAP[pkg.id] || [];
+      const components = packageComponentsMap[pkg.id] || [];
       if (components.length === 0) {
         return pkg;
       }
@@ -217,6 +222,10 @@ export function calculateDynamicCatalogWithCart(
   remainingSingleStockMap: Record<string, number>;
   remainingPackageStockMap: Record<string, number>;
 } {
+  const packageComponentsMap = {
+    ...PACKAGE_COMPONENTS_MAP,
+    ...getDynamicPackageComponentsMap(),
+  };
   // 1. Akumulasi penggunaan stok dari keranjang
   const cartConsumedSingleMap: Record<string, number> = {};
   const cartPackageQtyMap: Record<string, number> = {};
@@ -229,7 +238,7 @@ export function calculateDynamicCatalogWithCart(
       cartPackageQtyMap[cItem.id] =
         (cartPackageQtyMap[cItem.id] || 0) + cItem.jumlah;
 
-      const components = PACKAGE_COMPONENTS_MAP[cItem.id] || [];
+      const components = packageComponentsMap[cItem.id] || [];
       components.forEach((c) => {
         cartConsumedSingleMap[c.productId] =
           (cartConsumedSingleMap[c.productId] || 0) + c.qty * cItem.jumlah;
@@ -257,7 +266,7 @@ export function calculateDynamicCatalogWithCart(
   const dynamicPackages = baseProducts
     .filter((p) => p.tipe === "paket")
     .map((pkg) => {
-      const components = PACKAGE_COMPONENTS_MAP[pkg.id] || [];
+      const components = packageComponentsMap[pkg.id] || [];
       const inCartThisPkg = cartPackageQtyMap[pkg.id] || 0;
 
       let maxAdditionalPackages = Math.max(0, pkg.totalUnit - inCartThisPkg);

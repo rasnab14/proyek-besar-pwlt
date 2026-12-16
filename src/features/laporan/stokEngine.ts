@@ -1,15 +1,35 @@
 // src/features/laporan/stokEngine.ts
-import { getStoredBarang } from "@/features/barang/barangStore";
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
+import {
+  ensureBarangHydrated,
+  getAllUnitsMap,
+  getStoredBarang,
+  getStoredStockHistory,
+  getStoredUnitConditionHistory,
+  hasBarangHydrated,
+} from "@/features/barang/barangStore";
 import { INITIAL_BARANG } from "@/features/barang/mockData";
 import { BarangRecord } from "@/features/barang/types";
-import { getStoredBookings } from "@/features/booking/bookingStore";
+import {
+  ensureBookingHydrated,
+  getStoredBookings,
+  hasBookingHydrated,
+} from "@/features/booking/bookingStore";
 import { INITIAL_BOOKINGS } from "@/features/booking/mockData";
 import { BookingRecord } from "@/features/booking/types";
 import { INITIAL_RIWAYAT_AKTIVITAS } from "@/features/riwayat/mockData";
-import { getStoredRiwayat } from "@/features/riwayat/riwayatStore";
+import {
+  ensureRiwayatHydrated,
+  getStoredRiwayat,
+  hasRiwayatHydrated,
+} from "@/features/riwayat/riwayatStore";
 import { RiwayatAktivitasRecord } from "@/features/riwayat/types";
 import { INITIAL_TRANSAKSI_SEWA } from "@/features/transaksi-sewa/mockData";
-import { getStoredTransaksiSewa } from "@/features/transaksi-sewa/sewaStore";
+import {
+  ensureSewaHydrated,
+  getStoredTransaksiSewa,
+  hasSewaHydrated,
+} from "@/features/transaksi-sewa/sewaStore";
 import { TransaksiSewaRecord } from "@/features/transaksi-sewa/types";
 import { formatTanggalSingkat } from "./keuanganEngine";
 import {
@@ -31,12 +51,21 @@ export interface StokSources {
   riwayat: RiwayatAktivitasRecord[];
 }
 
-const SERVER_STOK_SOURCES: StokSources = {
-  barang: INITIAL_BARANG,
-  bookings: INITIAL_BOOKINGS,
-  sewa: INITIAL_TRANSAKSI_SEWA,
-  riwayat: INITIAL_RIWAYAT_AKTIVITAS,
+const EMPTY_STOK_SOURCES: StokSources = {
+  barang: [],
+  bookings: [],
+  sewa: [],
+  riwayat: [],
 };
+
+const SERVER_STOK_SOURCES: StokSources = isSupabaseConfigured()
+  ? EMPTY_STOK_SOURCES
+  : {
+      barang: INITIAL_BARANG,
+      bookings: INITIAL_BOOKINGS,
+      sewa: INITIAL_TRANSAKSI_SEWA,
+      riwayat: INITIAL_RIWAYAT_AKTIVITAS,
+    };
 
 let cachedStokSig: string | undefined = undefined;
 let cachedStokSources: StokSources = SERVER_STOK_SOURCES;
@@ -76,6 +105,14 @@ const BASELINE_PERGERAKAN_STOK: PergerakanStokItem[] = [
 
 export function subscribeStokSources(callback: () => void): () => void {
   if (typeof window === "undefined") return () => {};
+  if (isSupabaseConfigured()) {
+    void Promise.all([
+      ensureBarangHydrated(),
+      ensureBookingHydrated(),
+      ensureSewaHydrated(),
+      ensureRiwayatHydrated(),
+    ]);
+  }
   const events = [
     "summit_barang_updated",
     "summit_bookings_updated",
@@ -92,7 +129,16 @@ export function subscribeStokSources(callback: () => void): () => void {
 export function getStokSourcesSnapshot(): StokSources {
   if (typeof window === "undefined") return SERVER_STOK_SOURCES;
   try {
+    const barReady = !isSupabaseConfigured() || hasBarangHydrated();
+    const bookReady = !isSupabaseConfigured() || hasBookingHydrated();
+    const sewaReady = !isSupabaseConfigured() || hasSewaHydrated();
+    const riwReady = !isSupabaseConfigured() || hasRiwayatHydrated();
+
     const sig = [
+      barReady ? "1" : "0",
+      bookReady ? "1" : "0",
+      sewaReady ? "1" : "0",
+      riwReady ? "1" : "0",
       localStorage.getItem("summit_data_barang") ?? "",
       localStorage.getItem("summit_bookings_data") ?? "",
       localStorage.getItem("summit_transaksi_sewa_data") ?? "",
@@ -104,18 +150,13 @@ export function getStokSourcesSnapshot(): StokSources {
     }
 
     const next: StokSources = {
-      barang: getStoredBarang(),
-      bookings: getStoredBookings(),
-      sewa: getStoredTransaksiSewa(),
-      riwayat: getStoredRiwayat(),
+      barang: barReady ? getStoredBarang() : [],
+      bookings: bookReady ? getStoredBookings() : [],
+      sewa: sewaReady ? getStoredTransaksiSewa() : [],
+      riwayat: riwReady ? getStoredRiwayat() : [],
     };
 
-    cachedStokSig = [
-      localStorage.getItem("summit_data_barang") ?? "",
-      localStorage.getItem("summit_bookings_data") ?? "",
-      localStorage.getItem("summit_transaksi_sewa_data") ?? "",
-      localStorage.getItem("summit_riwayat_aktivitas") ?? "",
-    ].join("||");
+    cachedStokSig = sig;
     cachedStokSources = next;
     return cachedStokSources;
   } catch {
@@ -334,46 +375,78 @@ export function buildLaporanStok(
     }
   }
 
-  // Distribusi 6 kondisi operasional unit sewa (proporsional selaras dengan StokPageContent + real sewa aktif)
-  const totalUnitSewaGlobal = sources.barang
-    .filter((b) => b.jenis === "sewa")
-    .reduce((sum, b) => sum + (b.variasi || []).reduce((s, v) => s + (Number(v.stok) || 0), 0), 0);
+  let kondisi: RingkasanKondisiStok;
 
-  const sewaRefRatio = totalUnitSewaGlobal > 0 ? totalKeseluruhanUnitSewa / totalUnitSewaGlobal : 1;
-  const scale = (base: number) => Math.max(0, Math.round(base * sewaRefRatio));
+  if (isSupabaseConfigured()) {
+    const unitsMap = getAllUnitsMap();
+    const realCounts: RingkasanKondisiStok = {
+      tersedia: 0,
+      disewa: 0,
+      dicuci: 0,
+      persiapan: 0,
+      rusak: 0,
+      perawatan: 0,
+    };
 
-  const realRentedCount = alokasiBookingSewa.reduce((s, a) => s + a.diPelanggan, 0);
-  const disewaCount = Math.max(realRentedCount, scale(38));
-  const dicuciCount = scale(9);
-  const persiapanCount = scale(6);
-  const rusakCount = scale(4);
-  const perawatanCount = scale(3);
-  const nonTersediaSum = disewaCount + dicuciCount + persiapanCount + rusakCount + perawatanCount;
-  const tersediaCount =
-    totalKeseluruhanUnitSewa > 0
-      ? Math.max(0, totalKeseluruhanUnitSewa - Math.min(totalKeseluruhanUnitSewa, nonTersediaSum)) +
-        (totalKeseluruhanUnitSewa >= 150 ? Math.max(0, 142 - (totalKeseluruhanUnitSewa - nonTersediaSum)) : 0)
-      : 0;
+    filteredBarang
+      .filter((b) => b.jenis === "sewa")
+      .forEach((b) => {
+        (b.variasi || []).forEach((v) => {
+          const unitList = unitsMap[v.id] || [];
+          unitList.forEach((u) => {
+            const cond = u.kondisi.toLowerCase();
+            if (cond === "disewa") realCounts.disewa += 1;
+            else if (cond === "dicuci") realCounts.dicuci += 1;
+            else if (cond === "persiapan") realCounts.persiapan += 1;
+            else if (cond === "rusak") realCounts.rusak += 1;
+            else if (cond === "perawatan") realCounts.perawatan += 1;
+            else realCounts.tersedia += 1;
+          });
+        });
+      });
 
-  // Untuk data awal penuh tanpa filter, jaga kecocokan angka standar inventaris (142, 38, 9, 6, 4, 3)
-  const isUnfiltered = filter.kategori === "semua" && q === "";
-  const kondisi: RingkasanKondisiStok = isUnfiltered
-    ? {
-        tersedia: Math.max(0, 142 + Math.max(0, totalKeseluruhanUnitSewa - totalUnitSewaGlobal)),
-        disewa: Math.max(38, realRentedCount),
-        dicuci: 9,
-        persiapan: 6,
-        rusak: 4,
-        perawatan: 3,
-      }
-    : {
-        tersedia: tersediaCount,
-        disewa: disewaCount,
-        dicuci: dicuciCount,
-        persiapan: persiapanCount,
-        rusak: rusakCount,
-        perawatan: perawatanCount,
-      };
+    kondisi = realCounts;
+  } else {
+    // Mode offline/demo fallback
+    const totalUnitSewaGlobal = sources.barang
+      .filter((b) => b.jenis === "sewa")
+      .reduce((sum, b) => sum + (b.variasi || []).reduce((s, v) => s + (Number(v.stok) || 0), 0), 0);
+
+    const sewaRefRatio = totalUnitSewaGlobal > 0 ? totalKeseluruhanUnitSewa / totalUnitSewaGlobal : 1;
+    const scale = (base: number) => Math.max(0, Math.round(base * sewaRefRatio));
+
+    const realRentedCount = alokasiBookingSewa.reduce((s, a) => s + a.diPelanggan, 0);
+    const disewaCount = Math.max(realRentedCount, scale(38));
+    const dicuciCount = scale(9);
+    const persiapanCount = scale(6);
+    const rusakCount = scale(4);
+    const perawatanCount = scale(3);
+    const nonTersediaSum = disewaCount + dicuciCount + persiapanCount + rusakCount + perawatanCount;
+    const tersediaCount =
+      totalKeseluruhanUnitSewa > 0
+        ? Math.max(0, totalKeseluruhanUnitSewa - Math.min(totalKeseluruhanUnitSewa, nonTersediaSum)) +
+          (totalKeseluruhanUnitSewa >= 150 ? Math.max(0, 142 - (totalKeseluruhanUnitSewa - nonTersediaSum)) : 0)
+        : 0;
+
+    const isUnfiltered = filter.kategori === "semua" && q === "";
+    kondisi = isUnfiltered
+      ? {
+          tersedia: Math.max(0, 142 + Math.max(0, totalKeseluruhanUnitSewa - totalUnitSewaGlobal)),
+          disewa: Math.max(38, realRentedCount),
+          dicuci: 9,
+          persiapan: 6,
+          rusak: 4,
+          perawatan: 3,
+        }
+      : {
+          tersedia: tersediaCount,
+          disewa: disewaCount,
+          dicuci: dicuciCount,
+          persiapan: persiapanCount,
+          rusak: rusakCount,
+          perawatan: perawatanCount,
+        };
+  }
 
   const stokPerKategoriJenis: StokPerKategoriJenisItem[] = Array.from(katJenisMap.values())
     .map((item) => ({
@@ -414,13 +487,44 @@ export function buildLaporanStok(
   }
 
   const mergedMovements = [...liveMovements];
-  for (const base of BASELINE_PERGERAKAN_STOK) {
-    const dup = mergedMovements.some(
-      (m) =>
-        m.barangUnit.toLowerCase() === base.barangUnit.toLowerCase() &&
-        m.tanggalIso === base.tanggalIso
-    );
-    if (!dup) mergedMovements.push(base);
+  if (isSupabaseConfigured()) {
+    getStoredStockHistory().forEach((s) => {
+      const tanggalIso = (s.waktu || "").slice(0, 10) || new Date().toISOString().slice(0, 10);
+      mergedMovements.push({
+        id: `db-stk-${s.id}`,
+        tanggalIso,
+        waktuDisplay: formatTanggalSingkat(tanggalIso),
+        barangUnit: `${s.produkNama} (${s.variasiNama})`,
+        tipe: "penyesuaian",
+        perubahan: `${s.alasan || s.jenis} (${s.delta >= 0 ? `+${s.delta}` : s.delta})${s.keterangan ? ` · ${s.keterangan}` : ""}`,
+        oleh: s.petugas,
+        statusTerkait: "tersedia",
+      });
+    });
+
+    getStoredUnitConditionHistory().forEach((k) => {
+      const tanggalIso = (k.waktu || "").slice(0, 10) || new Date().toISOString().slice(0, 10);
+      const text = `${k.kondisiLama || "—"} -> ${k.kondisiBaru}`;
+      mergedMovements.push({
+        id: `db-knd-${k.id}`,
+        tanggalIso,
+        waktuDisplay: formatTanggalSingkat(tanggalIso),
+        barangUnit: k.kodeUnit,
+        tipe: "kondisi",
+        perubahan: text,
+        oleh: k.petugas,
+        statusTerkait: detectStatusFromText(text),
+      });
+    });
+  } else {
+    for (const base of BASELINE_PERGERAKAN_STOK) {
+      const dup = mergedMovements.some(
+        (m) =>
+          m.barangUnit.toLowerCase() === base.barangUnit.toLowerCase() &&
+          m.tanggalIso === base.tanggalIso
+      );
+      if (!dup) mergedMovements.push(base);
+    }
   }
 
   const pergerakanStok = mergedMovements

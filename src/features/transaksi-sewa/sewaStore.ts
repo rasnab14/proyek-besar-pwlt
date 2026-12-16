@@ -5,17 +5,106 @@
  * Sesuai KEBUTUHAN-FUNGSIONAL.md §F.1
  */
 
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
+import { ensureBarangHydrated } from "@/features/barang/barangStore";
 import { TransaksiSewaRecord, SewaItem, MetodePembayaran } from "./types";
 import { INITIAL_TRANSAKSI_SEWA } from "./mockData";
 import { BookingRecord } from "@/features/booking/types";
-import { getStoredBookings, saveOrUpdateBooking } from "@/features/booking/bookingStore";
+import {
+  ensureBookingHydrated,
+  getStoredBookings,
+  saveOrUpdateBooking,
+} from "@/features/booking/bookingStore";
+import {
+  fetchAllTransaksiSewaFromSupabase,
+  syncCreateTransaksiSewaToSupabase,
+  syncDeleteTransaksiSewaInSupabase,
+  syncHandoverTransaksiSewaToSupabase,
+  syncUpdateTransaksiSewaToSupabase,
+} from "./rentalSupabase";
 
 const STORAGE_KEY = "summit_transaksi_sewa_data";
+const EVENT_TRANSAKSI_UPDATED = "summit_transaksi_updated";
+
+let sewaHydrated = false;
+let sewaHydrationPromise: Promise<boolean> | null = null;
+let cachedSewaList: TransaksiSewaRecord[] = isSupabaseConfigured()
+  ? []
+  : INITIAL_TRANSAKSI_SEWA;
+
+function commitSewaList(updated: TransaksiSewaRecord[]): TransaksiSewaRecord[] {
+  cachedSewaList = updated;
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    } catch {
+      // Abaikan quota storage error
+    }
+    window.dispatchEvent(new Event(EVENT_TRANSAKSI_UPDATED));
+  }
+  return updated;
+}
+
+export function hasSewaHydrated(): boolean {
+  return sewaHydrated;
+}
+
+export async function ensureSewaHydrated(force = false): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+
+  await ensureBarangHydrated(force);
+
+  if (!isSupabaseConfigured()) {
+    sewaHydrated = true;
+    return false;
+  }
+
+  if (sewaHydrated && !force) return true;
+  if (sewaHydrationPromise && !force) return sewaHydrationPromise;
+
+  sewaHydrationPromise = (async () => {
+    try {
+      const rows = await fetchAllTransaksiSewaFromSupabase();
+      if (!rows) return false;
+      sewaHydrated = true;
+      commitSewaList(rows);
+      return true;
+    } catch (err) {
+      console.error("[sewaStore] Gagal menyinkronkan transaksi sewa dari Supabase:", err);
+      return false;
+    } finally {
+      sewaHydrationPromise = null;
+    }
+  })();
+
+  return sewaHydrationPromise;
+}
 
 export function getStoredTransaksiSewa(): TransaksiSewaRecord[] {
   if (typeof window === "undefined") {
-    return INITIAL_TRANSAKSI_SEWA;
+    return isSupabaseConfigured() ? [] : INITIAL_TRANSAKSI_SEWA;
   }
+
+  if (isSupabaseConfigured()) {
+    if (!sewaHydrated) {
+      void ensureSewaHydrated();
+      return cachedSewaList;
+    }
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          cachedSewaList = parsed;
+          return cachedSewaList;
+        }
+      }
+    } catch {
+      // Gunakan cache memori
+    }
+    return cachedSewaList;
+  }
+
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
@@ -49,17 +138,12 @@ export function saveOrUpdateTransaksiSewa(tx: TransaksiSewaRecord): void {
     } else {
       updatedList = [tx, ...list];
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedList));
-    window.dispatchEvent(new Event("summit_transaksi_updated"));
+    commitSewaList(updatedList);
   } catch (err) {
     console.error("Failed to save transaction to storage:", err);
   }
 }
 
-/**
- * Update data transaksi penyewaan yang belum serah terima.
- * Menjamin sinkronisasi dua arah dengan booking asal jika berasal dari booking (§F.1.B).
- */
 export function updateExistingTransaksiSewa(
   tx: TransaksiSewaRecord,
   syncWithOriginBooking: boolean = true
@@ -72,7 +156,6 @@ export function updateExistingTransaksiSewa(
       return { success: false, message: "Transaksi tidak ditemukan." };
     }
 
-    // Validasi Keamanan Data (§E): Transaksi yang sudah serah terima TIDAK BISA diubah
     if (existing.statusPengambilan === "sudah_diambil") {
       return {
         success: false,
@@ -80,7 +163,6 @@ export function updateExistingTransaksiSewa(
       };
     }
 
-    // Catat log audit pembaruan transaksi
     const nowStr = new Date().toISOString().replace("T", " ").substring(0, 16);
     const updatedRiwayat = [
       ...(existing.riwayat || []),
@@ -97,7 +179,6 @@ export function updateExistingTransaksiSewa(
       riwayat: updatedRiwayat,
     };
 
-    // Sinkronisasi dengan booking asal jika transaksi berasal dari Booking (§F.1.B)
     if (syncWithOriginBooking && tx.tipeAsal === "booking" && tx.bookingId) {
       const bookings = getStoredBookings();
       const originBooking = bookings.find(
@@ -132,6 +213,15 @@ export function updateExistingTransaksiSewa(
     }
 
     saveOrUpdateTransaksiSewa(updatedTxRecord);
+
+    if (isSupabaseConfigured()) {
+      void syncUpdateTransaksiSewaToSupabase(updatedTxRecord)
+        .then(() => ensureSewaHydrated(true))
+        .catch((err) => {
+          console.error("[sewaStore] Gagal memperbarui transaksi sewa di Supabase:", err);
+        });
+    }
+
     return { success: true };
   } catch (err) {
     console.error("Gagal memperbarui transaksi sewa:", err);
@@ -139,10 +229,45 @@ export function updateExistingTransaksiSewa(
   }
 }
 
-/**
- * Hapus Transaksi Penyewaan yang belum serah terima (§F.1.A & §F.1.D).
- * Mengembalikan alokasi stok produk dan merekonsiliasi booking asal jika ada.
- */
+export async function updateExistingTransaksiSewaAsync(
+  tx: TransaksiSewaRecord,
+  syncWithOriginBooking: boolean = true
+): Promise<{ success: boolean; message?: string }> {
+  if (!isSupabaseConfigured()) {
+    return updateExistingTransaksiSewa(tx, syncWithOriginBooking);
+  }
+  await syncUpdateTransaksiSewaToSupabase(tx);
+  if (syncWithOriginBooking && tx.tipeAsal === "booking" && tx.bookingId) {
+    const bookings = getStoredBookings();
+    const originBooking = bookings.find(
+      (b) => b.id === tx.bookingId || b.kode === tx.bookingKode
+    );
+    if (originBooking) {
+      originBooking.items = tx.items.map((it) => ({
+        id: it.id,
+        nama: it.nama,
+        tipe: it.tipe === "paket" ? "paket" : "satuan",
+        kategori: it.kategori,
+        jumlah: it.jumlah,
+        hargaPerHari: it.hargaPerHari,
+        subtotal: it.subtotal,
+        itemsPaket: it.rincianPaket,
+      }));
+      originBooking.durasiHari = tx.durasiHari;
+      originBooking.tanggalMulaiSewa = tx.tglMulai;
+      originBooking.tanggalPengambilan = tx.tglMulai;
+      originBooking.tanggalPengembalian = tx.tglSelesai;
+      originBooking.tanggalSelesaiSewa = tx.tglSelesai;
+      originBooking.totalBiaya = tx.totalTagihan;
+      originBooking.sisaPelunasan = Math.max(0, tx.totalTagihan - originBooking.dpNominal);
+      saveOrUpdateBooking(originBooking);
+    }
+  }
+  await ensureSewaHydrated(true);
+  await ensureBookingHydrated(true);
+  return { success: true };
+}
+
 export function deleteTransaksiSewa(id: string): { success: boolean; message?: string } {
   if (typeof window === "undefined") return { success: false, message: "Window undefined" };
   try {
@@ -152,7 +277,6 @@ export function deleteTransaksiSewa(id: string): { success: boolean; message?: s
       return { success: false, message: "Transaksi tidak ditemukan." };
     }
 
-    // Validasi Keamanan Data (§E): Transaksi yang sudah serah terima TIDAK BISA dihapus
     if (tx.statusPengambilan === "sudah_diambil") {
       return {
         success: false,
@@ -160,7 +284,6 @@ export function deleteTransaksiSewa(id: string): { success: boolean; message?: s
       };
     }
 
-    // Jika transaksi berasal dari booking, catat rekonsiliasi pembatalan transaksi di booking
     if (tx.tipeAsal === "booking" && tx.bookingId) {
       const bookings = getStoredBookings();
       const originBooking = bookings.find(
@@ -177,10 +300,16 @@ export function deleteTransaksiSewa(id: string): { success: boolean; message?: s
       }
     }
 
-    // Hapus dari daftar transaksi sewa aktif (otomatis mengembalikan stok yang dialokasikan)
     const updatedList = list.filter((t) => t.id !== tx.id && t.kode.toLowerCase() !== tx.kode.toLowerCase());
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedList));
-    window.dispatchEvent(new Event("summit_transaksi_updated"));
+    commitSewaList(updatedList);
+
+    if (isSupabaseConfigured()) {
+      void syncDeleteTransaksiSewaInSupabase(tx.id)
+        .then(() => Promise.all([ensureSewaHydrated(true), ensureBookingHydrated(true)]))
+        .catch((err) => {
+          console.error("[sewaStore] Gagal menghapus transaksi sewa di Supabase:", err);
+        });
+    }
 
     return { success: true };
   } catch (err) {
@@ -189,9 +318,31 @@ export function deleteTransaksiSewa(id: string): { success: boolean; message?: s
   }
 }
 
+export async function deleteTransaksiSewaAsync(
+  id: string
+): Promise<{ success: boolean; message?: string }> {
+  if (!isSupabaseConfigured()) {
+    return deleteTransaksiSewa(id);
+  }
+  const list = getStoredTransaksiSewa();
+  const tx = list.find((t) => t.id === id || t.kode.toLowerCase() === id.toLowerCase());
+  if (!tx) {
+    return { success: false, message: "Transaksi tidak ditemukan." };
+  }
+  if (tx.statusPengambilan === "sudah_diambil") {
+    return {
+      success: false,
+      message: "Transaksi yang sudah serah terima tidak dapat dihapus. Stok sedang aktif disewa pelanggan.",
+    };
+  }
+  await syncDeleteTransaksiSewaInSupabase(tx.id);
+  await Promise.all([ensureSewaHydrated(true), ensureBookingHydrated(true)]);
+  return { success: true };
+}
+
 export function generateNextTransaksiKode(): string {
   const list = getStoredTransaksiSewa();
-  let maxNum = 414;
+  let maxNum = isSupabaseConfigured() ? 0 : 414;
   list.forEach((t) => {
     const match = t.kode.match(/TS-0*(\d+)/i);
     if (match) {
@@ -202,10 +353,6 @@ export function generateNextTransaksiKode(): string {
   return `TS-${String(maxNum + 1).padStart(4, "0")}`;
 }
 
-/**
- * Buat Transaksi Penyewaan dari Booking (hanya berstatus 'selesai')
- * Sesuai §F.1.2, §F.1.8, §F.1.17, §F.1.19
- */
 export function createTransaksiFromBooking(
   booking: BookingRecord,
   jaminanFisik: string = "",
@@ -217,7 +364,6 @@ export function createTransaksiFromBooking(
   const now = new Date();
   const nowStr = now.toISOString().replace("T", " ").substring(0, 16);
 
-  // Buat ringkasan barang di pelanggan
   const barangSummary = booking.items
     .map((it) => `${it.nama} ×${it.jumlah}`)
     .join(", ");
@@ -280,34 +426,68 @@ export function createTransaksiFromBooking(
     ],
   };
 
-  // Simpan transaksi
   saveOrUpdateTransaksiSewa(newTx);
 
-  // Update audit log di booking
-  booking.riwayat = [
-    {
-      waktu: nowStr,
-      user: adminName,
-      aksi: `Dikonversi ke Transaksi Penyewaan ${nextKode}`,
-      catatan: sudahDiambil
-        ? "Barang fisik diserahkan dan sisa tagihan dilunasi"
-        : "Transaksi penyewaan telah dibuat, menunggu serah terima barang fisik",
-    },
-    ...(booking.riwayat || []),
-  ];
-  if (sudahDiambil) {
-    booking.isTodayPickup = false;
-    booking.sisaPelunasan = 0;
+  if (isSupabaseConfigured()) {
+    const pelunasan = sudahDiambil ? Math.max(0, booking.totalBiaya - booking.dpNominal) : 0;
+    void syncCreateTransaksiSewaToSupabase(newTx, pelunasan)
+      .then(() => Promise.all([ensureSewaHydrated(true), ensureBookingHydrated(true), ensureBarangHydrated(true)]))
+      .catch((err) => {
+        console.error("[sewaStore] Gagal menyimpan transaksi dari booking ke Supabase:", err);
+      });
+  } else {
+    booking.riwayat = [
+      {
+        waktu: nowStr,
+        user: adminName,
+        aksi: `Dikonversi ke Transaksi Penyewaan ${nextKode}`,
+        catatan: sudahDiambil
+          ? "Barang fisik diserahkan dan sisa tagihan dilunasi"
+          : "Transaksi penyewaan telah dibuat, menunggu serah terima barang fisik",
+      },
+      ...(booking.riwayat || []),
+    ];
+    if (sudahDiambil) {
+      booking.isTodayPickup = false;
+      booking.sisaPelunasan = 0;
+    }
+    saveOrUpdateBooking(booking);
   }
-  saveOrUpdateBooking(booking);
 
   return newTx;
 }
 
-/**
- * Buat Transaksi Penyewaan Langsung Walk-in
- * Sesuai §F.1.2, §F.1.8, §F.1.31
- */
+export async function createTransaksiFromBookingAsync(
+  booking: BookingRecord,
+  jaminanFisik: string = "",
+  metodePelunasan: MetodePembayaran = "tunai",
+  adminName: string = "Admin Toko",
+  sudahDiambil: boolean = true
+): Promise<TransaksiSewaRecord> {
+  if (!isSupabaseConfigured()) {
+    return createTransaksiFromBooking(
+      booking,
+      jaminanFisik,
+      metodePelunasan,
+      adminName,
+      sudahDiambil
+    );
+  }
+
+  const draftTx = createTransaksiFromBooking(
+    booking,
+    jaminanFisik,
+    metodePelunasan,
+    adminName,
+    sudahDiambil
+  );
+  // createTransaksiFromBooking memicu background, kita ganti dengan sync langsung yg ter-await:
+  const pelunasan = sudahDiambil ? Math.max(0, booking.totalBiaya - booking.dpNominal) : 0;
+  const saved = await syncCreateTransaksiSewaToSupabase(draftTx, pelunasan);
+  await Promise.all([ensureSewaHydrated(true), ensureBookingHydrated(true), ensureBarangHydrated(true)]);
+  return getTransaksiByIdOrKode(saved.id) || saved;
+}
+
 export function createTransaksiLangsung(data: {
   pelanggan: { nama: string; telepon: string; alamat?: string };
   tglMulai: string;
@@ -373,12 +553,91 @@ export function createTransaksiLangsung(data: {
   };
 
   saveOrUpdateTransaksiSewa(newTx);
+
+  if (isSupabaseConfigured()) {
+    void syncCreateTransaksiSewaToSupabase(newTx, isSudahDiambil ? total : 0)
+      .then(() => Promise.all([ensureSewaHydrated(true), ensureBarangHydrated(true)]))
+      .catch((err) => {
+        console.error("[sewaStore] Gagal menyimpan transaksi langsung ke Supabase:", err);
+      });
+  }
+
   return newTx;
 }
 
-/**
- * Format tanggal pendek untuk tampilan tabel (misal "2 Nov", "30 Okt")
- */
+export async function createTransaksiLangsungAsync(data: {
+  pelanggan: { nama: string; telepon: string; alamat?: string };
+  tglMulai: string;
+  durasiHari: number;
+  items: SewaItem[];
+  jaminanFisik?: string;
+  metodePembayaran?: MetodePembayaran;
+  adminName?: string;
+  statusPengambilan?: "belum_diambil" | "sudah_diambil";
+}): Promise<TransaksiSewaRecord> {
+  if (!isSupabaseConfigured()) {
+    return createTransaksiLangsung(data);
+  }
+  const now = new Date();
+  const nowStr = now.toISOString().replace("T", " ").substring(0, 16);
+  const startDate = new Date(data.tglMulai);
+  const endDate = new Date(startDate);
+  endDate.setDate(startDate.getDate() + data.durasiHari);
+  const tglSelesai = endDate.toISOString().substring(0, 10);
+  const total = data.items.reduce((acc, it) => acc + it.subtotal, 0);
+  const isSudahDiambil = data.statusPengambilan !== "belum_diambil";
+
+  const draftTx: TransaksiSewaRecord = {
+    id: `temp-${Date.now()}`,
+    kode: generateNextTransaksiKode(),
+    bookingTag: "langsung",
+    tipeAsal: "langsung",
+    pelanggan: data.pelanggan,
+    tglMulai: data.tglMulai,
+    tglSelesai,
+    durasiHari: data.durasiHari,
+    periodeDisplay: `${formatShortDate(data.tglMulai)} - ${formatShortDate(tglSelesai)}`,
+    items: data.items,
+    barangDiPelanggan: data.items.map((it) => `${it.nama} ×${it.jumlah}`).join(", "),
+    totalTagihan: total,
+    dpNominal: 0,
+    sisaTagihan: isSudahDiambil ? 0 : total,
+    statusPengambilan: isSudahDiambil ? "sudah_diambil" : "belum_diambil",
+    status: isSudahDiambil ? "lunas" : "belum_lunas",
+    statusPembayaran: isSudahDiambil ? "lunas" : "belum_lunas",
+    statusPengembalian: "belum_dikembalikan",
+    tglKembaliDisplay: `${formatShortDate(tglSelesai)} (s.d. 21.00)`,
+    tglDiambilDisplay: isSudahDiambil ? formatShortDate(data.tglMulai) : "-",
+    jaminanFisik: data.jaminanFisik,
+    metodePelunasan: isSudahDiambil ? data.metodePembayaran : undefined,
+    waktuPengambilanAktual: isSudahDiambil ? nowStr : undefined,
+    dibuatOleh: data.adminName || "Admin Toko",
+    waktuDibuat: nowStr,
+    riwayat: [],
+  };
+
+  const saved = await syncCreateTransaksiSewaToSupabase(draftTx, isSudahDiambil ? total : 0);
+  await Promise.all([ensureSewaHydrated(true), ensureBarangHydrated(true)]);
+  return getTransaksiByIdOrKode(saved.id) || saved;
+}
+
+export async function handoverTransaksiSewaAsync(
+  tx: TransaksiSewaRecord,
+  pelunasanNominal: number
+): Promise<TransaksiSewaRecord> {
+  if (!isSupabaseConfigured()) {
+    saveOrUpdateTransaksiSewa(tx);
+    return tx;
+  }
+  await syncHandoverTransaksiSewaToSupabase(tx, pelunasanNominal);
+  await Promise.all([
+    ensureSewaHydrated(true),
+    ensureBookingHydrated(true),
+    ensureBarangHydrated(true),
+  ]);
+  return getTransaksiByIdOrKode(tx.id) || tx;
+}
+
 function formatShortDate(dateStr: string): string {
   if (!dateStr) return "-";
   const months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];

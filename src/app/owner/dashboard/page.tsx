@@ -1,7 +1,34 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
+import { formatRupiah } from "@/lib/format";
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
+import {
+  buildLaporanKeuangan,
+  formatPeriodeLabel,
+  formatTanggalSingkat,
+  getDefaultLaporanBulan,
+  getDefaultLaporanTanggal,
+  getTodayIso,
+  getKeuanganSourcesServerSnapshot,
+  getKeuanganSourcesSnapshot,
+  subscribeKeuanganSources,
+} from "@/features/laporan/keuanganEngine";
+import { buildLaporanPenyewaan } from "@/features/laporan/penyewaanEngine";
+import { buildLaporanPenjualan } from "@/features/laporan/penjualanEngine";
+import {
+  buildLaporanStok,
+  getStokSourcesServerSnapshot,
+  getStokSourcesSnapshot,
+  subscribeStokSources,
+} from "@/features/laporan/stokEngine";
+import {
+  buildLaporanPelanggan,
+  getPelangganLaporanSourcesServerSnapshot,
+  getPelangganLaporanSourcesSnapshot,
+  subscribePelangganLaporanSources,
+} from "@/features/laporan/pelangganEngine";
 import "./owner-dashboard.css";
 
 interface TransactionItem {
@@ -14,9 +41,71 @@ interface TransactionItem {
   price: string;
   priceNum: number;
   status: string;
+  kasir: string;
+}
+
+function getAnchorBaseDate(): Date {
+  if (isSupabaseConfigured()) {
+    const [y, m, d] = getTodayIso().split("-").map(Number);
+    return new Date(y, (m || 1) - 1, d || 1);
+  }
+  return new Date(2026, 10, 2); // 2 Nov 2026 (mode offline/demo)
+}
+
+const DEFAULT_BASE_DATE = getAnchorBaseDate();
+
+function toIsoDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function getPreviousMonths(anchorMonthIso: string, count: number): string[] {
+  const [yStr, mStr] = anchorMonthIso.split("-");
+  let year = Number(yStr) || 2026;
+  let month = (Number(mStr) || 11) - 1;
+  const list: string[] = [];
+  for (let i = 0; i < count; i++) {
+    list.push(`${year}-${String(month + 1).padStart(2, "0")}`);
+    month -= 1;
+    if (month < 0) {
+      month = 11;
+      year -= 1;
+    }
+  }
+  return list;
+}
+
+function parseHourFromTimeText(raw?: string): number {
+  if (!raw) return 10;
+  const match = raw.match(/(\d{1,2})[:.](\d{2})/);
+  if (match) {
+    const h = Number(match[1]);
+    if (!Number.isNaN(h) && h >= 8 && h <= 21) return h;
+    if (!Number.isNaN(h) && h < 8) return 8;
+    if (!Number.isNaN(h) && h > 21) return 21;
+  }
+  return 10;
 }
 
 export default function OwnerDashboardPage() {
+  const kSources = useSyncExternalStore(
+    subscribeKeuanganSources,
+    getKeuanganSourcesSnapshot,
+    getKeuanganSourcesServerSnapshot
+  );
+  const sSources = useSyncExternalStore(
+    subscribeStokSources,
+    getStokSourcesSnapshot,
+    getStokSourcesServerSnapshot
+  );
+  const pSources = useSyncExternalStore(
+    subscribePelangganLaporanSources,
+    getPelangganLaporanSourcesSnapshot,
+    getPelangganLaporanSourcesServerSnapshot
+  );
+
   // ─── Toasts ───
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -30,57 +119,12 @@ export default function OwnerDashboardPage() {
   // ─── Period Switcher ───
   const [selectedPeriod, setSelectedPeriod] = useState<"harian" | "bulan" | "3bulan" | "tahun">("harian");
 
-  // Dynamic KPI Data based on period
-  const kpiData = {
-    harian: {
-      pendapatan: "Rp 816.000",
-      pendapatanSub: "Pembayaran yang masuk pada hari ini",
-      pengeluaran: "Rp 180.000",
-      pengeluaranSub: "Biaya operasional hari ini",
-      transaksi: "3 / 2",
-      transaksiSub: "5 transaksi",
-      booking: "11 · 14",
-      bookingSub: "11 Selesai · 2 Batal terpisah",
-    },
-    bulan: {
-      pendapatan: "Rp 19.180.000",
-      pendapatanSub: "Akumulasi pembayaran bulan November",
-      pengeluaran: "Rp 4.860.000",
-      pengeluaranSub: "Total operasional bulan ini",
-      transaksi: "96 / 38",
-      transaksiSub: "134 transaksi",
-      booking: "28 · 45",
-      bookingSub: "Target tercapai 92%",
-    },
-    "3bulan": {
-      pendapatan: "Rp 58.450.000",
-      pendapatanSub: "September – November 2026",
-      pengeluaran: "Rp 14.200.000",
-      pengeluaranSub: "Total biaya 3 bulan terakhir",
-      transaksi: "280 / 115",
-      transaksiSub: "395 transaksi",
-      booking: "82 · 90",
-      bookingSub: "Pertumbuhan +18% QoQ",
-    },
-    tahun: {
-      pendapatan: "Rp 215.800.000",
-      pendapatanSub: "Total tahun buku 2026",
-      pengeluaran: "Rp 52.300.000",
-      pengeluaranSub: "Total pengeluaran tahun berjalan",
-      transaksi: "1.120 / 450",
-      transaksiSub: "1.570 transaksi",
-      booking: "310 · 340",
-      bookingSub: "Laba bersih estimasi 75.7%",
-    },
-  };
-
   // ─── Date Navigator State ───
   const [dayOffset, setDayOffset] = useState<number>(0);
-  const baseDate = new Date(2026, 10, 21); // 21 Nov 2026
 
-  const getCurrentDisplayDate = () => {
-    const d = new Date(baseDate);
-    d.setDate(baseDate.getDate() + dayOffset);
+  const currentDisplay = useMemo(() => {
+    const d = new Date(DEFAULT_BASE_DATE);
+    d.setDate(DEFAULT_BASE_DATE.getDate() + dayOffset);
     const dayNames = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
     const monthNames = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
     const mm = String(d.getMonth() + 1).padStart(2, "0");
@@ -88,103 +132,309 @@ export default function OwnerDashboardPage() {
     const yyyy = d.getFullYear();
 
     return {
+      iso: toIsoDate(d),
+      monthIso: `${yyyy}-${mm}`,
+      yearStr: String(yyyy),
       formatted: `${mm}/${dd}/${yyyy}`,
       label: `${dayNames[d.getDay()]}, ${d.getDate()} ${monthNames[d.getMonth()]} ${yyyy}${dayOffset === 0 ? " (hari ini)" : ""}`,
     };
-  };
-
-  const currentDisplay = getCurrentDisplayDate();
+  }, [dayOffset]);
 
   // ─── Modals State ───
   const [activeModal, setActiveModal] = useState<
     "laporan" | "transaksi-detail" | "kondisi-barang" | "aktivitas-semua" | null
   >(null);
   const [selectedTransaction, setSelectedTransaction] = useState<TransactionItem | null>(null);
+  const [selectedKondisiKey, setSelectedKondisiKey] = useState<"disewa" | "persiapan" | "rusak">("disewa");
   const [selectedKondisiTitle, setSelectedKondisiTitle] = useState<string>("");
 
   // ─── Hourly Chart Interactive Filter ───
   const [selectedHour, setSelectedHour] = useState<number | null>(null);
 
-  // Hourly bars data
-  const hourlyData = [
-    { hour: 8, height: "20%", amount: "Rp 35.000" },
-    { hour: 9, height: "45%", amount: "Rp 112.000" },
-    { hour: 10, height: "85%", amount: "Rp 150.000" },
-    { hour: 11, height: "42%", amount: "Rp 180.000" },
-    { hour: 12, height: "38%", amount: "Rp 65.000" },
-    { hour: 13, height: "48%", amount: "Rp 95.000" },
-    { hour: 14, height: "65%", amount: "Rp 115.000" },
-    { hour: 15, height: "58%", amount: "Rp 340.000" },
-    { hour: 16, height: "72%", amount: "Rp 130.000" },
-    { hour: 17, height: "55%", amount: "Rp 80.000" },
-    { hour: 18, height: "50%", amount: "Rp 95.000" },
-    { hour: 19, height: "30%", amount: "Rp 50.000" },
-    { hour: 20, height: "25%", amount: "Rp 45.000" },
-    { hour: 21, height: "22%", amount: "Rp 40.000" },
-  ];
+  // ─── Live Aggregations Across Stores ───
+  const liveData = useMemo(() => {
+    const activeDate = currentDisplay.iso || getDefaultLaporanTanggal();
+    const activeMonth = currentDisplay.monthIso || getDefaultLaporanBulan();
 
-  // ─── Transactions Data ───
-  const transactions: TransactionItem[] = [
-    {
-      id: "1",
-      code: "TJ-0141",
-      customer: "Andi Nugraha",
-      items: "Gas Kaleng 230 g × 4",
-      time: "09.07",
-      hour: 9,
-      price: "Rp 112.000",
-      priceNum: 112000,
-      status: "Lunas (QRIS)",
-    },
-    {
-      id: "2",
-      code: "TS-0464",
-      customer: "Maya Sari",
-      items: "Carrier 60L × 2 · 3 hari",
-      time: "11.20",
-      hour: 11,
-      price: "Rp 180.000",
-      priceNum: 180000,
-      status: "Lunas (Tunai)",
-    },
-    {
-      id: "3",
-      code: "TJ-0143",
-      customer: "Dimas Anggara",
-      items: "Headlamp LED × 1",
-      time: "13.33",
-      hour: 13,
-      price: "Rp 95.000",
-      priceNum: 95000,
-      status: "Lunas (Debit)",
-    },
-    {
-      id: "4",
-      code: "TS-0466",
-      customer: "Sinta Maharani",
-      items: "Paket Pendakian 2 Orang · 2 hari",
-      time: "15.45",
-      hour: 15,
-      price: "Rp 340.000",
-      priceNum: 340000,
-      status: "Lunas (Transfer BCA)",
-    },
-    {
-      id: "5",
-      code: "TS-0467",
-      customer: "Budi Hartono",
-      items: "Sleeping Bag × 2 · 2 hari",
-      time: "17.59",
-      hour: 17,
-      price: "Rp 80.000",
-      priceNum: 80000,
-      status: "Lunas (QRIS)",
-    },
-  ];
+    const keuanganBulan = buildLaporanKeuangan(kSources, {
+      mode: "bulanan",
+      tanggal: activeDate,
+      bulan: activeMonth,
+    });
+    const keuanganHarian = buildLaporanKeuangan(kSources, {
+      mode: "harian",
+      tanggal: activeDate,
+      bulan: activeMonth,
+    });
+
+    const penyewaanBulan = buildLaporanPenyewaan(
+      kSources,
+      { mode: "bulanan", tanggal: activeDate, bulan: activeMonth },
+      { query: "", status: "semua" }
+    );
+    const penyewaanHarian = buildLaporanPenyewaan(
+      kSources,
+      { mode: "harian", tanggal: activeDate, bulan: activeMonth },
+      { query: "", status: "semua" }
+    );
+
+    const penjualanBulan = buildLaporanPenjualan(
+      kSources,
+      { mode: "bulanan", tanggal: activeDate, bulan: activeMonth },
+      { query: "", metode: "semua", sortBy: "jumlah" }
+    );
+    const penjualanHarian = buildLaporanPenjualan(
+      kSources,
+      { mode: "harian", tanggal: activeDate, bulan: activeMonth },
+      { query: "", metode: "semua", sortBy: "jumlah" }
+    );
+
+    // 3 bulan & tahun menggunakan window agregasi langsung dari kSources
+    const last3Months = new Set(getPreviousMonths(activeMonth, 3));
+    const sumMonths = (monthsSet: Set<string> | null, yearFilter: string | null) => {
+      let pendapatan = 0;
+      let pengeluaran = 0;
+      let sewaCount = 0;
+      let jualCount = 0;
+      const inRange = (iso: string) => {
+        if (!iso) return false;
+        if (yearFilter) return iso.slice(0, 4) === yearFilter;
+        return monthsSet ? monthsSet.has(iso.slice(0, 7)) : false;
+      };
+      kSources.sewa.forEach((tx) => {
+        const tgl = (tx.tglMulai || tx.waktuDibuat || "").slice(0, 10);
+        if (!inRange(tgl)) return;
+        sewaCount++;
+        const isLunas = tx.status === "lunas" || tx.statusPembayaran === "lunas";
+        const tagihan = Number(tx.totalTagihan) || 0;
+        const sisa = isLunas ? 0 : Math.max(0, Number(tx.sisaTagihan) || 0);
+        pendapatan += Math.max(0, tagihan - sisa);
+      });
+      kSources.jual.forEach((tx) => {
+        const tgl = (tx.waktu || "").slice(0, 10);
+        if (!inRange(tgl) || tx.status !== "selesai") return;
+        jualCount++;
+        pendapatan += Number(tx.total) || 0;
+      });
+      kSources.bookings.forEach((bk) => {
+        if (bk.status !== "dibatalkan") return;
+        const tgl = (bk.waktuPembatalan?.slice(0, 10) || bk.tanggalBooking || "").slice(0, 10);
+        if (!inRange(tgl)) return;
+        if (bk.dpStatus === "hangus" || (bk.dpNominal || 0) > 0) {
+          pendapatan += Number(bk.dpNominal) || 0;
+        }
+      });
+      kSources.pengeluaran.forEach((p) => {
+        if (!inRange((p.tanggal || "").slice(0, 10))) return;
+        pengeluaran += Number(p.nominal) || 0;
+      });
+      return { pendapatan, pengeluaran, sewaCount, jualCount };
+    };
+
+    const agg3Bulan = sumMonths(last3Months, null);
+    const aggTahun = sumMonths(null, currentDisplay.yearStr);
+
+    const bookingSelesaiCount = kSources.bookings.filter((b) => b.status === "selesai").length;
+    const bookingBatalCount = kSources.bookings.filter((b) => b.status === "dibatalkan").length;
+    const sewaBerjalanCount = kSources.sewa.filter(
+      (tx) => tx.statusPengambilan === "sudah_diambil" && tx.statusPengembalian !== "seluruhnya"
+    ).length;
+
+    const kpiData = {
+      harian: {
+        pendapatan: formatRupiah(keuanganHarian.totalPembayaranDiterima),
+        pendapatanSub: `Pembayaran diterima (${formatTanggalSingkat(activeDate)})`,
+        pengeluaran: formatRupiah(keuanganHarian.totalPengeluaran),
+        pengeluaranSub: `Biaya tercatat pada ${formatTanggalSingkat(activeDate)}`,
+        transaksi: `${penyewaanHarian.jumlahTransaksi} / ${penjualanHarian.jumlahTransaksi}`,
+        transaksiSub: `${penyewaanHarian.jumlahTransaksi + penjualanHarian.jumlahTransaksi} transaksi`,
+        booking: `${bookingSelesaiCount} · ${sewaBerjalanCount}`,
+        bookingSub: `${bookingSelesaiCount} Selesai · ${bookingBatalCount} Batal terpisah`,
+      },
+      bulan: {
+        pendapatan: formatRupiah(keuanganBulan.totalPembayaranDiterima),
+        pendapatanSub: `Akumulasi ${formatPeriodeLabel("bulanan", activeMonth)}`,
+        pengeluaran: formatRupiah(keuanganBulan.totalPengeluaran),
+        pengeluaranSub: `Dibayar ${formatRupiah(keuanganBulan.pengeluaranSudahDibayar)}`,
+        transaksi: `${penyewaanBulan.jumlahTransaksi} / ${penjualanBulan.jumlahTransaksi}`,
+        transaksiSub: `${penyewaanBulan.jumlahTransaksi + penjualanBulan.jumlahTransaksi} transaksi`,
+        booking: `${bookingSelesaiCount} · ${sewaBerjalanCount}`,
+        bookingSub: `${bookingSelesaiCount} Selesai · ${bookingBatalCount} Batal terpisah`,
+      },
+      "3bulan": {
+        pendapatan: formatRupiah(agg3Bulan.pendapatan),
+        pendapatanSub: "Akumulasi 3 bulan terakhir",
+        pengeluaran: formatRupiah(agg3Bulan.pengeluaran),
+        pengeluaranSub: "Total pengeluaran 3 bulan terakhir",
+        transaksi: `${agg3Bulan.sewaCount} / ${agg3Bulan.jualCount}`,
+        transaksiSub: `${agg3Bulan.sewaCount + agg3Bulan.jualCount} transaksi`,
+        booking: `${bookingSelesaiCount} · ${sewaBerjalanCount}`,
+        bookingSub: `${sewaBerjalanCount} sewa aktif berjalan`,
+      },
+      tahun: {
+        pendapatan: formatRupiah(aggTahun.pendapatan),
+        pendapatanSub: `Tahun buku ${currentDisplay.yearStr}`,
+        pengeluaran: formatRupiah(aggTahun.pengeluaran),
+        pengeluaranSub: `Total pengeluaran tahun ${currentDisplay.yearStr}`,
+        transaksi: `${aggTahun.sewaCount} / ${aggTahun.jualCount}`,
+        transaksiSub: `${aggTahun.sewaCount + aggTahun.jualCount} transaksi`,
+        booking: `${bookingSelesaiCount} · ${sewaBerjalanCount}`,
+        bookingSub: `Selisih bersih: ${formatRupiah(aggTahun.pendapatan - aggTahun.pengeluaran)}`,
+      },
+    };
+
+    // Transaksi & Hourly Chart dari store nyata (filter tanggal untuk harian, atau seluruh bulan terpilih)
+    const txPool: TransactionItem[] = [];
+    kSources.jual.forEach((tx) => {
+      const iso = (tx.waktu || "").slice(0, 10);
+      const matches = selectedPeriod === "harian" ? iso === activeDate : iso.slice(0, 7) === activeMonth;
+      if (!matches) return;
+      const hour = parseHourFromTimeText(tx.waktu);
+      const timeStr = tx.waktu?.split(" ")[1]?.replace(":", ".") || `${String(hour).padStart(2, "0")}.00`;
+      txPool.push({
+        id: `j-${tx.id}`,
+        code: tx.kode,
+        customer: tx.pelanggan?.nama || "Pelanggan Umum",
+        items: tx.barangRingkasan || "-",
+        time: timeStr,
+        hour,
+        price: formatRupiah(Number(tx.total) || 0),
+        priceNum: Number(tx.total) || 0,
+        status: `Lunas (${(tx.metodeBayar || "tunai").toUpperCase()})`,
+        kasir: tx.kasir || "Admin Toko",
+      });
+    });
+
+    kSources.sewa.forEach((tx) => {
+      const iso = (tx.tglMulai || tx.waktuDibuat || "").slice(0, 10);
+      const matches = selectedPeriod === "harian" ? iso === activeDate : iso.slice(0, 7) === activeMonth;
+      if (!matches) return;
+      const hour = parseHourFromTimeText(tx.waktuDibuat);
+      const timeStr = tx.waktuDibuat?.match(/\d{2}:\d{2}/)?.[0]?.replace(":", ".") || `${String(hour).padStart(2, "0")}.00`;
+      const isLunas = tx.status === "lunas" || tx.statusPembayaran === "lunas";
+      const val = Number(tx.totalTagihan) || 0;
+      txPool.push({
+        id: `s-${tx.id}`,
+        code: tx.kode,
+        customer: tx.pelanggan?.nama || "Pelanggan",
+        items: `${tx.barangDiPelanggan || "-"} · ${tx.durasiHari} hari`,
+        time: timeStr,
+        hour,
+        price: formatRupiah(val),
+        priceNum: val,
+        status: `${isLunas ? "Lunas" : "Belum lunas"} (${(tx.metodePelunasan || "tunai").toUpperCase()})`,
+        kasir: "Admin Toko",
+      });
+    });
+
+    txPool.sort((a, b) => b.code.localeCompare(a.code));
+
+    const hourSums: Record<number, number> = {};
+    for (let h = 8; h <= 21; h++) hourSums[h] = 0;
+    txPool.forEach((t) => {
+      hourSums[t.hour] = (hourSums[t.hour] || 0) + t.priceNum;
+    });
+    const maxHourAmount = Math.max(1, ...Object.values(hourSums));
+    let busiestHour = 10;
+    let busiestAmt = -1;
+    const hourlyData = Array.from({ length: 14 }, (_, i) => {
+      const hour = 8 + i;
+      const amt = hourSums[hour] || 0;
+      if (amt > busiestAmt) {
+        busiestAmt = amt;
+        busiestHour = hour;
+      }
+      const pct = amt === 0 ? 8 : Math.max(15, Math.round((amt / maxHourAmount) * 90));
+      return {
+        hour,
+        height: `${pct}%`,
+        amount: formatRupiah(amt),
+        rawAmount: amt,
+      };
+    });
+    const chartTotalAmount = txPool.reduce((acc, t) => acc + t.priceNum, 0);
+
+    // Stok & Kondisi Barang + Pelanggan + Riwayat
+    const stokReport = buildLaporanStok(
+      sSources,
+      { mode: "bulanan", tanggal: activeDate, bulan: activeMonth },
+      { query: "", kategori: "semua", status: "semua" }
+    );
+    const pelangganReport = buildLaporanPelanggan(
+      pSources,
+      { mode: "bulanan", tanggal: activeDate, bulan: activeMonth },
+      { query: "", sortBy: "transaksi" }
+    );
+
+    const dikembalikanCount = kSources.sewa.filter(
+      (tx) => tx.statusPengambilan === "sudah_diambil" && tx.statusPengembalian === "seluruhnya"
+    ).length;
+
+    const kondisiDetails = {
+      disewa: kSources.sewa
+        .filter((tx) => tx.statusPengambilan === "sudah_diambil" && tx.statusPengembalian !== "seluruhnya")
+        .slice(0, 6)
+        .map((tx) => ({
+          name: tx.barangDiPelanggan || tx.kode,
+          status: `Disewa oleh ${tx.pelanggan?.nama || "Pelanggan"} (${tx.kode})`,
+          due: `Kembali ${formatTanggalSingkat(tx.tglSelesai)}`,
+        })),
+      persiapan: stokReport.detailBarang
+        .filter((b) => b.kondisiUtama === "persiapan" || b.kondisiUtama === "dicuci")
+        .slice(0, 6)
+        .map((b) => ({
+          name: `${b.namaBarang} (${b.variasiNama})`,
+          status: b.statusRingkas,
+          due: b.kategori,
+        })),
+      rusak: stokReport.detailBarang
+        .filter((b) => b.kondisiUtama === "rusak" || b.kondisiUtama === "perawatan")
+        .slice(0, 6)
+        .map((b) => ({
+          name: `${b.namaBarang} (${b.variasiNama})`,
+          status: b.statusRingkas,
+          due: b.kategori,
+        })),
+    };
+
+    const marginPct =
+      keuanganBulan.totalPembayaranDiterima > 0
+        ? ((keuanganBulan.selisih / keuanganBulan.totalPembayaranDiterima) * 100).toFixed(1)
+        : "0.0";
+
+    const totalUnitAll = Math.max(1, stokReport.totalKeseluruhanUnitSewa);
+    const unitTerawatBaik = Math.max(0, totalUnitAll - stokReport.kondisi.rusak - stokReport.kondisi.perawatan);
+    const terawatPct = ((unitTerawatBaik / totalUnitAll) * 100).toFixed(1);
+
+    const recentActivities = sSources.riwayat.slice(0, 3);
+    const allActivities = sSources.riwayat.slice(0, 8);
+
+    return {
+      kpiData,
+      keuanganBulan,
+      penyewaanBulan,
+      penjualanBulan,
+      pelangganReport,
+      stokReport,
+      dikembalikanCount,
+      kondisiDetails,
+      txPool,
+      hourlyData,
+      busiestHour,
+      chartTotalAmount,
+      marginPct,
+      unitTerawatBaik,
+      totalUnitAll,
+      terawatPct,
+      recentActivities,
+      allActivities,
+      activeMonthLabel: formatPeriodeLabel("bulanan", activeMonth),
+    };
+  }, [kSources, sSources, pSources, currentDisplay, selectedPeriod]);
 
   const visibleTransactions = selectedHour !== null
-    ? transactions.filter((t) => Math.abs(t.hour - selectedHour) <= 1)
-    : transactions;
+    ? liveData.txPool.filter((t) => Math.abs(t.hour - selectedHour) <= 1)
+    : liveData.txPool.slice(0, 6);
 
   return (
     <div className="main-content">
@@ -204,7 +454,7 @@ export default function OwnerDashboardPage() {
           <span className="hero-badge">OWNER</span>
           <h1 className="hero-title">Dashboard</h1>
           <p className="hero-sub">
-            Ringkasan keuangan dan operasional · November 2026
+            Ringkasan keuangan dan operasional langsung · {liveData.activeMonthLabel}
           </p>
         </div>
         <div className="hero-actions">
@@ -212,7 +462,6 @@ export default function OwnerDashboardPage() {
             Lihat laporan
           </Link>
         </div>
-        {/* Mountain Contour SVG Lines Background */}
         <svg
           className="hero-ridge"
           viewBox="0 0 520 170"
@@ -243,12 +492,12 @@ export default function OwnerDashboardPage() {
       {/* ─── Toolbar: Periode & Filter Tanggal ─── */}
       <div className="toolbar-section">
         <div className="toolbar-row">
-          {/* Segmented Filter Pills */}
           <div className="tab-pill-group">
             <button
               type="button"
               onClick={() => {
                 setSelectedPeriod("harian");
+                setSelectedHour(null);
                 showToast("Beralih ke tampilan rekap Harian");
               }}
               className={`tab-pill-btn ${selectedPeriod === "harian" ? "active" : ""}`}
@@ -259,7 +508,8 @@ export default function OwnerDashboardPage() {
               type="button"
               onClick={() => {
                 setSelectedPeriod("bulan");
-                showToast("Beralih ke tampilan Bulan Ini (November 2026)");
+                setSelectedHour(null);
+                showToast(`Beralih ke tampilan ${liveData.activeMonthLabel}`);
               }}
               className={`tab-pill-btn ${selectedPeriod === "bulan" ? "active" : ""}`}
             >
@@ -269,6 +519,7 @@ export default function OwnerDashboardPage() {
               type="button"
               onClick={() => {
                 setSelectedPeriod("3bulan");
+                setSelectedHour(null);
                 showToast("Beralih ke tampilan 3 Bulan Terakhir");
               }}
               className={`tab-pill-btn ${selectedPeriod === "3bulan" ? "active" : ""}`}
@@ -279,7 +530,8 @@ export default function OwnerDashboardPage() {
               type="button"
               onClick={() => {
                 setSelectedPeriod("tahun");
-                showToast("Beralih ke tampilan Tahun Ini (2026)");
+                setSelectedHour(null);
+                showToast(`Beralih ke tampilan Tahun ${currentDisplay.yearStr}`);
               }}
               className={`tab-pill-btn ${selectedPeriod === "tahun" ? "active" : ""}`}
             >
@@ -287,7 +539,6 @@ export default function OwnerDashboardPage() {
             </button>
           </div>
 
-          {/* Date Picker Controls */}
           <div className="date-controls">
             <button
               type="button"
@@ -333,10 +584,10 @@ export default function OwnerDashboardPage() {
               className="date-today-btn"
               onClick={() => {
                 setDayOffset(0);
-                showToast("Reset ke Hari ini: Sabtu, 21 Nov 2026");
+                showToast("Reset ke tanggal acuan demo: 2 Nov 2026");
               }}
             >
-              Hari ini
+              Reset tanggal
             </button>
           </div>
         </div>
@@ -347,61 +598,57 @@ export default function OwnerDashboardPage() {
         </div>
       </div>
 
-      {/* ─── Row 1: 4 KPI Cards (Dynamic to Selected Period) ─── */}
+      {/* ─── Row 1: 4 KPI Cards (Live dari Store) ─── */}
       <section className="kpi-grid">
-        {/* Card 1: Pendapatan diterima (Dark Navy) */}
         <div
           className="kpi-card kpi-dark"
           onClick={() => setActiveModal("laporan")}
           title="Klik untuk rincian laporan pendapatan"
         >
           <span className="kpi-label">Pendapatan diterima</span>
-          <div className="kpi-value">{kpiData[selectedPeriod].pendapatan}</div>
-          <div className="kpi-desc">{kpiData[selectedPeriod].pendapatanSub}</div>
+          <div className="kpi-value">{liveData.kpiData[selectedPeriod].pendapatan}</div>
+          <div className="kpi-desc">{liveData.kpiData[selectedPeriod].pendapatanSub}</div>
         </div>
 
-        {/* Card 2: Pengeluaran tercatat */}
         <div
           className="kpi-card"
-          onClick={() => showToast(`Total pengeluaran ${selectedPeriod}: ${kpiData[selectedPeriod].pengeluaran}`)}
+          onClick={() => showToast(`Total pengeluaran (${selectedPeriod}): ${liveData.kpiData[selectedPeriod].pengeluaran}`)}
           title="Klik untuk rincian pengeluaran"
         >
           <span className="kpi-label">Pengeluaran tercatat</span>
-          <div className="kpi-value">{kpiData[selectedPeriod].pengeluaran}</div>
+          <div className="kpi-value">{liveData.kpiData[selectedPeriod].pengeluaran}</div>
           <div className="kpi-bottom-row">
-            <span className="kpi-desc">{kpiData[selectedPeriod].pengeluaranSub}</span>
+            <span className="kpi-desc">{liveData.kpiData[selectedPeriod].pengeluaranSub}</span>
             <svg className="sparkline" viewBox="0 0 80 24" fill="none">
               <path d="M2 18 C 18 10, 36 22, 54 12 S 78 8, 78 8" stroke="#7dd3fc" strokeWidth="2" strokeLinecap="round" />
             </svg>
           </div>
         </div>
 
-        {/* Card 3: Transaksi sewa / jual */}
         <div
           className="kpi-card"
-          onClick={() => showToast(`Rasio Transaksi: ${kpiData[selectedPeriod].transaksi} (${kpiData[selectedPeriod].transaksiSub})`)}
+          onClick={() => showToast(`Rasio Transaksi: ${liveData.kpiData[selectedPeriod].transaksi} (${liveData.kpiData[selectedPeriod].transaksiSub})`)}
           title="Klik untuk rasio perbandingan sewa vs jual"
         >
           <span className="kpi-label">Transaksi sewa / jual</span>
-          <div className="kpi-value">{kpiData[selectedPeriod].transaksi}</div>
+          <div className="kpi-value">{liveData.kpiData[selectedPeriod].transaksi}</div>
           <div className="kpi-bottom-row">
-            <span className="kpi-desc">{kpiData[selectedPeriod].transaksiSub}</span>
+            <span className="kpi-desc">{liveData.kpiData[selectedPeriod].transaksiSub}</span>
             <svg className="sparkline" viewBox="0 0 80 24" fill="none">
               <path d="M2 16 C 22 22, 38 12, 56 18 S 78 6, 78 6" stroke="#7dd3fc" strokeWidth="2" strokeLinecap="round" />
             </svg>
           </div>
         </div>
 
-        {/* Card 4: Booking aktif · berjalan (§B.2.4) */}
         <div
           className="kpi-card"
-          onClick={() => showToast(`Booking Aktif: 11 booking Selesai · Transaksi Berjalan: 14 transaksi (Booking Batal dipantau terpisah)`)}
+          onClick={() => showToast(`Booking Aktif: ${liveData.kpiData[selectedPeriod].bookingSub}`)}
           title="Klik untuk rincian booking & transaksi berjalan"
         >
           <span className="kpi-label">Booking aktif · berjalan</span>
-          <div className="kpi-value">{kpiData[selectedPeriod].booking}</div>
+          <div className="kpi-value">{liveData.kpiData[selectedPeriod].booking}</div>
           <div className="kpi-bottom-row">
-            <span className="kpi-desc">{kpiData[selectedPeriod].bookingSub}</span>
+            <span className="kpi-desc">{liveData.kpiData[selectedPeriod].bookingSub}</span>
             <svg className="sparkline" viewBox="0 0 80 24" fill="none">
               <path d="M2 18 C 20 12, 40 20, 60 10 S 78 14, 78 14" stroke="#7dd3fc" strokeWidth="2" strokeLinecap="round" />
             </svg>
@@ -411,7 +658,6 @@ export default function OwnerDashboardPage() {
 
       {/* ─── Row 2: Pendapatan per jam & Kondisi Barang ─── */}
       <div className="chart-grid">
-        {/* Left Card: Bar Chart Pendapatan per jam */}
         <section className="content-card">
           <div className="chart-header">
             <div>
@@ -422,7 +668,7 @@ export default function OwnerDashboardPage() {
               <p className="card-subtitle">
                 {selectedHour !== null
                   ? `Menyorot transaksi jam ${selectedHour < 10 ? `0${selectedHour}` : selectedHour}.00 WIB (klik lagi untuk reset)`
-                  : "Jam operasional 08.00 – 21.00 WIB, dalam ribu rupiah (klik batang untuk filter transaksi)"}
+                  : "Jam operasional 08.00 – 21.00 WIB dari transaksi tercatat (klik batang untuk filter)"}
               </p>
             </div>
             <div className="chart-legend">
@@ -434,7 +680,7 @@ export default function OwnerDashboardPage() {
           </div>
 
           <div className="hourly-bars-container">
-            {hourlyData.map((b) => (
+            {liveData.hourlyData.map((b) => (
               <div
                 key={b.hour}
                 className={`bar-group ${selectedHour === b.hour ? "active-hour" : ""}`}
@@ -457,14 +703,13 @@ export default function OwnerDashboardPage() {
 
           <div className="chart-footer-row">
             <span>
-              Jam tersibuk: <strong>10.00</strong>
+              Jam tersibuk: <strong>{String(liveData.busiestHour).padStart(2, "0")}.00</strong>
               {selectedHour !== null && ` · Jam dipilih: ${selectedHour}.00`}
             </span>
-            <span>Total hari ini: <strong>Rp 816.000</strong></span>
+            <span>Total tercatat: <strong>{formatRupiah(liveData.chartTotalAmount)}</strong></span>
           </div>
         </section>
 
-        {/* Right Card: Kondisi Barang */}
         <section className="content-card">
           <div className="kondisi-header">
             <h2 className="card-title">
@@ -477,7 +722,8 @@ export default function OwnerDashboardPage() {
             <div
               className="kondisi-row"
               onClick={() => {
-                setSelectedKondisiTitle("Unit Sedang Disewa (38 Unit)");
+                setSelectedKondisiKey("disewa");
+                setSelectedKondisiTitle(`Unit Sedang Disewa (${liveData.stokReport.kondisi.disewa} Unit)`);
                 setActiveModal("kondisi-barang");
               }}
               title="Klik untuk melihat unit yang sedang disewa"
@@ -486,7 +732,7 @@ export default function OwnerDashboardPage() {
                 <span className="badge-dot" />
                 Disewa
               </span>
-              <span className="kondisi-val">38 unit</span>
+              <span className="kondisi-val">{liveData.stokReport.kondisi.disewa} unit</span>
             </div>
 
             <Link
@@ -497,174 +743,157 @@ export default function OwnerDashboardPage() {
             >
               <span className="pill-badge pill-green">
                 <span className="badge-dot" />
-                Dikembalikan hari ini
+                Sudah dikembalikan
               </span>
-              <span className="kondisi-val">2 transaksi</span>
+              <span className="kondisi-val">{liveData.dikembalikanCount} transaksi</span>
             </Link>
 
             <div
               className="kondisi-row"
               onClick={() => {
-                setSelectedKondisiTitle("Unit dalam Tahap Persiapan (6 Unit)");
+                setSelectedKondisiKey("persiapan");
+                setSelectedKondisiTitle(
+                  `Unit Persiapan & Dicuci (${liveData.stokReport.kondisi.persiapan + liveData.stokReport.kondisi.dicuci} Unit)`
+                );
                 setActiveModal("kondisi-barang");
               }}
-              title="Klik untuk melihat unit dalam persiapan sewa"
+              title="Klik untuk melihat unit dalam persiapan/cuci"
             >
               <span className="pill-badge pill-amber">
                 <span className="badge-dot" />
-                Persiapan
+                Persiapan / cuci
               </span>
-              <span className="kondisi-val">6 unit</span>
+              <span className="kondisi-val">
+                {liveData.stokReport.kondisi.persiapan + liveData.stokReport.kondisi.dicuci} unit
+              </span>
             </div>
 
             <div
               className="kondisi-row"
               onClick={() => {
-                setSelectedKondisiTitle("Unit Rusak / Klaim Penggantian (4 Unit)");
+                setSelectedKondisiKey("rusak");
+                setSelectedKondisiTitle(
+                  `Unit Rusak & Perawatan (${liveData.stokReport.kondisi.rusak + liveData.stokReport.kondisi.perawatan} Unit)`
+                );
                 setActiveModal("kondisi-barang");
               }}
-              title="Klik untuk melihat rincian unit rusak"
+              title="Klik untuk melihat rincian unit rusak & perawatan"
             >
               <span className="pill-badge pill-red">
                 <span className="badge-dot" />
-                Rusak
+                Rusak / rawat
               </span>
-              <span className="kondisi-val">4 unit</span>
+              <span className="kondisi-val">
+                {liveData.stokReport.kondisi.rusak + liveData.stokReport.kondisi.perawatan} unit
+              </span>
             </div>
           </div>
         </section>
       </div>
 
-      {/* ─── Row 3: Transaksi pada tanggal ini (Full Width) ─── */}
+      {/* ─── Row 3: Transaksi pada periode terpilih ─── */}
       <section className="content-card">
         <div className="trans-header">
           <h2 className="card-title">
             <span className="card-dot" />
-            Transaksi pada tanggal ini
+            Transaksi {selectedPeriod === "harian" ? "pada tanggal ini" : `pada ${liveData.activeMonthLabel}`}
           </h2>
           <p className="card-subtitle">
             {selectedHour !== null
               ? `Menampilkan transaksi sekitar jam ${selectedHour}.00 WIB (${visibleTransactions.length} transaksi)`
-              : "5 transaksi tercatat · menampilkan 5 terbaru (klik baris untuk rincian nota)"}
+              : `${liveData.txPool.length} transaksi tercatat (klik baris untuk rincian nota)`}
           </p>
         </div>
         <div className="trans-list">
-          {visibleTransactions.map((tx) => (
-            <div
-              key={tx.id}
-              className="trans-item-row"
-              onClick={() => {
-                setSelectedTransaction(tx);
-                setActiveModal("transaksi-detail");
-              }}
-              title="Klik untuk melihat struk / rincian transaksi"
-            >
+          {visibleTransactions.length === 0 ? (
+            <div className="trans-item-row">
               <div className="trans-item-left">
-                <div className="trans-item-title">
-                  {tx.code} · {tx.customer}
-                </div>
-                <div className="trans-item-sub">
-                  {tx.items} · {tx.time}
-                </div>
+                <div className="trans-item-title">Tidak ada transaksi pada periode / jam ini</div>
+                <div className="trans-item-sub">Ubah filter tanggal, jam, atau periode di atas</div>
               </div>
-              <div className="trans-item-price">{tx.price}</div>
             </div>
-          ))}
+          ) : (
+            visibleTransactions.map((tx) => (
+              <div
+                key={tx.id}
+                className="trans-item-row"
+                onClick={() => {
+                  setSelectedTransaction(tx);
+                  setActiveModal("transaksi-detail");
+                }}
+                title="Klik untuk melihat struk / rincian transaksi"
+              >
+                <div className="trans-item-left">
+                  <div className="trans-item-title">
+                    {tx.code} · {tx.customer}
+                  </div>
+                  <div className="trans-item-sub">
+                    {tx.items} · {tx.time} WIB
+                  </div>
+                </div>
+                <div className="trans-item-price">{tx.price}</div>
+              </div>
+            ))
+          )}
         </div>
       </section>
 
-      {/* ─── Row 4: 3 Insight Cards (Paling sering disewa, Produk terlaris, Pelanggan teraktif) ─── */}
+      {/* ─── Row 4: 3 Insight Cards (Live dari Engine Laporan) ─── */}
       <section className="three-col-grid">
-        {/* Card 1: Paling sering disewa */}
         <div className="content-card">
           <h2 className="card-title card-title-mb">
             <span className="card-dot" />
             Paling sering disewa
           </h2>
           <div className="ranking-list">
-            <div
-              className="ranking-row"
-              onClick={() => showToast("Tenda Dome 4P: Okupansi sewa 88% di bulan November")}
-            >
-              <span className="ranking-name">Tenda Dome 4P</span>
-              <span className="ranking-metric">2×</span>
-            </div>
-            <div
-              className="ranking-row"
-              onClick={() => showToast("Carrier 60L: 8 unit aktif disewa")}
-            >
-              <span className="ranking-name">Carrier 60L</span>
-              <span className="ranking-metric">1×</span>
-            </div>
-            <div
-              className="ranking-row"
-              onClick={() => showToast("Sleeping Bag: Permintaan tertinggi akhir pekan")}
-            >
-              <span className="ranking-name">Sleeping Bag</span>
-              <span className="ranking-metric">1×</span>
-            </div>
+            {liveData.penyewaanBulan.frekuensiBarang.slice(0, 3).map((item) => (
+              <div
+                key={item.nama}
+                className="ranking-row"
+                onClick={() => showToast(`${item.nama}: ${item.kaliDisewa}× disewa (${formatRupiah(item.pendapatan)})`)}
+              >
+                <span className="ranking-name">{item.nama}</span>
+                <span className="ranking-metric">{item.kaliDisewa}×</span>
+              </div>
+            ))}
           </div>
         </div>
 
-        {/* Card 2: Produk terlaris */}
         <div className="content-card">
           <h2 className="card-title card-title-mb">
             <span className="card-dot" />
             Produk terlaris
           </h2>
           <div className="ranking-list">
-            <div
-              className="ranking-row"
-              onClick={() => showToast("Gas Kaleng 230g: Terjual 52 pcs bulan ini")}
-            >
-              <span className="ranking-name">Gas Kaleng 230 g</span>
-              <span className="ranking-metric">2 pcs</span>
-            </div>
-            <div
-              className="ranking-row"
-              onClick={() => showToast("Headlamp LED: Produk aksesoris terlaris")}
-            >
-              <span className="ranking-name">Headlamp</span>
-              <span className="ranking-metric">4 pcs</span>
-            </div>
-            <div
-              className="ranking-row"
-              onClick={() => showToast("Raincoat: Laris di musim hujan")}
-            >
-              <span className="ranking-name">Raincoat</span>
-              <span className="ranking-metric">2 pcs</span>
-            </div>
+            {liveData.penjualanBulan.produkTerjual.slice(0, 3).map((item) => (
+              <div
+                key={item.kode}
+                className="ranking-row"
+                onClick={() => showToast(`${item.nama}: Terjual ${item.jumlah} pcs (${formatRupiah(item.nilaiPenjualan)})`)}
+              >
+                <span className="ranking-name">{item.nama}</span>
+                <span className="ranking-metric">{item.jumlah} pcs</span>
+              </div>
+            ))}
           </div>
         </div>
 
-        {/* Card 3: Pelanggan teraktif */}
         <div className="content-card">
           <h2 className="card-title card-title-mb">
             <span className="card-dot" />
             Pelanggan teraktif
           </h2>
           <div className="ranking-list">
-            <div
-              className="ranking-row"
-              onClick={() => showToast("Rizky Ananda: Pelanggan loyal tier Gold (11 total transaksi)")}
-            >
-              <span className="ranking-name">Rizky Ananda</span>
-              <span className="ranking-metric">2 trx</span>
-            </div>
-            <div
-              className="ranking-row"
-              onClick={() => showToast("Andi Nugraha: 7 total transaksi tahun 2026")}
-            >
-              <span className="ranking-name">Andi Nugraha</span>
-              <span className="ranking-metric">1 trx</span>
-            </div>
-            <div
-              className="ranking-row"
-              onClick={() => showToast("Maya Sari: 5 total transaksi sewa")}
-            >
-              <span className="ranking-name">Maya Sari</span>
-              <span className="ranking-metric">2 trx</span>
-            </div>
+            {liveData.pelangganReport.barisPelanggan.slice(0, 3).map((plg) => (
+              <div
+                key={plg.key}
+                className="ranking-row"
+                onClick={() => showToast(`${plg.nama}: ${plg.totalTransaksi} transaksi (${formatRupiah(plg.totalNilai)})`)}
+              >
+                <span className="ranking-name">{plg.nama}</span>
+                <span className="ranking-metric">{plg.totalTransaksi} trx</span>
+              </div>
+            ))}
           </div>
         </div>
       </section>
@@ -681,47 +910,29 @@ export default function OwnerDashboardPage() {
           </Link>
         </div>
         <div className="list-group">
-          {/* Activity 1 */}
-          <div
-            className="activity-row"
-            onClick={() => showToast("Aktivitas: Admin Toko mencatat penjualan TJ-0127 (2 Nov, 09.14)")}
-          >
-            <div className="avatar-circle av-green">AD</div>
-            <div className="activity-info">
-              <span className="activity-title">
-                <strong>Admin Toko</strong> mencatat transaksi penjualan TJ-0127
-              </span>
-              <span className="activity-time">2 Nov, 09.14</span>
-            </div>
-          </div>
-
-          {/* Activity 2 */}
-          <div
-            className="activity-row"
-            onClick={() => showToast("Aktivitas: Pemilik Toko membatalkan booking BK-0239 (1 Nov, 16.20)")}
-          >
-            <div className="avatar-circle av-amber">OW</div>
-            <div className="activity-info">
-              <span className="activity-title">
-                <strong>Pemilik Toko</strong> membatalkan booking BK-0239
-              </span>
-              <span className="activity-time">1 Nov, 16.20 · DP hangus Rp 60.000</span>
-            </div>
-          </div>
-
-          {/* Activity 3 */}
-          <div
-            className="activity-row"
-            onClick={() => showToast("Aktivitas: Admin Toko mengubah kondisi unit SPT003 menjadi Dicuci")}
-          >
-            <div className="avatar-circle av-cyan">AD</div>
-            <div className="activity-info">
-              <span className="activity-title">
-                <strong>Admin Toko</strong> mengubah kondisi unit SPT003 menjadi Dicuci
-              </span>
-              <span className="activity-time">1 Nov, 13.02</span>
-            </div>
-          </div>
+          {liveData.recentActivities.map((act) => {
+            const isOwner = act.penggunaPeran === "owner";
+            return (
+              <div
+                key={act.id}
+                className="activity-row"
+                onClick={() => showToast(`Aktivitas: ${act.penggunaNama} — ${act.keterangan} (${act.waktuDisplay})`)}
+              >
+                <div className={`avatar-circle ${isOwner ? "av-amber" : "av-green"}`}>
+                  {isOwner ? "OW" : "AD"}
+                </div>
+                <div className="activity-info">
+                  <span className="activity-title">
+                    <strong>{act.penggunaNama}</strong> {act.keterangan}
+                  </span>
+                  <span className="activity-time">
+                    {act.waktuDisplay}
+                    {act.dataTerkaitKode ? ` · ${act.dataTerkaitKode}` : ""}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 
@@ -730,7 +941,7 @@ export default function OwnerDashboardPage() {
         <div className="modal-overlay" onClick={() => setActiveModal(null)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3>Ringkasan Laporan Keuangan &amp; Operasional</h3>
+              <h3>Ringkasan Laporan Keuangan ({liveData.activeMonthLabel})</h3>
               <button
                 type="button"
                 className="modal-close-btn"
@@ -742,52 +953,57 @@ export default function OwnerDashboardPage() {
             <div className="modal-body">
               <div className="owner-modal-stat-grid">
                 <div>
-                  <div style={{ fontSize: "12px", color: "#64748b" }}>TOTAL PENDAPATAN (NOV)</div>
+                  <div style={{ fontSize: "12px", color: "#64748b" }}>PEMBAYARAN DITERIMA</div>
                   <div style={{ fontSize: "20px", fontWeight: 800, color: "#0ea5e9" }}>
-                    Rp 19.180.000
+                    {formatRupiah(liveData.keuanganBulan.totalPembayaranDiterima)}
                   </div>
                 </div>
                 <div>
                   <div style={{ fontSize: "12px", color: "#64748b" }}>TOTAL PENGELUARAN</div>
                   <div style={{ fontSize: "20px", fontWeight: 800, color: "#ef4444" }}>
-                    Rp 4.860.000
+                    {formatRupiah(liveData.keuanganBulan.totalPengeluaran)}
                   </div>
                 </div>
                 <div className="owner-modal-stat-span2">
-                  <div style={{ fontSize: "12px", color: "#64748b" }}>LABA BERSIH BERJALAN</div>
+                  <div style={{ fontSize: "12px", color: "#64748b" }}>SELISIH BERSIH</div>
                   <div style={{ fontSize: "22px", fontWeight: 800, color: "#16a34a" }}>
-                    Rp 14.320.000 (Margin 74.6%)
+                    {formatRupiah(liveData.keuanganBulan.selisih)} (Margin {liveData.marginPct}%)
                   </div>
                 </div>
               </div>
 
               <div style={{ fontSize: "13px", color: "#334155", lineHeight: "1.6" }}>
-                <div>✓ <strong>Rasio Sewa vs Penjualan:</strong> 71.6% Sewa Alat / 28.4% Retail Perlengkapan</div>
-                <div>✓ <strong>Tingkat Keterlambatan:</strong> 1.5% (Terkendali)</div>
-                <div>✓ <strong>Total Unit Terawat Baik:</strong> 180 / 202 Unit (89.1%)</div>
+                <div>
+                  ✓ <strong>Tagihan Sewa vs Jual:</strong>{" "}
+                  {formatRupiah(liveData.keuanganBulan.tagihanSewa)} Sewa /{" "}
+                  {formatRupiah(liveData.keuanganBulan.tagihanJual)} Penjualan
+                </div>
+                <div>
+                  ✓ <strong>Belum Diterima:</strong> {formatRupiah(liveData.keuanganBulan.belumDiterima)} (
+                  {liveData.keuanganBulan.jumlahBelumLunas} transaksi)
+                </div>
+                <div>
+                  ✓ <strong>Total Unit Terawat Baik:</strong> {liveData.unitTerawatBaik} / {liveData.totalUnitAll} Unit (
+                  {liveData.terawatPct}%)
+                </div>
               </div>
             </div>
             <div className="modal-footer">
               <button
                 type="button"
                 className="btn-secondary"
-                onClick={() => {
-                  showToast("Laporan Excel/CSV diekspor!");
-                  setActiveModal(null);
-                }}
+                onClick={() => setActiveModal(null)}
               >
-                Unduh Rekap Excel
+                Tutup
               </button>
-              <button
-                type="button"
+              <Link
+                href="/owner/laporan/keuangan"
                 className="btn-primary"
-                onClick={() => {
-                  showToast("Laporan PDF berhasil di-download!");
-                  setActiveModal(null);
-                }}
+                style={{ textDecoration: "none" }}
+                onClick={() => setActiveModal(null)}
               >
-                Unduh PDF Laporan
-              </button>
+                Buka Laporan Lengkap
+              </Link>
             </div>
           </div>
         </div>
@@ -825,7 +1041,7 @@ export default function OwnerDashboardPage() {
                   </div>
                 </div>
                 <div style={{ textAlign: "right" }}>
-                  <div style={{ fontSize: "11.5px", color: "#0369a1", fontWeight: 600 }}>TOTAL BAYAR</div>
+                  <div style={{ fontSize: "11.5px", color: "#0369a1", fontWeight: 600 }}>TOTAL TAGIHAN</div>
                   <div style={{ fontWeight: 800, fontSize: "18px", color: "#0284c7" }}>
                     {selectedTransaction.price}
                   </div>
@@ -834,9 +1050,9 @@ export default function OwnerDashboardPage() {
 
               <div style={{ fontSize: "13px", lineHeight: "1.7", color: "#334155" }}>
                 <div><strong>Rincian Item:</strong> {selectedTransaction.items}</div>
-                <div><strong>Waktu Transaksi:</strong> {currentDisplay.label}, pukul {selectedTransaction.time} WIB</div>
-                <div><strong>Metode Pembayaran:</strong> {selectedTransaction.status}</div>
-                <div><strong>Kasir Penanggung Jawab:</strong> Admin Toko (Shift Pagi)</div>
+                <div><strong>Waktu Transaksi:</strong> pukul {selectedTransaction.time} WIB</div>
+                <div><strong>Status Pembayaran:</strong> {selectedTransaction.status}</div>
+                <div><strong>Kasir Penanggung Jawab:</strong> {selectedTransaction.kasir}</div>
               </div>
             </div>
             <div className="modal-footer">
@@ -847,16 +1063,14 @@ export default function OwnerDashboardPage() {
               >
                 Tutup
               </button>
-              <button
-                type="button"
+              <Link
+                href={selectedTransaction.code.startsWith("TJ") ? "/owner/transaksi/jual" : "/owner/transaksi/sewa"}
                 className="btn-primary"
-                onClick={() => {
-                  showToast(`Salinan nota ${selectedTransaction.code} siap dicetak!`);
-                  setActiveModal(null);
-                }}
+                style={{ textDecoration: "none" }}
+                onClick={() => setActiveModal(null)}
               >
-                Cetak Salinan Nota
-              </button>
+                Lihat di Monitoring Transaksi
+              </Link>
             </div>
           </div>
         </div>
@@ -878,32 +1092,34 @@ export default function OwnerDashboardPage() {
             </div>
             <div className="modal-body">
               <p style={{ fontSize: "13px", color: "#64748b", margin: 0 }}>
-                Daftar unit fisik toko yang tercatat dalam status ini:
+                Daftar item/transaksi yang tercatat dalam kondisi ini:
               </p>
               <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                {[
-                  { name: "Tenda Dome 4P Consina (SPT001)", status: "Disewa oleh Andi N.", due: "Kembali 21.00 WIB" },
-                  { name: "Carrier 60L Eiger (CR004)", status: "Disewa oleh Maya S.", due: "Kembali 24 Nov" },
-                  { name: "Kompor Portable Kovar (KP012)", status: "Perlu pengecekan regulator", due: "Di bengkel toko" },
-                ].map((item, idx) => (
-                  <div
-                    key={idx}
-                    style={{
-                      padding: "12px",
-                      background: "#f8fafc",
-                      border: "1px solid #e2e8f0",
-                      borderRadius: "8px",
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: "13px", color: "#0f172a" }}>{item.name}</div>
-                      <div style={{ fontSize: "12px", color: "#64748b" }}>{item.status} · {item.due}</div>
-                    </div>
+                {liveData.kondisiDetails[selectedKondisiKey].length === 0 ? (
+                  <div style={{ padding: "12px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "8px", fontSize: "13px", color: "#64748b" }}>
+                    Tidak ada item dalam kondisi ini saat ini.
                   </div>
-                ))}
+                ) : (
+                  liveData.kondisiDetails[selectedKondisiKey].map((item, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        padding: "12px",
+                        background: "#f8fafc",
+                        border: "1px solid #e2e8f0",
+                        borderRadius: "8px",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: "13px", color: "#0f172a" }}>{item.name}</div>
+                        <div style={{ fontSize: "12px", color: "#64748b" }}>{item.status} · {item.due}</div>
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
             <div className="modal-footer">
@@ -935,34 +1151,33 @@ export default function OwnerDashboardPage() {
             </div>
             <div className="modal-body">
               <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                {[
-                  { user: "Admin Toko", role: "Kasir", desc: "Mencatat transaksi penjualan TJ-0127", time: "2 Nov, 09.14", av: "AD", avClass: "av-green" },
-                  { user: "Pemilik Toko", role: "Owner", desc: "Membatalkan booking BK-0239 (DP hangus Rp 60.000)", time: "1 Nov, 16.20", av: "OW", avClass: "av-amber" },
-                  { user: "Admin Toko", role: "Kasir", desc: "Mengubah kondisi unit SPT003 menjadi Dicuci", time: "1 Nov, 13.02", av: "AD", avClass: "av-cyan" },
-                  { user: "Admin Toko", role: "Kasir", desc: "Konfirmasi pembayaran DP booking BK-0238 (Rp 75.000)", time: "1 Nov, 10.45", av: "AD", avClass: "av-green" },
-                  { user: "Pemilik Toko", role: "Owner", desc: "Menyetujui pengeluaran listrik toko Rp 510.000", time: "30 Okt, 18.00", av: "OW", avClass: "av-amber" },
-                ].map((act, idx) => (
-                  <div
-                    key={idx}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "12px",
-                      padding: "10px",
-                      background: "#f8fafc",
-                      border: "1px solid #e2e8f0",
-                      borderRadius: "8px",
-                    }}
-                  >
-                    <div className={`avatar-circle ${act.avClass}`}>{act.av}</div>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: "13px", color: "#0f172a" }}>
-                        <strong>{act.user}</strong> ({act.role}): {act.desc}
+                {liveData.allActivities.map((act) => {
+                  const isOwner = act.penggunaPeran === "owner";
+                  return (
+                    <div
+                      key={act.id}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "12px",
+                        padding: "10px",
+                        background: "#f8fafc",
+                        border: "1px solid #e2e8f0",
+                        borderRadius: "8px",
+                      }}
+                    >
+                      <div className={`avatar-circle ${isOwner ? "av-amber" : "av-green"}`}>
+                        {isOwner ? "OW" : "AD"}
                       </div>
-                      <div style={{ fontSize: "11.5px", color: "#64748b" }}>{act.time}</div>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontSize: "13px", color: "#0f172a" }}>
+                          <strong>{act.penggunaNama}</strong>: {act.keterangan}
+                        </div>
+                        <div style={{ fontSize: "11.5px", color: "#64748b" }}>{act.waktuDisplay}</div>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
             <div className="modal-footer">

@@ -1,11 +1,17 @@
 // components/mobile/MobileMenuPage.tsx
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/browser";
-import { NAV, type Role } from "@/lib/nav-config";
+import { type Role } from "@/lib/nav-config";
+import {
+  getCurrentPermissionsServerSnapshot,
+  getCurrentPermissionsSnapshot,
+  getFilteredNavItems,
+  subscribeCurrentPermissions,
+} from "@/features/pengguna/currentPermissionsStore";
 import "./mobile-menu.css";
 
 interface Props {
@@ -14,11 +20,17 @@ interface Props {
 
 export default function MobileMenuPage({ role }: Props) {
   const router = useRouter();
-  const navItems = NAV[role] || [];
+  const permissions = useSyncExternalStore(
+    subscribeCurrentPermissions,
+    getCurrentPermissionsSnapshot,
+    getCurrentPermissionsServerSnapshot
+  );
+  const navItems = getFilteredNavItems(role, permissions);
   const [isLogoutConfirmOpen, setIsLogoutConfirmOpen] = useState(false);
 
   const handleLogout = async () => {
     try {
+      document.cookie = "summit_user_role=; path=/; max-age=0; samesite=lax";
       const supabase = createClient();
       if (supabase) {
         await supabase.auth.signOut();

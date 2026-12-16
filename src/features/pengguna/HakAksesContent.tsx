@@ -6,8 +6,8 @@ import HakAksesKhususModal from "./HakAksesKhususModal";
 import {
   getMatriksAksesServerSnapshot,
   getMatriksAksesSnapshot,
-  resetMatriksAksesDefault,
-  saveMatriksAksesAdmin,
+  resetMatriksAksesDefaultAsync,
+  saveMatriksAksesAdminAsync,
   subscribeMatriksAkses,
 } from "./hakAksesStore";
 import {
@@ -19,7 +19,7 @@ import {
   getPenggunaServerSnapshot,
   getPenggunaSnapshot,
   subscribePengguna,
-  updateIzinKhususPengguna,
+  updateIzinKhususPenggunaAsync,
 } from "./penggunaStore";
 import { MatriksAksesAdminMap, MatriksAksesKode, PenggunaRecord } from "./types";
 import "./pengguna.css";
@@ -83,33 +83,47 @@ export default function HakAksesContent() {
     });
   };
 
-  const handleSaveMatrix = () => {
+  const handleSaveMatrix = async () => {
     if (!draftOverride) return;
-    const res = saveMatriksAksesAdmin(draftOverride);
-    setDraftOverride(null);
-    if (res.changedCount > 0) {
+    try {
+      const res = await saveMatriksAksesAdminAsync(draftOverride);
+      setDraftOverride(null);
+      if (res.changedCount > 0) {
+        setFeedback(
+          `Perubahan matriks hak akses (${res.changedCount} fitur) berhasil disimpan dan dicatat ke Riwayat Aktivitas.`
+        );
+      }
+    } catch (err: unknown) {
       setFeedback(
-        `Perubahan matriks hak akses (${res.changedCount} fitur) berhasil disimpan dan dicatat ke Riwayat Aktivitas.`
+        err instanceof Error ? err.message : "Gagal menyimpan perubahan hak akses ke database."
       );
     }
   };
 
-  const handleResetDefault = () => {
-    const res = resetMatriksAksesDefault();
-    setDraftOverride(null);
-    if (res.changedCount > 0) {
-      setFeedback("Matriks hak akses Admin dikembalikan ke pengaturan bawaan sistem.");
-    } else {
-      setFeedback("Matriks hak akses sudah sesuai pengaturan bawaan sistem.");
+  const handleResetDefault = async () => {
+    try {
+      const res = await resetMatriksAksesDefaultAsync();
+      setDraftOverride(null);
+      if (res.changedCount > 0) {
+        setFeedback("Matriks hak akses Admin dikembalikan ke pengaturan bawaan sistem.");
+      } else {
+        setFeedback("Matriks hak akses sudah sesuai pengaturan bawaan sistem.");
+      }
+    } catch (err: unknown) {
+      setFeedback(
+        err instanceof Error ? err.message : "Gagal mereset matriks hak akses ke database."
+      );
     }
   };
 
-  const handleRevokeSpecialAccess = (user: PenggunaRecord) => {
-    const res = updateIzinKhususPengguna(user.id, []);
+  const handleRevokeSpecialAccess = async (user: PenggunaRecord) => {
+    const res = await updateIzinKhususPenggunaAsync(user.id, []);
     if (res.ok) {
       setFeedback(
         `Seluruh akses khusus untuk "${user.namaLengkap}" (@${user.username}) telah dicabut.`
       );
+    } else {
+      setFeedback(res.error);
     }
   };
 
