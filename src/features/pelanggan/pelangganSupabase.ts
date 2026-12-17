@@ -23,7 +23,7 @@ export async function fetchAllPelangganFromSupabase(): Promise<
   const { data: authData } = await supabase.auth.getUser();
   if (!authData?.user) return null;
 
-  const [plgRes, sewaRes, jualRes] = await Promise.all([
+  const [plgRes, sewaRes, jualRes, payRes, userRes] = await Promise.all([
     supabase
       .from("pelanggan")
       .select("id, kode, nama, telepon, alamat, instansi, catatan, dibuat_pada")
@@ -31,30 +31,71 @@ export async function fetchAllPelangganFromSupabase(): Promise<
     supabase
       .from("transaksi_sewa")
       .select(
-        "id, kode, pelanggan_id, status, tgl_mulai, durasi_hari, total_sewa, total_biaya_tambahan, jaminan_jenis, catatan, transaksi_sewa_item(nama_snapshot, jumlah, harga_satuan, subtotal)"
+        "id, kode, pelanggan_id, status, tgl_mulai, durasi_hari, total_sewa, total_biaya_tambahan, jaminan_jenis, catatan, dibuat_oleh, transaksi_sewa_item(nama_snapshot, jumlah, harga_satuan, subtotal)"
       )
+      .neq("status", "batal")
       .order("id", { ascending: false }),
     supabase
       .from("transaksi_jual")
       .select(
-        "id, kode, pelanggan_id, waktu, total, status_pembayaran, catatan, transaksi_jual_item(nama_snapshot, jumlah, harga_satuan, subtotal)"
+        "id, kode, pelanggan_id, waktu, total, status_pembayaran, catatan, dibuat_oleh, transaksi_jual_item(nama_snapshot, jumlah, harga_satuan, subtotal)"
       )
       .order("id", { ascending: false }),
+    supabase
+      .from("pembayaran")
+      .select("sewa_id, jual_id, jenis, metode, nominal")
+      .order("id", { ascending: true }),
+    supabase.rpc("get_staff_directory"),
   ]);
 
-  if (plgRes.error) {
-    console.warn("Gagal memuat pelanggan dari Supabase:", plgRes.error.message);
+  if (plgRes.error || sewaRes.error || jualRes.error) {
+    console.warn(
+      "Gagal memuat data pelanggan lengkap dari Supabase:",
+      plgRes.error?.message || sewaRes.error?.message || jualRes.error?.message
+    );
     return null;
   }
+
+  const userMap = new Map<string, string>();
+  ((userRes.data ?? []) as Array<{ id: number; nama_lengkap: string }>).forEach((u) => {
+    userMap.set(String(u.id), u.nama_lengkap);
+  });
+
+  const sewaPayMap = new Map<string, { metodeSet: Set<string>; dpNominal: number }>();
+  const jualPayMap = new Map<string, Set<string>>();
+  (payRes.data ?? []).forEach((pay) => {
+    const metodeUpper = String(pay.metode || "").toUpperCase();
+    if (pay.sewa_id != null) {
+      const key = String(pay.sewa_id);
+      const entry = sewaPayMap.get(key) || { metodeSet: new Set<string>(), dpNominal: 0 };
+      if (metodeUpper) entry.metodeSet.add(metodeUpper);
+      if (pay.jenis === "dp") {
+        entry.dpNominal += Number(pay.nominal ?? 0);
+      }
+      sewaPayMap.set(key, entry);
+    }
+    if (pay.jual_id != null) {
+      const key = String(pay.jual_id);
+      const set = jualPayMap.get(key) || new Set<string>();
+      if (metodeUpper) set.add(metodeUpper);
+      jualPayMap.set(key, set);
+    }
+  });
 
   const sewaByPelanggan = new Map<string, RiwayatTransaksiPelanggan[]>();
   const jualByPelanggan = new Map<string, RiwayatTransaksiPelanggan[]>();
 
   (sewaRes.data ?? []).forEach((s) => {
+    if (String(s.status) === "batal") return;
     const pId = String(s.pelanggan_id);
     const itemsArr = Array.isArray(s.transaksi_sewa_item)
       ? s.transaksi_sewa_item
       : [];
+    const payInfo = sewaPayMap.get(String(s.id));
+    const metodeLabel =
+      payInfo && payInfo.metodeSet.size > 0
+        ? Array.from(payInfo.metodeSet).join(", ")
+        : undefined;
     const riwayatItem: RiwayatTransaksiPelanggan = {
       id: `sewa-${s.id}`,
       kode: s.kode,
@@ -72,7 +113,10 @@ export async function fetchAllPelangganFromSupabase(): Promise<
       })),
       total: Number(s.total_sewa ?? 0) + Number(s.total_biaya_tambahan ?? 0),
       status: String(s.status),
+      metodePembayaran: metodeLabel,
       jaminan: s.jaminan_jenis || undefined,
+      dp: payInfo && payInfo.dpNominal > 0 ? payInfo.dpNominal : undefined,
+      petugas: s.dibuat_oleh ? userMap.get(String(s.dibuat_oleh)) : undefined,
       catatan: s.catatan || undefined,
     };
     if (!sewaByPelanggan.has(pId)) sewaByPelanggan.set(pId, []);
@@ -85,6 +129,9 @@ export async function fetchAllPelangganFromSupabase(): Promise<
     const itemsArr = Array.isArray(j.transaksi_jual_item)
       ? j.transaksi_jual_item
       : [];
+    const metodeSet = jualPayMap.get(String(j.id));
+    const metodeLabel =
+      metodeSet && metodeSet.size > 0 ? Array.from(metodeSet).join(", ") : undefined;
     const riwayatItem: RiwayatTransaksiPelanggan = {
       id: `jual-${j.id}`,
       kode: j.kode,
@@ -101,6 +148,8 @@ export async function fetchAllPelangganFromSupabase(): Promise<
       })),
       total: Number(j.total ?? 0),
       status: String(j.status_pembayaran),
+      metodePembayaran: metodeLabel,
+      petugas: j.dibuat_oleh ? userMap.get(String(j.dibuat_oleh)) : undefined,
       catatan: j.catatan || undefined,
     };
     if (!jualByPelanggan.has(pId)) jualByPelanggan.set(pId, []);
@@ -185,7 +234,7 @@ export async function syncUpsertPelangganToSupabase(
     };
   }
 
-  // Biarkan database men-generate kode PL-XXXX melalui DEFAULT sequence bila kode masih sementara
+  // Biarkan database men-generate kode PL-XXXX melalui DEFAULT sequence agar bebas bentrok kode
   const insertPayload: Record<string, unknown> = {
     nama: namaClean,
     telepon: teleponClean,
@@ -193,9 +242,6 @@ export async function syncUpsertPelangganToSupabase(
     instansi: record.instansi?.trim() || null,
     catatan: record.catatan?.trim() || null,
   };
-  if (record.kode && /^PL-\d+$/i.test(record.kode.trim())) {
-    insertPayload.kode = record.kode.trim().toUpperCase();
-  }
 
   const { data: inserted, error } = await supabase
     .from("pelanggan")
@@ -203,8 +249,64 @@ export async function syncUpsertPelangganToSupabase(
     .select("id, kode")
     .single();
 
+  if (error && error.code === "23505") {
+    const { data: fallbackPhone } = await supabase
+      .from("pelanggan")
+      .select("id, kode")
+      .eq("telepon", teleponClean)
+      .maybeSingle();
+    if (fallbackPhone) {
+      return { ok: true, id: String(fallbackPhone.id), kode: fallbackPhone.kode };
+    }
+  }
+
   if (error || !inserted) {
     return { ok: false, error: error?.message || "Gagal menyimpan pelanggan." };
   }
   return { ok: true, id: String(inserted.id), kode: inserted.kode };
+}
+
+export async function syncDeletePelangganInSupabase(
+  id: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured() || !isNumericDbId(id)) {
+    return { ok: true };
+  }
+  const supabase = createClient();
+  if (!supabase) return { ok: true };
+
+  const pelId = Number(id);
+  const [bkRes, sewaRes, jualRes] = await Promise.all([
+    supabase
+      .from("booking")
+      .select("id", { count: "exact", head: true })
+      .eq("pelanggan_id", pelId)
+      .is("dihapus_pada", null),
+    supabase
+      .from("transaksi_sewa")
+      .select("id", { count: "exact", head: true })
+      .eq("pelanggan_id", pelId),
+    supabase
+      .from("transaksi_jual")
+      .select("id", { count: "exact", head: true })
+      .eq("pelanggan_id", pelId),
+  ]);
+
+  if ((bkRes.count || 0) > 0 || (sewaRes.count || 0) > 0 || (jualRes.count || 0) > 0) {
+    return {
+      ok: false,
+      error: "Pelanggan sudah memiliki data booking atau transaksi sehingga tidak dapat dihapus.",
+    };
+  }
+
+  const { error } = await supabase.from("pelanggan").delete().eq("id", pelId);
+  if (error) {
+    return {
+      ok: false,
+      error: error.message.includes("row-level security")
+        ? "Penghapusan pelanggan di database hanya diizinkan untuk Owner."
+        : error.message,
+    };
+  }
+  return { ok: true };
 }

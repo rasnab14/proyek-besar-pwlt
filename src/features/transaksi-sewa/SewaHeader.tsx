@@ -46,12 +46,22 @@ export function SewaHeader({
       </div>
 
       <div className="tx-header-actions">
-        <Link
-          href="/admin/booking"
-          className="tx-btn-secondary"
-        >
-          Dari booking
-        </Link>
+        {onOpenSelectBooking ? (
+          <button
+            type="button"
+            className="tx-btn-secondary"
+            onClick={onOpenSelectBooking}
+          >
+            Dari booking
+          </button>
+        ) : (
+          <Link
+            href="/admin/booking"
+            className="tx-btn-secondary"
+          >
+            Dari booking
+          </Link>
+        )}
         {onOpenDirectRental ? (
           <button
             type="button"
@@ -62,7 +72,7 @@ export function SewaHeader({
               <line x1="12" y1="5" x2="12" y2="19"></line>
               <line x1="5" y1="12" x2="19" y2="12"></line>
             </svg>
-            + Transaksi langsung
+            Transaksi langsung
           </button>
         ) : (
           <Link href="/admin/transaksi/sewa/baru" className="tx-btn-primary">
@@ -70,7 +80,7 @@ export function SewaHeader({
               <line x1="12" y1="5" x2="12" y2="19"></line>
               <line x1="5" y1="12" x2="19" y2="12"></line>
             </svg>
-            + Transaksi langsung
+            Transaksi langsung
           </Link>
         )}
       </div>

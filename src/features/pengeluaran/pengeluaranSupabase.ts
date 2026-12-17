@@ -41,6 +41,17 @@ interface DbPenggunaSimple {
   peran: string;
 }
 
+interface DbRiwayatPengeluaranRow {
+  id: number;
+  pengguna_id: number | null;
+  jenis: string;
+  entitas_id: string | null;
+  data_sebelum: Record<string, unknown> | null;
+  data_sesudah: Record<string, unknown> | null;
+  alasan: string | null;
+  waktu: string;
+}
+
 export interface PengeluaranHydrationPayload {
   kategori: KategoriPengeluaran[];
   pengeluaran: PengeluaranRecord[];
@@ -99,10 +110,66 @@ function extractFileNameFromPath(pathOrName: string | null | undefined): string 
   return last.replace(/^\d{10,}-/, "");
 }
 
+function formatFieldValue(key: string, val: unknown): string {
+  if (val === null || val === undefined || val === "") return "—";
+  if (key === "nominal") return `Rp ${(Number(val) || 0).toLocaleString("id-ID")}`;
+  if (key === "status_bayar") {
+    return val === "sudah_dibayar" ? "Sudah dibayar" : "Belum dibayar";
+  }
+  return String(val);
+}
+
+const PENGELUARAN_FIELD_LABELS: Record<string, string> = {
+  keterangan: "Keterangan",
+  kategori: "Kategori",
+  tanggal: "Tanggal",
+  nominal: "Nominal",
+  status_bayar: "Status",
+  metode: "Metode",
+  tgl_bayar: "Tgl bayar",
+  jatuh_tempo: "Jatuh tempo",
+  catatan: "Catatan",
+  lampiran_url: "Lampiran",
+};
+
+function describeActivityRow(act: DbRiwayatPengeluaranRow): string {
+  if (act.jenis === "tambah") {
+    return act.alasan || "Pengeluaran dicatat";
+  }
+  if (act.jenis === "hapus") {
+    return act.alasan ? `Dihapus (${act.alasan})` : "Pengeluaran dihapus";
+  }
+  const before = act.data_sebelum || {};
+  const after = act.data_sesudah || {};
+  const changedKeys = Array.from(new Set([...Object.keys(before), ...Object.keys(after)])).filter(
+    (k) => String(before[k] ?? "") !== String(after[k] ?? "")
+  );
+  if (changedKeys.length > 0) {
+    const parts = changedKeys.map((k) => {
+      const label = PENGELUARAN_FIELD_LABELS[k] || k;
+      return `${label}: ${formatFieldValue(k, before[k])} → ${formatFieldValue(k, after[k])}`;
+    });
+    return parts.join(" · ");
+  }
+  return act.alasan || (act.jenis === "ubah_status" ? "Status pembayaran diperbarui" : "Data pengeluaran diperbarui");
+}
+
 function buildRiwayatFromDbRow(
   row: DbPengeluaranRow,
-  penggunaMap: Map<number, string>
+  penggunaMap: Map<number, string>,
+  aktivitasRows: DbRiwayatPengeluaranRow[] = []
 ): RiwayatPerubahanPengeluaran[] {
+  if (aktivitasRows.length > 0) {
+    return aktivitasRows.map((act) => ({
+      id: `act-${act.id}`,
+      waktu: formatWaktuTimeline(act.waktu),
+      oleh:
+        (act.pengguna_id ? penggunaMap.get(Number(act.pengguna_id)) : undefined) ||
+        "Staf",
+      aksi: describeActivityRow(act),
+    }));
+  }
+
   const creatorName =
     (row.dibuat_oleh ? penggunaMap.get(row.dibuat_oleh) : undefined) || "Staf";
   const editorName =
@@ -121,7 +188,7 @@ function buildRiwayatFromDbRow(
     const createdMs = new Date(row.dibuat_pada).getTime();
     const updatedMs = new Date(row.diubah_pada).getTime();
     if (!Number.isNaN(createdMs) && !Number.isNaN(updatedMs) && updatedMs - createdMs > 2000) {
-      list.push({
+      list.unshift({
         id: `log-update-${row.id}`,
         waktu: formatWaktuTimeline(row.diubah_pada),
         oleh: editorName,
@@ -136,11 +203,19 @@ function buildRiwayatFromDbRow(
 function mapDbPengeluaranRow(
   row: DbPengeluaranRow,
   kategoriMap: Map<number, string>,
-  penggunaMap: Map<number, string>
+  penggunaMap: Map<number, string>,
+  aktivitasRows: DbRiwayatPengeluaranRow[] = [],
+  signedUrlMap?: Map<string, string>
 ): PengeluaranRecord {
   const statusBayar: StatusBayarBiaya =
     row.status_bayar === "belum_dibayar" ? "belum_dibayar" : "sudah_dibayar";
   const katIdNum = Number(row.kategori_id);
+  const rawPath = row.lampiran_url?.trim() || undefined;
+  const resolvedSigned = rawPath
+    ? rawPath.startsWith("http://") || rawPath.startsWith("https://")
+      ? rawPath
+      : signedUrlMap?.get(rawPath)
+    : undefined;
 
   return {
     id: String(row.id),
@@ -154,9 +229,59 @@ function mapDbPengeluaranRow(
     tglBayar: row.tgl_bayar || undefined,
     jatuhTempo: row.jatuh_tempo || undefined,
     catatan: row.catatan || undefined,
-    lampiranNama: extractFileNameFromPath(row.lampiran_url),
-    riwayat: buildRiwayatFromDbRow(row, penggunaMap),
+    lampiranNama: extractFileNameFromPath(rawPath),
+    lampiranPath: rawPath,
+    lampiranSignedUrl: resolvedSigned,
+    riwayat: buildRiwayatFromDbRow(row, penggunaMap, aktivitasRows),
   };
+}
+
+export async function getPengeluaranLampiranSignedUrl(
+  pathOrUrl: string | undefined | null
+): Promise<string | null> {
+  if (!pathOrUrl) return null;
+  const trimmed = pathOrUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+    return trimmed;
+  }
+  if (!isSupabaseConfigured()) return null;
+  const client = createClient();
+  if (!client) return null;
+
+  const { data, error } = await client.storage
+    .from("pengeluaran")
+    .createSignedUrl(trimmed, 60 * 60);
+  if (error || !data?.signedUrl) {
+    console.warn("[pengeluaranSupabase] Gagal membuat signed URL:", error?.message);
+    return null;
+  }
+  return data.signedUrl;
+}
+
+async function logPengeluaranRiwayat(
+  client: SupabaseClient,
+  params: {
+    penggunaId: number | null;
+    jenis: "tambah" | "ubah" | "ubah_status" | "hapus";
+    entitasId: string;
+    dataSebelum?: Record<string, unknown> | null;
+    dataSesudah?: Record<string, unknown> | null;
+    alasan?: string | null;
+  }
+): Promise<void> {
+  const { error } = await client.from("riwayat_aktivitas").insert({
+    pengguna_id: params.penggunaId,
+    jenis: params.jenis,
+    entitas: "pengeluaran",
+    entitas_id: params.entitasId,
+    data_sebelum: params.dataSebelum ?? null,
+    data_sesudah: params.dataSesudah ?? null,
+    alasan: params.alasan ?? null,
+  });
+  if (error) {
+    console.warn("[pengeluaranSupabase] Gagal mencatat riwayat_aktivitas:", error.message);
+  }
 }
 
 export async function resolveCurrentStaffActor(
@@ -199,7 +324,10 @@ export async function fetchAllPengeluaranFromSupabase(): Promise<PengeluaranHydr
   const client = createClient();
   if (!client) return null;
 
-  const [katRes, pglRes, penggunaRes] = await Promise.all([
+  const { data: authData } = await client.auth.getUser();
+  if (!authData?.user) return null;
+
+  const [katRes, pglRes, penggunaRes, actRes] = await Promise.all([
     client
       .from("kategori_pengeluaran")
       .select("id, nama, aktif, dihapus_pada")
@@ -213,7 +341,13 @@ export async function fetchAllPengeluaranFromSupabase(): Promise<PengeluaranHydr
       .is("dihapus_pada", null)
       .order("tanggal", { ascending: false })
       .order("id", { ascending: false }),
-    client.from("pengguna").select("id, nama_lengkap, peran"),
+    client.rpc("get_staff_directory"),
+    client
+      .from("riwayat_aktivitas")
+      .select("id, pengguna_id, jenis, entitas_id, data_sebelum, data_sesudah, alasan, waktu")
+      .eq("entitas", "pengeluaran")
+      .order("waktu", { ascending: false })
+      .order("id", { ascending: false }),
   ]);
 
   if (katRes.error) {
@@ -225,7 +359,8 @@ export async function fetchAllPengeluaranFromSupabase(): Promise<PengeluaranHydr
 
   const katRows = (katRes.data || []) as DbKategoriPengeluaranRow[];
   const pglRows = (pglRes.data || []) as DbPengeluaranRow[];
-  const userRows = ((penggunaRes.data || []) as DbPenggunaSimple[]);
+  const userRows = (penggunaRes.data || []) as DbPenggunaSimple[];
+  const actRows = (actRes.data || []) as DbRiwayatPengeluaranRow[];
 
   const kategoriMap = new Map<number, string>();
   const kategori: KategoriPengeluaran[] = katRows.map((k) => {
@@ -243,8 +378,44 @@ export async function fetchAllPengeluaranFromSupabase(): Promise<PengeluaranHydr
     penggunaMap.set(Number(u.id), u.nama_lengkap);
   });
 
+  const actByPengeluaranId = new Map<string, DbRiwayatPengeluaranRow[]>();
+  actRows.forEach((a) => {
+    if (!a.entitas_id) return;
+    const list = actByPengeluaranId.get(a.entitas_id) || [];
+    list.push(a);
+    actByPengeluaranId.set(a.entitas_id, list);
+  });
+
+  // Buat signed URL untuk file di bucket private "pengeluaran"
+  const storagePaths = Array.from(
+    new Set(
+      pglRows
+        .map((r) => r.lampiran_url?.trim() || "")
+        .filter((p) => p.length > 0 && !p.startsWith("http://") && !p.startsWith("https://") && p.includes("/"))
+    )
+  );
+  const signedUrlMap = new Map<string, string>();
+  if (storagePaths.length > 0) {
+    const { data: signedList, error: signErr } = await client.storage
+      .from("pengeluaran")
+      .createSignedUrls(storagePaths, 60 * 60);
+    if (!signErr && signedList) {
+      signedList.forEach((item) => {
+        if (item.path && item.signedUrl) {
+          signedUrlMap.set(item.path, item.signedUrl);
+        }
+      });
+    }
+  }
+
   const pengeluaran = pglRows.map((row) =>
-    mapDbPengeluaranRow(row, kategoriMap, penggunaMap)
+    mapDbPengeluaranRow(
+      row,
+      kategoriMap,
+      penggunaMap,
+      actByPengeluaranId.get(String(row.id)) || [],
+      signedUrlMap
+    )
   );
 
   return { kategori, pengeluaran };
@@ -347,6 +518,12 @@ export async function syncSavePengeluaranToSupabase(
 
   let savedRow: DbPengeluaranRow | null = null;
   if (payload.id && isNumericDbId(payload.id)) {
+    const { data: beforeRow } = await client
+      .from("pengeluaran")
+      .select("*")
+      .eq("id", Number(payload.id))
+      .maybeSingle<DbPengeluaranRow>();
+
     const { data, error } = await client
       .from("pengeluaran")
       .update(baseFields)
@@ -357,13 +534,42 @@ export async function syncSavePengeluaranToSupabase(
       throw new Error(error?.message || "Gagal memperbarui pengeluaran.");
     }
     savedRow = data;
+
+    if (beforeRow) {
+      await logPengeluaranRiwayat(client, {
+        penggunaId: actor.id,
+        jenis: "ubah",
+        entitasId: String(data.id),
+        dataSebelum: {
+          keterangan: beforeRow.keterangan,
+          tanggal: beforeRow.tanggal,
+          nominal: beforeRow.nominal,
+          status_bayar: beforeRow.status_bayar,
+          metode: beforeRow.metode,
+          tgl_bayar: beforeRow.tgl_bayar,
+          jatuh_tempo: beforeRow.jatuh_tempo,
+          catatan: beforeRow.catatan,
+        },
+        dataSesudah: {
+          keterangan: data.keterangan,
+          tanggal: data.tanggal,
+          nominal: data.nominal,
+          status_bayar: data.status_bayar,
+          metode: data.metode,
+          tgl_bayar: data.tgl_bayar,
+          jatuh_tempo: data.jatuh_tempo,
+          catatan: data.catatan,
+        },
+        alasan: "Pembaruan data pengeluaran",
+      });
+    }
   } else {
     const { data, error } = await client
       .from("pengeluaran")
       .insert({
         ...baseFields,
         dibuat_oleh: actor.id,
-        lampiran_url: lampiranUrlPatch ?? (payload.lampiranNama || null),
+        lampiran_url: lampiranUrlPatch ?? null,
       })
       .select("*")
       .single<DbPengeluaranRow>();
@@ -371,13 +577,31 @@ export async function syncSavePengeluaranToSupabase(
       throw new Error(error?.message || "Gagal menyimpan pengeluaran baru.");
     }
     savedRow = data;
+
+    await logPengeluaranRiwayat(client, {
+      penggunaId: actor.id,
+      jenis: "tambah",
+      entitasId: String(data.id),
+      dataSesudah: {
+        keterangan: data.keterangan,
+        nominal: data.nominal,
+        status_bayar: data.status_bayar,
+      },
+      alasan: "Pengeluaran dicatat",
+    });
   }
 
   const kategoriMap = new Map<number, string>([[kategoriDbId, payload.kategoriNama]]);
   const penggunaMap = new Map<number, string>();
   if (actor.id) penggunaMap.set(actor.id, actor.nama);
 
-  return mapDbPengeluaranRow(savedRow, kategoriMap, penggunaMap);
+  const signedUrlMap = new Map<string, string>();
+  if (savedRow.lampiran_url) {
+    const signed = await getPengeluaranLampiranSignedUrl(savedRow.lampiran_url);
+    if (signed) signedUrlMap.set(savedRow.lampiran_url, signed);
+  }
+
+  return mapDbPengeluaranRow(savedRow, kategoriMap, penggunaMap, [], signedUrlMap);
 }
 
 export async function syncToggleStatusBayarPengeluaranInSupabase(
@@ -393,13 +617,21 @@ export async function syncToggleStatusBayarPengeluaranInSupabase(
   const actor = await resolveCurrentStaffActor(client);
   const todayIso = new Date().toISOString().split("T")[0];
   const isPaid = nextStatus === "sudah_dibayar";
+  const nextMetode = isPaid ? uiMetodeToDb(metode) || "tunai" : null;
+  const nextTglBayar = isPaid ? tglBayar || todayIso : null;
+
+  const { data: beforeRow } = await client
+    .from("pengeluaran")
+    .select("status_bayar, metode, tgl_bayar")
+    .eq("id", Number(id))
+    .maybeSingle<{ status_bayar: string; metode: string | null; tgl_bayar: string | null }>();
 
   const { error } = await client
     .from("pengeluaran")
     .update({
       status_bayar: nextStatus,
-      metode: isPaid ? uiMetodeToDb(metode) || "tunai" : null,
-      tgl_bayar: isPaid ? tglBayar || todayIso : null,
+      metode: nextMetode,
+      tgl_bayar: nextTglBayar,
       jatuh_tempo: isPaid ? null : undefined,
       diubah_oleh: actor.id,
       diubah_pada: new Date().toISOString(),
@@ -409,6 +641,25 @@ export async function syncToggleStatusBayarPengeluaranInSupabase(
   if (error) {
     throw new Error(error.message);
   }
+
+  await logPengeluaranRiwayat(client, {
+    penggunaId: actor.id,
+    jenis: "ubah_status",
+    entitasId: id,
+    dataSebelum: beforeRow
+      ? {
+          status_bayar: beforeRow.status_bayar,
+          metode: beforeRow.metode,
+        }
+      : null,
+    dataSesudah: {
+      status_bayar: nextStatus,
+      metode: nextMetode,
+    },
+    alasan: isPaid
+      ? "Ditandai Sudah dibayar"
+      : "Pembayaran dibatalkan (Belum dibayar)",
+  });
 }
 
 export async function syncSoftDeletePengeluaranInSupabase(id: string): Promise<void> {
@@ -430,6 +681,13 @@ export async function syncSoftDeletePengeluaranInSupabase(id: string): Promise<v
   if (error) {
     throw new Error(error.message);
   }
+
+  await logPengeluaranRiwayat(client, {
+    penggunaId: actor.id,
+    jenis: "hapus",
+    entitasId: id,
+    alasan: "Dihapus melalui daftar pengeluaran",
+  });
 }
 
 export async function syncRestorePengeluaranInSupabase(id: string): Promise<void> {
@@ -450,6 +708,13 @@ export async function syncRestorePengeluaranInSupabase(id: string): Promise<void
   if (error) {
     throw new Error(error.message);
   }
+
+  await logPengeluaranRiwayat(client, {
+    penggunaId: actor.id,
+    jenis: "tambah",
+    entitasId: id,
+    alasan: "Pengeluaran dipulihkan (Urungkan hapus)",
+  });
 }
 
 export async function syncAddKategoriPengeluaranToSupabase(

@@ -13,9 +13,9 @@ import {
   getPengeluaranServerSnapshot,
   addKategoriPengeluaranAsync,
   renameKategoriPengeluaranAsync,
-  toggleAktifKategoriPengeluaran,
+  toggleAktifKategoriPengeluaranAsync,
   deleteKategoriPengeluaranAsync,
-  restoreKategoriPengeluaran,
+  restoreKategoriPengeluaranAsync,
 } from "./pengeluaranStore";
 
 interface KelolaKategoriModalProps {
@@ -101,10 +101,22 @@ export function KelolaKategoriModal({ isOpen, onClose }: KelolaKategoriModalProp
     }
   };
 
-  const handleUndoDelete = () => {
+  const handleUndoDelete = async () => {
     if (!deletedKat) return;
-    restoreKategoriPengeluaran(deletedKat);
+    const res = await restoreKategoriPengeluaranAsync(deletedKat);
+    if (!res.ok) {
+      setErrorMsg(res.error || "Gagal memulihkan kategori.");
+      return;
+    }
     setDeletedKat(null);
+  };
+
+  const handleToggleAktif = async (id: string) => {
+    setErrorMsg(null);
+    const res = await toggleAktifKategoriPengeluaranAsync(id);
+    if (!res.ok) {
+      setErrorMsg(res.error || "Gagal mengubah status kategori.");
+    }
   };
 
   return (
@@ -208,7 +220,7 @@ export function KelolaKategoriModal({ isOpen, onClose }: KelolaKategoriModalProp
                       <button
                         type="button"
                         className="pgl-switch-btn"
-                        onClick={() => toggleAktifKategoriPengeluaran(kat.id)}
+                        onClick={() => handleToggleAktif(kat.id)}
                         aria-pressed={kat.aktif}
                       >
                         <span className={`pgl-switch-track ${kat.aktif ? "on" : ""}`}>

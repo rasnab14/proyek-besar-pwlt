@@ -126,6 +126,24 @@ export function JualTable({
                         <span style={{ width: "6.5px", height: "6.5px", borderRadius: "50%", background: "#10B981" }}></span>
                         Selesai · {r.metodeBayar.toUpperCase()}
                       </span>
+                    ) : r.status === "belum_lunas" ? (
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "6px",
+                          background: "#FFFBEB",
+                          border: "1px solid #FDE68A",
+                          color: "#B45309",
+                          padding: "3px 10px 3px 8px",
+                          borderRadius: "9999px",
+                          fontSize: "12px",
+                          fontWeight: 600,
+                        }}
+                      >
+                        <span style={{ width: "6.5px", height: "6.5px", borderRadius: "50%", background: "#F59E0B" }}></span>
+                        Belum Lunas · {r.metodeBayar.toUpperCase()}
+                      </span>
                     ) : (
                       <span
                         style={{

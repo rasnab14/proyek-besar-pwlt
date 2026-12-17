@@ -20,6 +20,11 @@ import {
   BookingDetailModal,
   BookingCancellationDialog,
 } from "@/features/booking";
+import {
+  ensureSewaHydrated,
+  getStoredTransaksiSewa,
+  deleteTransaksiSewaAsync,
+} from "@/features/transaksi-sewa";
 import { isSupabaseConfigured } from "@/lib/supabase/browser";
 
 export default function OwnerBookingMonitoringPage() {
@@ -37,6 +42,7 @@ export default function OwnerBookingMonitoringPage() {
     void ensureBookingHydrated().then(() => {
       if (active) handleUpdate();
     });
+    void ensureSewaHydrated();
     return () => {
       active = false;
       window.removeEventListener("summit_bookings_updated", handleUpdate);
@@ -129,12 +135,39 @@ export default function OwnerBookingMonitoringPage() {
 
   const handleStartCancel = (booking: BookingRecord) => {
     setIsDetailOpen(false);
+    const allTx = getStoredTransaksiSewa();
+    const linkedTakenTx = allTx.find(
+      (t) =>
+        ((t.bookingId && t.bookingId.toLowerCase() === booking.id.toLowerCase()) ||
+          (t.bookingKode && t.bookingKode.toLowerCase() === booking.kode.toLowerCase())) &&
+        t.statusPengambilan === "sudah_diambil"
+    );
+    if (linkedTakenTx) {
+      showToast(
+        `Booking ${booking.kode} tidak dapat dibatalkan karena barang fisik telah diserahterimakan (transaksi ${linkedTakenTx.kode}).`,
+        "danger"
+      );
+      return;
+    }
     setCancellingBooking(booking);
   };
 
   const handleConfirmCancel = async (bookingId: string, alasan: string) => {
     try {
+      const targetBooking = bookings.find((b) => b.id === bookingId);
       if (isSupabaseConfigured()) {
+        const allTx = getStoredTransaksiSewa();
+        const linkedUnfinishedTx = allTx.find(
+          (t) =>
+            ((t.bookingId && t.bookingId.toLowerCase() === bookingId.toLowerCase()) ||
+              (t.bookingKode &&
+                targetBooking &&
+                t.bookingKode.toLowerCase() === targetBooking.kode.toLowerCase())) &&
+            t.statusPengambilan === "belum_diambil"
+        );
+        if (linkedUnfinishedTx) {
+          await deleteTransaksiSewaAsync(linkedUnfinishedTx.id);
+        }
         await cancelBookingAsync(bookingId, alasan);
         setBookings(getStoredBookings());
       } else {

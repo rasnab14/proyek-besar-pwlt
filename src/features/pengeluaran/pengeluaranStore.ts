@@ -362,6 +362,45 @@ export function toggleStatusBayarPengeluaran(
   return committed;
 }
 
+export async function toggleStatusBayarPengeluaranAsync(
+  id: string,
+  role: "admin" | "owner",
+  defaultMetode: MetodeBayarBiaya = "Tunai"
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured()) {
+    toggleStatusBayarPengeluaran(id, role, defaultMetode);
+    return { ok: true };
+  }
+
+  const current = getStoredPengeluaran();
+  const prev = current.find((p) => p.id === id);
+  if (!prev) return { ok: false, error: "Data pengeluaran tidak ditemukan." };
+
+  const nextStatus: StatusBayarBiaya =
+    prev.statusBayar === "sudah_dibayar" ? "belum_dibayar" : "sudah_dibayar";
+  const today = new Date().toISOString().split("T")[0];
+  const resolvedMetode =
+    nextStatus === "sudah_dibayar" ? prev.metode || defaultMetode : prev.metode;
+  const resolvedTglBayar =
+    nextStatus === "sudah_dibayar" ? prev.tglBayar || today : undefined;
+
+  try {
+    await syncToggleStatusBayarPengeluaranInSupabase(
+      id,
+      nextStatus,
+      resolvedMetode || defaultMetode,
+      resolvedTglBayar
+    );
+    await ensurePengeluaranHydrated(true);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Gagal mengubah status pembayaran.",
+    };
+  }
+}
+
 export function deletePengeluaran(id: string): {
   deleted: PengeluaranRecord | null;
   list: PengeluaranRecord[];
@@ -383,13 +422,27 @@ export function deletePengeluaran(id: string): {
   return { deleted: target, list: committed };
 }
 
-export async function deletePengeluaranAsync(id: string): Promise<void> {
+export async function deletePengeluaranAsync(id: string): Promise<{
+  ok: boolean;
+  deleted?: PengeluaranRecord | null;
+  error?: string;
+}> {
+  const current = getStoredPengeluaran();
+  const target = current.find((p) => p.id === id) || null;
   if (!isSupabaseConfigured()) {
-    deletePengeluaran(id);
-    return;
+    const res = deletePengeluaran(id);
+    return { ok: Boolean(res.deleted), deleted: res.deleted };
   }
-  await syncSoftDeletePengeluaranInSupabase(id);
-  await ensurePengeluaranHydrated(true);
+  try {
+    await syncSoftDeletePengeluaranInSupabase(id);
+    await ensurePengeluaranHydrated(true);
+    return { ok: true, deleted: target };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Gagal menghapus pengeluaran di database.",
+    };
+  }
 }
 
 export function restorePengeluaran(record: PengeluaranRecord): PengeluaranRecord[] {
@@ -408,6 +461,25 @@ export function restorePengeluaran(record: PengeluaranRecord): PengeluaranRecord
   }
 
   return committed;
+}
+
+export async function restorePengeluaranAsync(
+  record: PengeluaranRecord
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured()) {
+    restorePengeluaran(record);
+    return { ok: true };
+  }
+  try {
+    await syncRestorePengeluaranInSupabase(record.id);
+    await ensurePengeluaranHydrated(true);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Gagal memulihkan data pengeluaran.",
+    };
+  }
 }
 
 // ─── Store Kategori Pengeluaran ───
@@ -586,6 +658,30 @@ export function toggleAktifKategoriPengeluaran(id: string): KategoriPengeluaran[
   return committed;
 }
 
+export async function toggleAktifKategoriPengeluaranAsync(
+  id: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured()) {
+    toggleAktifKategoriPengeluaran(id);
+    return { ok: true };
+  }
+  const current = getStoredKategoriPengeluaran();
+  const target = current.find((k) => k.id === id);
+  if (!target) return { ok: false, error: "Kategori tidak ditemukan." };
+  const nextAktif = !target.aktif;
+
+  try {
+    await syncToggleAktifKategoriPengeluaranInSupabase(id, nextAktif);
+    await ensurePengeluaranHydrated(true);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Gagal mengubah status kategori.",
+    };
+  }
+}
+
 export function deleteKategoriPengeluaran(id: string): {
   ok: boolean;
   error?: string;
@@ -648,4 +744,23 @@ export function restoreKategoriPengeluaran(item: KategoriPengeluaran): KategoriP
   }
 
   return committed;
+}
+
+export async function restoreKategoriPengeluaranAsync(
+  item: KategoriPengeluaran
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured()) {
+    restoreKategoriPengeluaran(item);
+    return { ok: true };
+  }
+  try {
+    await syncRestoreKategoriPengeluaranInSupabase(item.id);
+    await ensurePengeluaranHydrated(true);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Gagal memulihkan kategori.",
+    };
+  }
 }

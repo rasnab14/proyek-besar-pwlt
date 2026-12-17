@@ -199,24 +199,26 @@ export function BookingDataTable({
                           Ubah
                         </button>
 
-                        {/* 3. Hapus */}
-                        <button
-                          type="button"
-                          onClick={() => onDeleteBooking?.(booking)}
-                          style={{
-                            background: "#FEE2E2",
-                            border: "1px solid #FECACA",
-                            borderRadius: "6px",
-                            padding: "5px 9px",
-                            fontSize: "12px",
-                            fontWeight: 600,
-                            color: "#DC2626",
-                            cursor: "pointer",
-                          }}
-                          title="Hapus data booking (dengan konfirmasi)"
-                        >
-                          Hapus
-                        </button>
+                        {/* 3. Hapus (hanya untuk Draft atau Dibatalkan; booking Selesai memakai Batalkan) */}
+                        {booking.status !== "selesai" && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteBooking?.(booking)}
+                            style={{
+                              background: "#FEE2E2",
+                              border: "1px solid #FECACA",
+                              borderRadius: "6px",
+                              padding: "5px 9px",
+                              fontSize: "12px",
+                              fontWeight: 600,
+                              color: "#DC2626",
+                              cursor: "pointer",
+                            }}
+                            title="Hapus data booking (dengan konfirmasi)"
+                          >
+                            Hapus
+                          </button>
+                        )}
                       </div>
                     ) : (
                       /* Owner Action: Hanya tombol Detail */

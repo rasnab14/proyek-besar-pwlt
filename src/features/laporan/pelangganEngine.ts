@@ -21,7 +21,7 @@ import {
   hasSewaHydrated,
 } from "@/features/transaksi-sewa/sewaStore";
 import { TransaksiSewaRecord } from "@/features/transaksi-sewa/types";
-import { formatTanggalSingkat } from "./keuanganEngine";
+import { formatTanggalSingkat, parseDateToIso } from "./keuanganEngine";
 import {
   BarisLaporanPelanggan,
   PeriodeState,
@@ -52,32 +52,6 @@ const SERVER_PELANGGAN_SOURCES: PelangganLaporanSources = isSupabaseConfigured()
 
 let cachedPelSig: string | undefined = undefined;
 let cachedPelSources: PelangganLaporanSources = SERVER_PELANGGAN_SOURCES;
-
-const BULAN_MAP: Record<string, string> = {
-  jan: "01",
-  januari: "01",
-  feb: "02",
-  februari: "02",
-  mar: "03",
-  maret: "03",
-  apr: "04",
-  april: "04",
-  mei: "05",
-  jun: "06",
-  juni: "06",
-  jul: "07",
-  juli: "07",
-  agu: "08",
-  agustus: "08",
-  sep: "09",
-  september: "09",
-  okt: "10",
-  oktober: "10",
-  nov: "11",
-  november: "11",
-  des: "12",
-  desember: "12",
-};
 
 export function subscribePelangganLaporanSources(callback: () => void): () => void {
   if (typeof window === "undefined") return () => {};
@@ -147,24 +121,7 @@ function normalizePhoneDigits(raw: string | undefined): string {
  * ("12 – 15 Nov 2026", "5 Nov 2026", "20 – 22 Okt 2026") menjadi "YYYY-MM-DD".
  */
 export function parseTanggalIndoToIso(raw: string | undefined): string {
-  if (!raw) return "";
-  const trimmed = raw.trim();
-  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
-    return trimmed.slice(0, 10);
-  }
-
-  // Ambil angka tanggal pertama, nama bulan, dan tahun (misal "12 – 15 Nov 2026" -> 12, Nov, 2026)
-  const matchRange = trimmed.match(/(\d{1,2})\s*(?:[–-]\s*\d{1,2}\s*)?([A-Za-z]+)\s*(\d{4})/);
-  if (matchRange) {
-    const day = matchRange[1].padStart(2, "0");
-    const monthKey = matchRange[2].toLowerCase();
-    const monthNum = BULAN_MAP[monthKey];
-    const year = matchRange[3];
-    if (monthNum) {
-      return `${year}-${monthNum}-${day}`;
-    }
-  }
-  return "";
+  return parseDateToIso(raw);
 }
 
 function matchesPeriode(rawIso: string, periode: PeriodeState): boolean {
@@ -285,16 +242,25 @@ export function buildLaporanPelanggan(
 
   // 1. Transaksi Sewa (dari modul Admin sewaStore)
   for (const tx of sources.sewa) {
+    if (tx.statusOperasional === "batal") continue;
+
     const tanggalIso = (tx.tglMulai || tx.waktuDibuat || "").slice(0, 10);
     if (!matchesPeriode(tanggalIso, periode)) continue;
 
     const resolved = resolveCustomer(tx.pelanggan?.nama, tx.pelanggan?.telepon);
     const acc = getOrCreateAcc(resolved);
 
+    const tambahan = Number(tx.biayaTambahan) || 0;
     const sumItems = Array.isArray(tx.items)
       ? tx.items.reduce((accSum, it) => accSum + (Number(it.subtotal) || 0), 0)
       : 0;
-    const nilai = sumItems > 0 ? sumItems : Number(tx.totalTagihan) || 0;
+    const nilaiSewaNet =
+      typeof tx.totalSewa === "number"
+        ? tx.totalSewa
+        : Number(tx.totalTagihan) > 0
+          ? Math.max(0, (Number(tx.totalTagihan) || 0) - tambahan)
+          : Math.max(0, sumItems - (Number(tx.diskon) || 0));
+    const nilai = nilaiSewaNet + tambahan;
 
     addTxToCustomer(acc, {
       kode: tx.kode,
@@ -315,6 +281,7 @@ export function buildLaporanPelanggan(
 
     const resolved = resolveCustomer(tx.pelanggan?.nama, tx.pelanggan?.telepon);
     const acc = getOrCreateAcc(resolved);
+    const isJualLunas = tx.status === "selesai" || tx.statusPembayaran === "lunas";
 
     addTxToCustomer(acc, {
       kode: tx.kode,
@@ -323,7 +290,7 @@ export function buildLaporanPelanggan(
       tanggalDisplay: formatTanggalSingkat(tanggalIso),
       ringkasan: tx.barangRingkasan || (tx.items || []).map((i) => i.nama).join(", ") || "—",
       nilai: Number(tx.total) || 0,
-      status: "Lunas",
+      status: isJualLunas ? "Lunas" : "Belum lunas",
     });
   }
 

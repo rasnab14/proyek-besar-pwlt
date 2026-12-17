@@ -11,7 +11,7 @@ import {
   saveOrUpdateBarangAsync,
   getStoredKategori,
   getStoredMerek,
-  addMerekSafe,
+  addMerekSafeAsync,
   buildKodeVariasi,
 } from "./barangStore";
 import "./barang.css";
@@ -58,8 +58,8 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
       alert("Harap pilih file gambar (JPG, PNG, atau WebP).");
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      alert("Ukuran file gambar maksimal 5 MB.");
+  if (file.size > 2 * 1024 * 1024) {
+      alert("Ukuran file gambar maksimal 2 MB.");
       return;
     }
     const reader = new FileReader();
@@ -98,38 +98,48 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
   const [variasiList, setVariasiList] = useState<VariasiBarang[]>([]);
   const [errorMsg, setErrorMsg] = useState("");
   const [isEditMode, setIsEditMode] = useState(false);
+  const [existingTerkaitTx, setExistingTerkaitTx] = useState(false);
 
   const [isSaving, setIsSaving] = useState(false);
+  const initializedFormRef = React.useRef(false);
 
   useEffect(() => {
-    const applyFromStore = () => {
-      const kats = getStoredKategori();
-      const katNames = kats.map((k) => k.nama);
-      setCategories(katNames);
-      const brands = getStoredMerek();
-      setMerekList(brands);
+    initializedFormRef.current = false;
 
-      if (editId) {
+    const refreshMeta = () => {
+      const kats = getStoredKategori();
+      setCategories(kats.map((k) => k.nama));
+      setMerekList(getStoredMerek());
+    };
+
+    const applyFromStore = () => {
+      refreshMeta();
+
+      if (editId && !initializedFormRef.current) {
         const allBarang = getStoredBarang();
         const target = allBarang.find(
           (b) => b.id === editId || b.kode.toLowerCase() === editId.toLowerCase()
         );
         if (target) {
+          initializedFormRef.current = true;
           setIsEditMode(true);
+          setExistingTerkaitTx(Boolean(target.terkaitTransaksi));
           setJenis(target.jenis);
-          setFoto(target.foto || (target.jenis === "sewa" ? "🧥" : null));
+          setFoto(target.foto && (target.foto.startsWith("http") || target.foto.startsWith("data:") || target.foto.startsWith("/")) ? target.foto : null);
           setNama(target.nama);
           setKode(target.kode);
           setKategori(target.kategori);
           setInfoSpesifikasi(
             typeof target.informasiSpesifikasi === "string"
               ? target.informasiSpesifikasi
-              : "Waterproof, bahan ripstop"
+              : ""
           );
+          if (target.customSpecs && target.customSpecs.length > 0) {
+            setCustomSpecs(target.customSpecs);
+            setActiveCustomSpecs(target.customSpecs);
+          }
           setDeskripsi(
-            typeof target.deskripsi === "string"
-              ? target.deskripsi
-              : "Jaket outdoor tahan angin dan air untuk pendakian gunung."
+            typeof target.deskripsi === "string" ? target.deskripsi : ""
           );
           setVariasiList(target.variasi || []);
           return true;
@@ -141,88 +151,96 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
     const foundEdit = applyFromStore();
     void ensureBarangHydrated();
     const onStoreUpdate = () => {
-      applyFromStore();
+      if (editId && !initializedFormRef.current) {
+        applyFromStore();
+      } else {
+        refreshMeta();
+      }
     };
     window.addEventListener("summit_barang_updated", onStoreUpdate);
 
-    if (editId && foundEdit) {
+    if (editId) {
       return () => {
         window.removeEventListener("summit_barang_updated", onStoreUpdate);
       };
     }
 
-    const katNames = getStoredKategori().map((k) => k.nama);
-
-    // Default Tambah Baru (Sesuai Referensi Screenshot)
-    if (defaultJenis === "jual") {
-      setJenis("jual");
-      setFoto(null);
-      setNama("Gas Kaleng 230 g");
-      setKode("GAS");
-      setKategori("Alat masak");
-      setInfoSpesifikasi("Butana campuran, tabung 230 g");
-      setDeskripsi("Gas butana portabel untuk kompor camping outdoor.");
-      setVariasiList([
-        {
-          id: `v-jual-1`,
-          namaVariasi: "Merek Butana, 230 g",
-          spesifikasi: "Merek Butana, 230 g",
-          harga: 28000,
-          stok: 64,
-          batasStokMin: 10,
-          satuan: "pcs",
-          sku: "GAS-01",
-        },
-      ]);
-    } else {
-      setJenis("sewa");
-      setFoto("🧥");
-      setNama("Jaket Gunung");
-      setKode("JKT");
-      setKategori(katNames[0] || "Pakaian");
-      setInfoSpesifikasi("Waterproof, bahan ripstop");
-      setDeskripsi("Jaket outdoor tahan angin dan air untuk pendakian gunung.");
-      setVariasiList([
-        {
-          id: `v-1`,
-          namaVariasi: "Rimba · M",
-          merekId: "mrk-rmb",
-          merek: "Rimba",
-          ukuran: "M",
-          kodeVariasi: "JKT-RMB-M",
-          kodeUnitRange: "JKT001 – JKT008",
-          spesifikasi: "Merek Rimba, ukuran M",
-          harga: 25000,
-          stok: 8,
-        },
-        {
-          id: `v-2`,
-          namaVariasi: "Rimba · L",
-          merekId: "mrk-rmb",
-          merek: "Rimba",
-          ukuran: "L",
-          kodeVariasi: "JKT-RMB-L",
-          kodeUnitRange: "JKT009 – JKT016",
-          spesifikasi: "Merek Rimba, ukuran L",
-          harga: 25000,
-          stok: 8,
-        },
-        {
-          id: `v-3`,
-          namaVariasi: "Kelana · XL",
-          merekId: "mrk-kln",
-          merek: "Kelana",
-          ukuran: "XL",
-          kodeVariasi: "JKT-KLN-XL",
-          kodeUnitRange: "JKT017 – JKT022",
-          spesifikasi: "Merek Kelana, ukuran XL",
-          harga: 35000,
-          stok: 6,
-        },
-      ]);
-    }
+    const applyNewDefaults = () => {
+      if (foundEdit) return;
+      initializedFormRef.current = true;
+      const katNames = getStoredKategori().map((k) => k.nama);
+      if (defaultJenis === "jual") {
+        setJenis("jual");
+        setFoto(null);
+        setNama("Gas Kaleng 230 g");
+        setKode("GAS");
+        setKategori(katNames[0] || "Alat masak");
+        setInfoSpesifikasi("Butana campuran, tabung 230 g");
+        setDeskripsi("Gas butana portabel untuk kompor camping outdoor.");
+        setVariasiList([
+          {
+            id: `v-jual-1`,
+            namaVariasi: "Merek Butana, 230 g",
+            spesifikasi: "Merek Butana, 230 g",
+            harga: 28000,
+            stok: 64,
+            batasStokMin: 10,
+            satuan: "pcs",
+            sku: "GAS-01",
+          },
+        ]);
+      } else {
+        setJenis("sewa");
+        setFoto(null);
+        setNama("Jaket Gunung");
+        setKode("JKT");
+        setKategori(katNames[0] || "Pakaian");
+        setInfoSpesifikasi("Waterproof, bahan ripstop");
+        setDeskripsi("Jaket outdoor tahan angin dan air untuk pendakian gunung.");
+        setVariasiList([
+          {
+            id: `v-1`,
+            namaVariasi: "Rimba · M",
+            merekId: "mrk-rmb",
+            merek: "Rimba",
+            ukuran: "M",
+            kodeVariasi: "JKT-RMB-M",
+            kodeUnitRange: "JKT001 – JKT008",
+            spesifikasi: "Merek Rimba, ukuran M",
+            harga: 25000,
+            stok: 8,
+          },
+          {
+            id: `v-2`,
+            namaVariasi: "Rimba · L",
+            merekId: "mrk-rmb",
+            merek: "Rimba",
+            ukuran: "L",
+            kodeVariasi: "JKT-RMB-L",
+            kodeUnitRange: "JKT009 – JKT016",
+            spesifikasi: "Merek Rimba, ukuran L",
+            harga: 25000,
+            stok: 8,
+          },
+          {
+            id: `v-3`,
+            namaVariasi: "Kelana · XL",
+            merekId: "mrk-kln",
+            merek: "Kelana",
+            ukuran: "XL",
+            kodeVariasi: "JKT-KLN-XL",
+            kodeUnitRange: "JKT017 – JKT022",
+            spesifikasi: "Merek Kelana, ukuran XL",
+            harga: 35000,
+            stok: 6,
+          },
+        ]);
+      }
+    };
+    const defaultTimer = window.setTimeout(applyNewDefaults, 0);
 
     return () => {
+      window.clearTimeout(defaultTimer);
       window.removeEventListener("summit_barang_updated", onStoreUpdate);
     };
   }, [editId, defaultJenis]);
@@ -249,7 +267,7 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
         },
       ]);
     } else {
-      setFoto("🧥");
+      setFoto(null);
       setNama("Jaket Gunung");
       setKode("JKT");
       setKategori("Pakaian");
@@ -339,8 +357,8 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
     }
   };
 
-  const handleConfirmAddMerek = () => {
-    const res = addMerekSafe(newMerekNama, newMerekKode);
+  const handleConfirmAddMerek = async () => {
+    const res = await addMerekSafeAsync(newMerekNama, newMerekKode);
     if (!res.ok) {
       setMerekFeedback(res.error);
       return;
@@ -472,13 +490,14 @@ export function FormBarangPageContent({ role }: FormBarangPageContentProps) {
         kategori,
         jenis,
         informasiSpesifikasi: infoSpesifikasi,
+        customSpecs: activeCustomSpecs,
         deskripsi: deskripsi.trim() || "-",
         foto: foto || undefined,
         rentangHargaDisplay: priceDisplay,
         totalStokDisplay: `${totalUnit} ${jenis === "sewa" ? "unit" : "pcs"}`,
         ringkasanVariasi: ringkasan,
         variasi: normalizedVariasi,
-        terkaitTransaksi: isEditMode,
+        terkaitTransaksi: isEditMode ? existingTerkaitTx : false,
       });
 
       if (!saveRes.ok) {

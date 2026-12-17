@@ -46,6 +46,7 @@ export interface RiwayatStokDBItem {
   keterangan: string;
   petugas: string;
   waktu: string;
+  waktuIso?: string;
 }
 
 export interface RiwayatKondisiDBItem {
@@ -58,6 +59,7 @@ export interface RiwayatKondisiDBItem {
   catatan: string;
   petugas: string;
   waktu: string;
+  waktuIso?: string;
 }
 
 export interface MasterHydrationPayload {
@@ -174,23 +176,34 @@ async function getCurrentPenggunaInfo(
   return { id: null, nama: "Staf Toko" };
 }
 
-export async function uploadImageDataUrlIfNeeded(
+export async function uploadImageDataUrlWithStatus(
   supabase: SupabaseClient,
-  bucket: "barang" | "paket",
+  bucket: "barang" | "paket" | "avatar",
   codePrefix: string,
   foto: string | undefined | null
-): Promise<string | null> {
-  if (!foto) return null;
+): Promise<{ ok: true; url: string | null } | { ok: false; error: string }> {
+  if (!foto) return { ok: true, url: null };
   const trimmed = foto.trim();
-  if (!trimmed) return null;
+  if (!trimmed) return { ok: true, url: null };
 
+  // Hindari menyimpan emoji atau teks mentah ke kolom foto_url / foto
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.startsWith("/")) {
+    return { ok: true, url: trimmed };
+  }
   if (!trimmed.startsWith("data:image/")) {
-    return trimmed;
+    return { ok: true, url: null };
   }
 
   try {
     const res = await fetch(trimmed);
     const blob = await res.blob();
+    if (blob.size > 2 * 1024 * 1024) {
+      return {
+        ok: false,
+        error: `Ukuran foto melebihi batas bucket ${bucket} (maksimal 2 MB).`,
+      };
+    }
+
     const mime = blob.type || "image/png";
     const ext = mime.includes("webp")
       ? "webp"
@@ -206,16 +219,35 @@ export async function uploadImageDataUrlIfNeeded(
       .upload(filePath, blob, { contentType: mime, upsert: true });
 
     if (uploadErr) {
-      console.warn(`Upload ke bucket ${bucket} gagal:`, uploadErr.message);
-      return null;
+      return {
+        ok: false,
+        error: `Upload foto ke bucket ${bucket} gagal: ${uploadErr.message}`,
+      };
     }
 
     const { data: pubData } = supabase.storage.from(bucket).getPublicUrl(filePath);
-    return pubData.publicUrl || null;
+    return { ok: true, url: pubData.publicUrl || null };
   } catch (err) {
-    console.warn(`Gagal memproses gambar untuk bucket ${bucket}:`, err);
+    const msg = err instanceof Error ? err.message : "Gagal memproses file foto.";
+    return {
+      ok: false,
+      error: `Gagal mengunggah foto ke bucket ${bucket}: ${msg}`,
+    };
+  }
+}
+
+export async function uploadImageDataUrlIfNeeded(
+  supabase: SupabaseClient,
+  bucket: "barang" | "paket" | "avatar",
+  codePrefix: string,
+  foto: string | undefined | null
+): Promise<string | null> {
+  const res = await uploadImageDataUrlWithStatus(supabase, bucket, codePrefix, foto);
+  if (!res.ok) {
+    console.warn(res.error);
     return null;
   }
+  return res.url;
 }
 
 export async function fetchAllMasterFromSupabase(): Promise<MasterHydrationPayload | null> {
@@ -238,6 +270,9 @@ export async function fetchAllMasterFromSupabase(): Promise<MasterHydrationPaylo
     penggunaRes,
     riwayatStokRes,
     riwayatKondisiRes,
+    sewaItemLinkRes,
+    bookingItemLinkRes,
+    jualItemLinkRes,
   ] = await Promise.all([
     supabase
       .from("kategori_barang")
@@ -265,7 +300,6 @@ export async function fetchAllMasterFromSupabase(): Promise<MasterHydrationPaylo
       .select(
         "id, barang_id, merek_id, kode_variasi, spesifikasi, harga_sewa, harga_jual, stok_jual, stok_minimum, satuan, awalan_kode_unit, unit_terakhir, aktif"
       )
-      .eq("aktif", true)
       .order("id", { ascending: true }),
     supabase
       .from("unit_barang")
@@ -276,7 +310,7 @@ export async function fetchAllMasterFromSupabase(): Promise<MasterHydrationPaylo
       .select("id, kode, nama, foto, deskripsi, harga_sewa, aktif")
       .order("id", { ascending: true }),
     supabase.from("paket_isi").select("paket_id, variasi_id, jumlah"),
-    supabase.from("pengguna").select("id, nama_lengkap"),
+    supabase.rpc("get_staff_directory"),
     supabase
       .from("riwayat_stok")
       .select(
@@ -291,6 +325,9 @@ export async function fetchAllMasterFromSupabase(): Promise<MasterHydrationPaylo
       )
       .order("waktu", { ascending: false })
       .limit(50),
+    supabase.from("transaksi_sewa_item").select("variasi_id").not("variasi_id", "is", null),
+    supabase.from("booking_item").select("variasi_id").not("variasi_id", "is", null),
+    supabase.from("transaksi_jual_item").select("variasi_id").not("variasi_id", "is", null),
   ]);
 
   if (katRes.error || barangRes.error || varRes.error) {
@@ -309,7 +346,7 @@ export async function fetchAllMasterFromSupabase(): Promise<MasterHydrationPaylo
   const unitRows = unitRes.data ?? [];
   const paketRows = paketRes.data ?? [];
   const paketIsiRows = paketIsiRes.data ?? [];
-  const penggunaRows = penggunaRes.data ?? [];
+  const penggunaRows = (penggunaRes.data ?? []) as Array<{ id: number; nama_lengkap: string }>;
 
   const penggunaMap = new Map<string, string>();
   penggunaRows.forEach((p) => {
@@ -354,10 +391,35 @@ export async function fetchAllMasterFromSupabase(): Promise<MasterHydrationPaylo
   });
 
   const specsByBarang = new Map<string, string[]>();
+  const customSpecsByBarang = new Map<string, string[]>();
   specRows.forEach((s) => {
     const bId = String(s.barang_id);
     if (!specsByBarang.has(bId)) specsByBarang.set(bId, []);
     specsByBarang.get(bId)?.push(s.kunci);
+    if (!s.bawaan) {
+      if (!customSpecsByBarang.has(bId)) customSpecsByBarang.set(bId, []);
+      customSpecsByBarang.get(bId)?.push(s.kunci);
+    }
+  });
+
+  const linkedVariasiIds = new Set<string>();
+  (sewaItemLinkRes.data ?? []).forEach((r) => {
+    if (r.variasi_id != null) linkedVariasiIds.add(String(r.variasi_id));
+  });
+  (bookingItemLinkRes.data ?? []).forEach((r) => {
+    if (r.variasi_id != null) linkedVariasiIds.add(String(r.variasi_id));
+  });
+  (jualItemLinkRes.data ?? []).forEach((r) => {
+    if (r.variasi_id != null) linkedVariasiIds.add(String(r.variasi_id));
+  });
+  paketIsiRows.forEach((pi) => {
+    if (pi.variasi_id != null) linkedVariasiIds.add(String(pi.variasi_id));
+  });
+  const allVariasiIdsByBarang = new Map<string, string[]>();
+  varRows.forEach((v) => {
+    const bId = String(v.barang_id);
+    if (!allVariasiIdsByBarang.has(bId)) allVariasiIdsByBarang.set(bId, []);
+    allVariasiIdsByBarang.get(bId)?.push(String(v.id));
   });
 
   const variasiByBarang = new Map<string, VariasiBarang[]>();
@@ -446,8 +508,10 @@ export async function fetchAllMasterFromSupabase(): Promise<MasterHydrationPaylo
       awalanKodeUnit: v.awalan_kode_unit || undefined,
     };
 
-    if (!variasiByBarang.has(bId)) variasiByBarang.set(bId, []);
-    variasiByBarang.get(bId)?.push(mappedVar);
+    if (v.aktif) {
+      if (!variasiByBarang.has(bId)) variasiByBarang.set(bId, []);
+      variasiByBarang.get(bId)?.push(mappedVar);
+    }
 
     variasiMetaMap.set(String(v.id), {
       barangId: bId,
@@ -494,6 +558,13 @@ export async function fetchAllMasterFromSupabase(): Promise<MasterHydrationPaylo
         : `${vars.length} variasi · ${satuanDefault}`;
 
     const specKeys = specsByBarang.get(bId) ?? [];
+    const customSpecKeys = customSpecsByBarang.get(bId) ?? [];
+    const relatedVarIds = allVariasiIdsByBarang.get(bId) ?? [];
+    const isLinkedToTx =
+      relatedVarIds.some((vid) => linkedVariasiIds.has(vid)) ||
+      relatedVarIds.some((vid) =>
+        (unitsByVariasi[vid] ?? []).some((u) => u.kondisi === "Disewa")
+      );
 
     return {
       id: bId,
@@ -503,6 +574,7 @@ export async function fetchAllMasterFromSupabase(): Promise<MasterHydrationPaylo
       jenis: b.jenis,
       informasiSpesifikasi:
         specKeys.length > 0 ? specKeys.join(", ") : undefined,
+      customSpecs: customSpecKeys.length > 0 ? customSpecKeys : undefined,
       deskripsi: b.deskripsi || "—",
       foto: b.foto_url || undefined,
       sku: vars[0]?.kodeVariasi || b.kode,
@@ -511,6 +583,7 @@ export async function fetchAllMasterFromSupabase(): Promise<MasterHydrationPaylo
       totalStokDisplay,
       ringkasanVariasi,
       variasi: vars,
+      terkaitTransaksi: isLinkedToTx,
     };
   });
 
@@ -595,6 +668,7 @@ export async function fetchAllMasterFromSupabase(): Promise<MasterHydrationPaylo
           (r.pengguna_id ? penggunaMap.get(String(r.pengguna_id)) : null) ||
           "Staf Toko",
         waktu: formatShortTime(r.waktu),
+        waktuIso: r.waktu,
       };
     }
   );
@@ -615,6 +689,7 @@ export async function fetchAllMasterFromSupabase(): Promise<MasterHydrationPaylo
         (r.pengguna_id ? penggunaMap.get(String(r.pengguna_id)) : null) ||
         "Staf Toko",
       waktu: formatShortTime(r.waktu),
+      waktuIso: r.waktu,
     };
   });
 
@@ -792,13 +867,17 @@ export async function syncSaveBarangToSupabase(
     kategoriId = Number(newKat.id);
   }
 
-  // 2. Upload foto jika DataURL
-  const fotoUrl = await uploadImageDataUrlIfNeeded(
+  // 2. Upload foto jika DataURL (abaikan emoji)
+  const fotoUploadRes = await uploadImageDataUrlWithStatus(
     supabase,
     "barang",
     item.kode,
     item.foto
   );
+  if (!fotoUploadRes.ok) {
+    return { ok: false, error: fotoUploadRes.error };
+  }
+  const fotoUrl = fotoUploadRes.url;
 
   // 3. Upsert barang induk
   let barangDbId: number;
@@ -866,6 +945,60 @@ export async function syncSaveBarangToSupabase(
     }
   }
 
+  // 3b. Sinkronkan tabel barang_spesifikasi (maks 3 custom bawaan=false, sisanya bawaan=true)
+  await supabase.from("barang_spesifikasi").delete().eq("barang_id", barangDbId);
+  const customKeysClean = (item.customSpecs ?? [])
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 3);
+  const customKeyLowerSet = new Set(customKeysClean.map((k) => k.toLowerCase()));
+
+  const infoTokens = (item.informasiSpesifikasi || "")
+    .split(/[,\n]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && !customKeyLowerSet.has(s.toLowerCase()));
+
+  const specInsertRows: Array<{
+    barang_id: number;
+    kunci: string;
+    bawaan: boolean;
+    urutan: number;
+  }> = [];
+  const seenSpecKeys = new Set<string>();
+  let orderCounter = 1;
+
+  for (const k of infoTokens) {
+    const low = k.toLowerCase();
+    if (seenSpecKeys.has(low)) continue;
+    seenSpecKeys.add(low);
+    specInsertRows.push({
+      barang_id: barangDbId,
+      kunci: k,
+      bawaan: true,
+      urutan: orderCounter++,
+    });
+  }
+  for (const k of customKeysClean) {
+    const low = k.toLowerCase();
+    if (seenSpecKeys.has(low)) continue;
+    seenSpecKeys.add(low);
+    specInsertRows.push({
+      barang_id: barangDbId,
+      kunci: k,
+      bawaan: false,
+      urutan: orderCounter++,
+    });
+  }
+
+  if (specInsertRows.length > 0) {
+    const { error: specErr } = await supabase
+      .from("barang_spesifikasi")
+      .insert(specInsertRows);
+    if (specErr) {
+      return { ok: false, error: `Gagal menyimpan spesifikasi barang: ${specErr.message}` };
+    }
+  }
+
   // 4. Resolve merek map
   const { data: allMerek } = await supabase.from("merek").select("id, nama");
   const merekByName = new Map<string, number>();
@@ -907,14 +1040,14 @@ export async function syncSaveBarangToSupabase(
       harga_sewa: item.jenis === "sewa" ? Number(v.harga) || 0 : null,
       harga_jual: item.jenis === "jual" ? Number(v.harga) || 0 : null,
       stok_jual: item.jenis === "jual" ? Math.max(0, Number(v.stok) || 0) : null,
-      stok_minimum:
-        item.jenis === "jual"
-          ? Math.max(0, Number(v.batasStokMin ?? item.stokMinimum ?? 0))
-          : 0,
+      stok_minimum: Math.max(0, Number(v.batasStokMin ?? v.stokMinimum ?? item.stokMinimum ?? 0)),
       satuan: v.satuan || (item.jenis === "sewa" ? "unit" : "pcs"),
       awalan_kode_unit: item.jenis === "sewa" ? `${skuVar}-` : null,
       aktif: true,
     };
+
+    let resolvedVarDbId: number;
+    let isBrandNewVar = false;
 
     if (isNumericDbId(v.id)) {
       const varDbId = Number(v.id);
@@ -923,6 +1056,7 @@ export async function syncSaveBarangToSupabase(
         .update(payload)
         .eq("id", varDbId);
       if (vUpdErr) return { ok: false, error: vUpdErr.message };
+      resolvedVarDbId = varDbId;
       savedVarIds.add(varDbId);
     } else {
       const { data: existingVar } = await supabase
@@ -937,6 +1071,7 @@ export async function syncSaveBarangToSupabase(
           .update(payload)
           .eq("id", varDbId);
         if (vUpdErr) return { ok: false, error: vUpdErr.message };
+        resolvedVarDbId = varDbId;
         savedVarIds.add(varDbId);
       } else {
         const { data: insVar, error: vInsErr } = await supabase
@@ -950,19 +1085,82 @@ export async function syncSaveBarangToSupabase(
             error: vInsErr?.message || `Gagal menyimpan variasi ${skuVar}.`,
           };
         }
-        const newVarId = Number(insVar.id);
-        savedVarIds.add(newVarId);
+        resolvedVarDbId = Number(insVar.id);
+        isBrandNewVar = true;
+        savedVarIds.add(resolvedVarDbId);
+      }
+    }
 
-        // Jika form barang sewa baru menyertakan stok awal > 0, buat unit fisiknya sekalian
-        const initialUnits =
-          item.jenis === "sewa" ? Math.max(0, Number(v.stok) || 0) : 0;
-        if (initialUnits > 0) {
-          await syncAddUnitsToVariasiInSupabase(
-            String(newVarId),
-            initialUnits,
+    if (item.jenis === "sewa") {
+      const desiredUnits = Math.max(0, Number(v.stok) || 0);
+      if (isBrandNewVar) {
+        if (desiredUnits > 0) {
+          const addRes = await syncAddUnitsToVariasiInSupabase(
+            String(resolvedVarDbId),
+            desiredUnits,
             "Tersedia",
             "Unit awal saat tambah produk."
           );
+          if (!addRes.ok) {
+            return {
+              ok: false,
+              error: addRes.error || `Gagal membuat unit fisik untuk variasi ${skuVar}.`,
+            };
+          }
+        }
+      } else {
+        const { data: curUnits, error: curUnitErr } = await supabase
+          .from("unit_barang")
+          .select("id, kondisi")
+          .eq("variasi_id", resolvedVarDbId)
+          .order("id", { ascending: false });
+        if (curUnitErr) return { ok: false, error: curUnitErr.message };
+
+        const existingCount = (curUnits ?? []).length;
+        if (desiredUnits > existingCount) {
+          const addRes = await syncAddUnitsToVariasiInSupabase(
+            String(resolvedVarDbId),
+            desiredUnits - existingCount,
+            "Tersedia",
+            "Penambahan unit saat ubah data barang."
+          );
+          if (!addRes.ok) {
+            return {
+              ok: false,
+              error: addRes.error || `Gagal menambah unit variasi ${skuVar}.`,
+            };
+          }
+        } else if (desiredUnits < existingCount) {
+          const removeCount = existingCount - desiredUnits;
+          const tersediaUnits = (curUnits ?? []).filter((u) => u.kondisi === "tersedia");
+          if (tersediaUnits.length < removeCount) {
+            return {
+              ok: false,
+              error: `Tidak dapat mengurangi stok variasi ${skuVar} menjadi ${desiredUnits} unit karena hanya ${tersediaUnits.length} unit yang berstatus Tersedia.`,
+            };
+          }
+          const candidateIds = tersediaUnits.slice(0, removeCount).map((u) => Number(u.id));
+          const { error: delUnitErr } = await supabase
+            .from("unit_barang")
+            .delete()
+            .in("id", candidateIds);
+          if (delUnitErr) {
+            return {
+              ok: false,
+              error: `Pengurangan jumlah unit di form ditolak (${delUnitErr.message}). Gunakan menu Stok atau Detail Unit untuk mengubah kondisi unit yang sudah tercatat.`,
+            };
+          }
+          const pengguna = await getCurrentPenggunaInfo(supabase);
+          await supabase.from("riwayat_stok").insert({
+            variasi_id: resolvedVarDbId,
+            jenis: "kurang",
+            jumlah: removeCount,
+            stok_sebelum: existingCount,
+            stok_sesudah: desiredUnits,
+            alasan: "Pengurangan unit melalui form ubah barang",
+            keterangan: `Menghapus ${removeCount} unit berstatus Tersedia.`,
+            pengguna_id: pengguna.id,
+          });
         }
       }
     }
@@ -1152,6 +1350,83 @@ export async function syncAdjustJualStockInSupabase(
   return { ok: true };
 }
 
+export async function syncAdjustSewaStockInSupabase(
+  variasiId: string,
+  delta: number,
+  jenisMutasi: "tambah" | "kurang" | "penyesuaian",
+  alasan: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured() || !isNumericDbId(variasiId)) return { ok: true };
+  if (delta === 0) return { ok: true };
+  if (delta > 0) {
+    return syncAddUnitsToVariasiInSupabase(
+      variasiId,
+      delta,
+      "Tersedia",
+      alasan.trim() || "Penambahan stok unit sewa"
+    );
+  }
+
+  const supabase = createClient();
+  if (!supabase) return { ok: true };
+
+  const varIdNum = Number(variasiId);
+  const need = Math.abs(delta);
+  const { data: allVarUnits, error: fetchErr } = await supabase
+    .from("unit_barang")
+    .select("id, kondisi")
+    .eq("variasi_id", varIdNum)
+    .order("id", { ascending: false });
+
+  if (fetchErr) return { ok: false, error: fetchErr.message };
+
+  const tersediaUnits = (allVarUnits ?? []).filter((u) => u.kondisi === "tersedia");
+  if (tersediaUnits.length < need) {
+    return {
+      ok: false,
+      error: `Hanya tersisa ${tersediaUnits.length} unit berstatus Tersedia untuk dikurangi (dibutuhkan ${need} unit).`,
+    };
+  }
+
+  const targetKondisi: "rusak" | "perawatan" =
+    jenisMutasi === "kurang" ? "rusak" : "perawatan";
+  const targetIds = tersediaUnits.slice(0, need).map((u) => Number(u.id));
+
+  const { error: updErr } = await supabase
+    .from("unit_barang")
+    .update({
+      kondisi: targetKondisi,
+      catatan: alasan.trim() || "Penyesuaian stok sewa",
+    })
+    .in("id", targetIds);
+
+  if (updErr) return { ok: false, error: updErr.message };
+
+  const pengguna = await getCurrentPenggunaInfo(supabase);
+  await supabase.from("riwayat_kondisi_unit").insert(
+    targetIds.map((uid) => ({
+      unit_id: uid,
+      kondisi_lama: "tersedia" as const,
+      kondisi_baru: targetKondisi,
+      pengguna_id: pengguna.id,
+      catatan: alasan.trim() || "Penyesuaian stok melalui halaman Stok",
+    }))
+  );
+
+  await supabase.from("riwayat_stok").insert({
+    variasi_id: varIdNum,
+    jenis: jenisMutasi,
+    jumlah: need,
+    stok_sebelum: tersediaUnits.length,
+    stok_sesudah: tersediaUnits.length - need,
+    alasan: alasan.trim() || "Penyesuaian stok unit sewa",
+    keterangan: `${need} unit dialihkan ke kondisi ${targetKondisi}.`,
+    pengguna_id: pengguna.id,
+  });
+
+  return { ok: true };
+}
+
 export async function syncSavePaketToSupabase(
   record: PaketRecord,
   itemsInput?: Array<{ variasiId?: string; barangId?: string; nama: string; qty: number }>
@@ -1160,12 +1435,16 @@ export async function syncSavePaketToSupabase(
   const supabase = createClient();
   if (!supabase) return { ok: true, id: record.id };
 
-  const fotoUrl = await uploadImageDataUrlIfNeeded(
+  const fotoUploadRes = await uploadImageDataUrlWithStatus(
     supabase,
     "paket",
     record.kode,
     record.foto
   );
+  if (!fotoUploadRes.ok) {
+    return { ok: false, error: fotoUploadRes.error };
+  }
+  const fotoUrl = fotoUploadRes.url;
 
   let paketDbId: number;
   if (isNumericDbId(record.id)) {
@@ -1232,8 +1511,9 @@ export async function syncSavePaketToSupabase(
   if (resolvedItems.length > 0) {
     const { data: allVars } = await supabase
       .from("variasi_barang")
-      .select("id, barang_id, kode_variasi, barang!inner(id, nama, jenis)")
-      .eq("aktif", true);
+      .select("id, barang_id, kode_variasi, aktif, barang!inner(id, nama, jenis)")
+      .order("aktif", { ascending: false })
+      .order("id", { ascending: true });
 
     const isiRows: Array<{
       paket_id: number;
@@ -1289,7 +1569,10 @@ export async function syncSavePaketToSupabase(
         .from("paket_isi")
         .insert(isiRows);
       if (isiErr) {
-        console.warn("Gagal menyimpan isi paket:", isiErr.message);
+        return {
+          ok: false,
+          error: `Gagal menyimpan rincian isi paket: ${isiErr.message}`,
+        };
       }
     }
   }

@@ -1,7 +1,8 @@
 // components/transaksi-jual/types.ts
 
 export type MetodePembayaranJual = "tunai" | "qris" | "transfer";
-export type StatusTransaksiJual = "selesai" | "dibatalkan";
+export type StatusPembayaranJual = "lunas" | "belum_lunas" | "belum_dibayar";
+export type StatusTransaksiJual = "selesai" | "belum_lunas" | "dibatalkan";
 
 export interface TransaksiJualItem {
   id: string;
@@ -11,6 +12,14 @@ export interface TransaksiJualItem {
   jumlah: number;
   hargaSatuan: number;
   subtotal: number;
+}
+
+export interface JualPembayaranEntry {
+  id: string;
+  metode: MetodePembayaranJual;
+  nominal: number;
+  tanggalIso: string; // YYYY-MM-DD (Asia/Jakarta)
+  waktuIso: string;
 }
 
 export interface PelangganJual {
@@ -32,9 +41,12 @@ export interface TransaksiJualRecord {
   diskon: number;
   total: number;
   nominalBayar: number;
+  totalDibayar?: number;
   kembalian: number;
   metodeBayar: MetodePembayaranJual;
   status: StatusTransaksiJual;
+  statusPembayaran?: StatusPembayaranJual;
+  pembayaranList?: JualPembayaranEntry[];
   catatan?: string;
 }
 
@@ -50,7 +62,10 @@ export interface ProdukJualItem {
 
 export interface JualFilterState {
   searchQuery: string;
-  status: "semua" | "selesai" | "dibatalkan";
+  status: "semua" | "selesai" | "belum_lunas" | "dibatalkan";
   metode: "semua" | "tunai" | "qris" | "transfer";
   dateRange: string;
+  datePreset?: "bulan_ini" | "7_hari" | "semua" | "custom";
+  startDate?: string;
+  endDate?: string;
 }

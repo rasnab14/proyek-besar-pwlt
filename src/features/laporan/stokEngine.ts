@@ -9,6 +9,7 @@ import {
   hasBarangHydrated,
 } from "@/features/barang/barangStore";
 import { INITIAL_BARANG } from "@/features/barang/mockData";
+import type { UnitBarangDBRecord } from "@/features/barang/barangSupabase";
 import { BarangRecord } from "@/features/barang/types";
 import {
   ensureBookingHydrated,
@@ -31,7 +32,7 @@ import {
   hasSewaHydrated,
 } from "@/features/transaksi-sewa/sewaStore";
 import { TransaksiSewaRecord } from "@/features/transaksi-sewa/types";
-import { formatTanggalSingkat } from "./keuanganEngine";
+import { formatTanggalSingkat, parseDateToIso } from "./keuanganEngine";
 import {
   AlokasiBookingSewaItem,
   BarisDetailStokBarang,
@@ -49,6 +50,7 @@ export interface StokSources {
   bookings: BookingRecord[];
   sewa: TransaksiSewaRecord[];
   riwayat: RiwayatAktivitasRecord[];
+  unitsMap?: Record<string, UnitBarangDBRecord[]>;
 }
 
 const EMPTY_STOK_SOURCES: StokSources = {
@@ -140,6 +142,9 @@ export function getStokSourcesSnapshot(): StokSources {
       sewaReady ? "1" : "0",
       riwReady ? "1" : "0",
       localStorage.getItem("summit_data_barang") ?? "",
+      localStorage.getItem("summit_data_units_map") ?? "",
+      localStorage.getItem("summit_data_stock_history") ?? "",
+      localStorage.getItem("summit_data_unit_history") ?? "",
       localStorage.getItem("summit_bookings_data") ?? "",
       localStorage.getItem("summit_transaksi_sewa_data") ?? "",
       localStorage.getItem("summit_riwayat_aktivitas") ?? "",
@@ -154,6 +159,7 @@ export function getStokSourcesSnapshot(): StokSources {
       bookings: bookReady ? getStoredBookings() : [],
       sewa: sewaReady ? getStoredTransaksiSewa() : [],
       riwayat: riwReady ? getStoredRiwayat() : [],
+      unitsMap: barReady ? getAllUnitsMap() : {},
     };
 
     cachedStokSig = sig;
@@ -214,10 +220,14 @@ export function buildLaporanStok(
   // Hitung alokasi & barang di pelanggan dari data Booking + Sewa Admin
   const alokasiMap = new Map<string, { dibooking: number; diPelanggan: number }>();
 
-  const linkedBookingKeys = new Set<string>();
+  const linkedTakenBookingKeys = new Set<string>();
   for (const tx of sources.sewa) {
-    if (tx.bookingId) linkedBookingKeys.add(tx.bookingId.toLowerCase());
-    if (tx.bookingKode) linkedBookingKeys.add(tx.bookingKode.toLowerCase());
+    if (tx.statusOperasional === "batal") continue;
+
+    if (tx.statusPengambilan === "sudah_diambil") {
+      if (tx.bookingId) linkedTakenBookingKeys.add(tx.bookingId.toLowerCase());
+      if (tx.bookingKode) linkedTakenBookingKeys.add(tx.bookingKode.toLowerCase());
+    }
 
     if (tx.statusPengambilan === "sudah_diambil" && tx.statusPengembalian !== "seluruhnya") {
       for (const it of tx.items || []) {
@@ -241,10 +251,10 @@ export function buildLaporanStok(
 
   for (const bk of sources.bookings) {
     if (bk.status !== "selesai") continue;
-    const isLinked =
-      linkedBookingKeys.has(bk.id.toLowerCase()) ||
-      linkedBookingKeys.has(bk.kode.toLowerCase());
-    if (isLinked) continue;
+    const isAlreadyTaken =
+      linkedTakenBookingKeys.has(bk.id.toLowerCase()) ||
+      linkedTakenBookingKeys.has(bk.kode.toLowerCase());
+    if (isAlreadyTaken) continue;
     if (!bookingOverlapsPeriode(bk, periode)) continue;
 
     for (const it of bk.items || []) {
@@ -300,6 +310,8 @@ export function buildLaporanStok(
 
   const detailBarang: BarisDetailStokBarang[] = [];
 
+  const unitsMap = sources.unitsMap ?? getAllUnitsMap();
+
   for (const b of filteredBarang) {
     const vars = b.variasi || [];
     const totalStokBarang = vars.reduce((sum, v) => sum + (Number(v.stok) || 0), 0);
@@ -325,7 +337,11 @@ export function buildLaporanStok(
 
     // Baris detail per variasi
     const activeDisewaCount = sources.sewa.reduce((acc, tx) => {
-      if (tx.statusPengambilan !== "sudah_diambil" || tx.statusPengembalian === "seluruhnya") {
+      if (
+        tx.statusOperasional === "batal" ||
+        tx.statusPengambilan !== "sudah_diambil" ||
+        tx.statusPengembalian === "seluruhnya"
+      ) {
         return acc;
       }
       const matched = (tx.items || []).filter(
@@ -338,27 +354,74 @@ export function buildLaporanStok(
 
     for (const v of vars) {
       const stokVar = Number(v.stok) || 0;
-      const kondisiUtama: KondisiStokLaporan =
-        b.jenis === "sewa" && activeDisewaCount > 0 && stokVar > 0 && activeDisewaCount >= stokVar
-          ? "disewa"
-          : "tersedia";
+      const unitList = b.jenis === "sewa" ? unitsMap[v.id] || [] : [];
+      const counts: RingkasanKondisiStok = {
+        tersedia: 0,
+        disewa: 0,
+        dicuci: 0,
+        persiapan: 0,
+        rusak: 0,
+        perawatan: 0,
+      };
+      if (unitList.length > 0) {
+        unitList.forEach((u) => {
+          const cond = u.kondisi.toLowerCase();
+          if (cond === "disewa") counts.disewa += 1;
+          else if (cond === "dicuci") counts.dicuci += 1;
+          else if (cond === "persiapan") counts.persiapan += 1;
+          else if (cond === "rusak") counts.rusak += 1;
+          else if (cond === "perawatan") counts.perawatan += 1;
+          else counts.tersedia += 1;
+        });
+      }
 
-      if (filter.status !== "semua" && kondisiUtama !== filter.status) {
-        if (!(filter.status === "disewa" && b.jenis === "sewa" && activeDisewaCount > 0)) {
-          continue;
+      let kondisiUtama: KondisiStokLaporan = "tersedia";
+      if (b.jenis === "sewa" && unitList.length > 0) {
+        if (counts.rusak > 0) kondisiUtama = "rusak";
+        else if (counts.perawatan > 0) kondisiUtama = "perawatan";
+        else if (counts.dicuci > 0) kondisiUtama = "dicuci";
+        else if (counts.persiapan > 0) kondisiUtama = "persiapan";
+        else if (counts.disewa > 0) kondisiUtama = "disewa";
+        else kondisiUtama = "tersedia";
+      } else if (
+        b.jenis === "sewa" &&
+        activeDisewaCount > 0 &&
+        stokVar > 0 &&
+        activeDisewaCount >= stokVar
+      ) {
+        kondisiUtama = "disewa";
+      }
+
+      if (filter.status !== "semua") {
+        if (b.jenis === "sewa" && unitList.length > 0) {
+          if ((counts[filter.status] || 0) === 0) continue;
+        } else if (kondisiUtama !== filter.status) {
+          if (!(filter.status === "disewa" && b.jenis === "sewa" && activeDisewaCount > 0)) {
+            continue;
+          }
         }
       }
 
-      const statusRingkas =
-        b.jenis === "jual"
-          ? stokVar === 0
+      let statusRingkas: string;
+      if (b.jenis === "jual") {
+        statusRingkas =
+          stokVar === 0
             ? "Habis"
             : stokVar <= (v.batasStokMin || b.stokMinimum || 10)
               ? "Menipis"
-              : "Aman"
-          : activeDisewaCount > 0
-            ? `${activeDisewaCount} sedang disewa`
-            : "Tersedia";
+              : "Aman";
+      } else if (unitList.length > 0) {
+        const parts: string[] = [];
+        if (counts.disewa > 0) parts.push(`${counts.disewa} disewa`);
+        if (counts.dicuci > 0) parts.push(`${counts.dicuci} dicuci`);
+        if (counts.persiapan > 0) parts.push(`${counts.persiapan} persiapan`);
+        if (counts.rusak > 0) parts.push(`${counts.rusak} rusak`);
+        if (counts.perawatan > 0) parts.push(`${counts.perawatan} perawatan`);
+        statusRingkas =
+          parts.length > 0 ? parts.join(", ") : stokVar === 0 ? "Kosong" : "Tersedia";
+      } else {
+        statusRingkas = activeDisewaCount > 0 ? `${activeDisewaCount} sedang disewa` : "Tersedia";
+      }
 
       detailBarang.push({
         id: `${b.id}-${v.id}`,
@@ -371,6 +434,7 @@ export function buildLaporanStok(
         satuan: b.jenis === "sewa" ? "unit" : "pcs",
         statusRingkas,
         kondisiUtama,
+        kondisiCounts: b.jenis === "sewa" && unitList.length > 0 ? counts : undefined,
       });
     }
   }
@@ -378,7 +442,6 @@ export function buildLaporanStok(
   let kondisi: RingkasanKondisiStok;
 
   if (isSupabaseConfigured()) {
-    const unitsMap = getAllUnitsMap();
     const realCounts: RingkasanKondisiStok = {
       tersedia: 0,
       disewa: 0,
@@ -460,7 +523,13 @@ export function buildLaporanStok(
 
   // Pergerakan stok & perubahan kondisi dari Riwayat Aktivitas + baseline historis
   const liveMovements: PergerakanStokItem[] = [];
+  const seenStockIds = new Set<string>();
+  const seenKondisiIds = new Set<string>();
+
   for (const r of sources.riwayat) {
+    if (r.id.startsWith("stk-")) seenStockIds.add(r.id.slice(4));
+    if (r.id.startsWith("knd-")) seenKondisiIds.add(r.id.slice(4));
+
     const isStokRelated =
       r.entitas === "unit_barang" ||
       r.jenis === "ubah_kondisi" ||
@@ -489,11 +558,15 @@ export function buildLaporanStok(
   const mergedMovements = [...liveMovements];
   if (isSupabaseConfigured()) {
     getStoredStockHistory().forEach((s) => {
-      const tanggalIso = (s.waktu || "").slice(0, 10) || new Date().toISOString().slice(0, 10);
+      if (seenStockIds.has(String(s.id))) return;
+      const tanggalIso =
+        parseDateToIso(s.waktuIso) ||
+        parseDateToIso(s.waktu) ||
+        new Date().toISOString().slice(0, 10);
       mergedMovements.push({
         id: `db-stk-${s.id}`,
         tanggalIso,
-        waktuDisplay: formatTanggalSingkat(tanggalIso),
+        waktuDisplay: s.waktu && s.waktu !== "—" ? s.waktu : formatTanggalSingkat(tanggalIso),
         barangUnit: `${s.produkNama} (${s.variasiNama})`,
         tipe: "penyesuaian",
         perubahan: `${s.alasan || s.jenis} (${s.delta >= 0 ? `+${s.delta}` : s.delta})${s.keterangan ? ` · ${s.keterangan}` : ""}`,
@@ -503,12 +576,16 @@ export function buildLaporanStok(
     });
 
     getStoredUnitConditionHistory().forEach((k) => {
-      const tanggalIso = (k.waktu || "").slice(0, 10) || new Date().toISOString().slice(0, 10);
+      if (seenKondisiIds.has(String(k.id))) return;
+      const tanggalIso =
+        parseDateToIso(k.waktuIso) ||
+        parseDateToIso(k.waktu) ||
+        new Date().toISOString().slice(0, 10);
       const text = `${k.kondisiLama || "—"} -> ${k.kondisiBaru}`;
       mergedMovements.push({
         id: `db-knd-${k.id}`,
         tanggalIso,
-        waktuDisplay: formatTanggalSingkat(tanggalIso),
+        waktuDisplay: k.waktu && k.waktu !== "—" ? k.waktu : formatTanggalSingkat(tanggalIso),
         barangUnit: k.kodeUnit,
         tipe: "kondisi",
         perubahan: text,

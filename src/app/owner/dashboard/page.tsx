@@ -189,55 +189,46 @@ export default function OwnerDashboardPage() {
       { query: "", metode: "semua", sortBy: "jumlah" }
     );
 
-    // 3 bulan & tahun menggunakan window agregasi langsung dari kSources
-    const last3Months = new Set(getPreviousMonths(activeMonth, 3));
-    const sumMonths = (monthsSet: Set<string> | null, yearFilter: string | null) => {
+    // 3 bulan & tahun menggunakan engine laporan bulanan agar aturan pembayaran, biaya tambahan, & DP hangus konsisten
+    const last3MonthsList = getPreviousMonths(activeMonth, 3);
+    const last3MonthsSet = new Set(last3MonthsList);
+    const yearMonthsList = Array.from(
+      { length: 12 },
+      (_, i) => `${currentDisplay.yearStr}-${String(i + 1).padStart(2, "0")}`
+    );
+
+    const aggregateMonths = (months: string[]) => {
       let pendapatan = 0;
       let pengeluaran = 0;
       let sewaCount = 0;
       let jualCount = 0;
-      const inRange = (iso: string) => {
-        if (!iso) return false;
-        if (yearFilter) return iso.slice(0, 4) === yearFilter;
-        return monthsSet ? monthsSet.has(iso.slice(0, 7)) : false;
-      };
-      kSources.sewa.forEach((tx) => {
-        const tgl = (tx.tglMulai || tx.waktuDibuat || "").slice(0, 10);
-        if (!inRange(tgl)) return;
-        sewaCount++;
-        const isLunas = tx.status === "lunas" || tx.statusPembayaran === "lunas";
-        const tagihan = Number(tx.totalTagihan) || 0;
-        const sisa = isLunas ? 0 : Math.max(0, Number(tx.sisaTagihan) || 0);
-        pendapatan += Math.max(0, tagihan - sisa);
-      });
-      kSources.jual.forEach((tx) => {
-        const tgl = (tx.waktu || "").slice(0, 10);
-        if (!inRange(tgl) || tx.status !== "selesai") return;
-        jualCount++;
-        pendapatan += Number(tx.total) || 0;
-      });
-      kSources.bookings.forEach((bk) => {
-        if (bk.status !== "dibatalkan") return;
-        const tgl = (bk.waktuPembatalan?.slice(0, 10) || bk.tanggalBooking || "").slice(0, 10);
-        if (!inRange(tgl)) return;
-        if (bk.dpStatus === "hangus" || (bk.dpNominal || 0) > 0) {
-          pendapatan += Number(bk.dpNominal) || 0;
-        }
-      });
-      kSources.pengeluaran.forEach((p) => {
-        if (!inRange((p.tanggal || "").slice(0, 10))) return;
-        pengeluaran += Number(p.nominal) || 0;
-      });
+      for (const monthIso of months) {
+        const p = { mode: "bulanan" as const, tanggal: activeDate, bulan: monthIso };
+        const keu = buildLaporanKeuangan(kSources, p);
+        const sew = buildLaporanPenyewaan(kSources, p, { query: "", status: "semua" });
+        const jul = buildLaporanPenjualan(kSources, p, {
+          query: "",
+          metode: "semua",
+          sortBy: "jumlah",
+        });
+        pendapatan += keu.totalPembayaranDiterima;
+        pengeluaran += keu.totalPengeluaran;
+        sewaCount += sew.jumlahTransaksi;
+        jualCount += jul.jumlahTransaksi;
+      }
       return { pendapatan, pengeluaran, sewaCount, jualCount };
     };
 
-    const agg3Bulan = sumMonths(last3Months, null);
-    const aggTahun = sumMonths(null, currentDisplay.yearStr);
+    const agg3Bulan = aggregateMonths(last3MonthsList);
+    const aggTahun = aggregateMonths(yearMonthsList);
 
     const bookingSelesaiCount = kSources.bookings.filter((b) => b.status === "selesai").length;
     const bookingBatalCount = kSources.bookings.filter((b) => b.status === "dibatalkan").length;
     const sewaBerjalanCount = kSources.sewa.filter(
-      (tx) => tx.statusPengambilan === "sudah_diambil" && tx.statusPengembalian !== "seluruhnya"
+      (tx) =>
+        tx.statusOperasional !== "batal" &&
+        tx.statusPengambilan === "sudah_diambil" &&
+        tx.statusPengembalian !== "seluruhnya"
     ).length;
 
     const kpiData = {
@@ -283,14 +274,27 @@ export default function OwnerDashboardPage() {
       },
     };
 
-    // Transaksi & Hourly Chart dari store nyata (filter tanggal untuk harian, atau seluruh bulan terpilih)
+    // Transaksi & Hourly Chart dari store nyata (mendukung harian, bulan, 3bulan, tahun)
+    const matchesSelectedPeriod = (iso: string) => {
+      if (!iso) return false;
+      if (selectedPeriod === "harian") return iso === activeDate;
+      if (selectedPeriod === "bulan") return iso.slice(0, 7) === activeMonth;
+      if (selectedPeriod === "3bulan") return last3MonthsSet.has(iso.slice(0, 7));
+      return iso.slice(0, 4) === currentDisplay.yearStr;
+    };
+
     const txPool: TransactionItem[] = [];
     kSources.jual.forEach((tx) => {
+      if (tx.status === "dibatalkan") return;
       const iso = (tx.waktu || "").slice(0, 10);
-      const matches = selectedPeriod === "harian" ? iso === activeDate : iso.slice(0, 7) === activeMonth;
-      if (!matches) return;
+      if (!matchesSelectedPeriod(iso)) return;
       const hour = parseHourFromTimeText(tx.waktu);
       const timeStr = tx.waktu?.split(" ")[1]?.replace(":", ".") || `${String(hour).padStart(2, "0")}.00`;
+      const isJualLunas = tx.status === "selesai" || tx.statusPembayaran === "lunas";
+      const totalJual = Number(tx.total) || 0;
+      const paidVal = isJualLunas
+        ? totalJual
+        : Math.min(totalJual, Math.max(0, Number(tx.totalDibayar) || 0));
       txPool.push({
         id: `j-${tx.id}`,
         code: tx.kode,
@@ -298,21 +302,24 @@ export default function OwnerDashboardPage() {
         items: tx.barangRingkasan || "-",
         time: timeStr,
         hour,
-        price: formatRupiah(Number(tx.total) || 0),
-        priceNum: Number(tx.total) || 0,
-        status: `Lunas (${(tx.metodeBayar || "tunai").toUpperCase()})`,
+        price: formatRupiah(paidVal),
+        priceNum: paidVal,
+        status: `${isJualLunas ? "Lunas" : "Belum lunas"} (${(tx.metodeBayar || "tunai").toUpperCase()})`,
         kasir: tx.kasir || "Admin Toko",
       });
     });
 
     kSources.sewa.forEach((tx) => {
+      if (tx.statusOperasional === "batal") return;
       const iso = (tx.tglMulai || tx.waktuDibuat || "").slice(0, 10);
-      const matches = selectedPeriod === "harian" ? iso === activeDate : iso.slice(0, 7) === activeMonth;
-      if (!matches) return;
+      if (!matchesSelectedPeriod(iso)) return;
       const hour = parseHourFromTimeText(tx.waktuDibuat);
       const timeStr = tx.waktuDibuat?.match(/\d{2}:\d{2}/)?.[0]?.replace(":", ".") || `${String(hour).padStart(2, "0")}.00`;
       const isLunas = tx.status === "lunas" || tx.statusPembayaran === "lunas";
-      const val = Number(tx.totalTagihan) || 0;
+      const totalTagihan = Number(tx.totalTagihan) || 0;
+      const paidVal = isLunas
+        ? totalTagihan
+        : Math.max(0, totalTagihan - Math.max(0, Number(tx.sisaTagihan) || 0));
       txPool.push({
         id: `s-${tx.id}`,
         code: tx.kode,
@@ -320,10 +327,10 @@ export default function OwnerDashboardPage() {
         items: `${tx.barangDiPelanggan || "-"} · ${tx.durasiHari} hari`,
         time: timeStr,
         hour,
-        price: formatRupiah(val),
-        priceNum: val,
+        price: formatRupiah(paidVal),
+        priceNum: paidVal,
         status: `${isLunas ? "Lunas" : "Belum lunas"} (${(tx.metodePelunasan || "tunai").toUpperCase()})`,
-        kasir: "Admin Toko",
+        kasir: tx.dibuatOleh || "Admin Toko",
       });
     });
 
@@ -335,15 +342,9 @@ export default function OwnerDashboardPage() {
       hourSums[t.hour] = (hourSums[t.hour] || 0) + t.priceNum;
     });
     const maxHourAmount = Math.max(1, ...Object.values(hourSums));
-    let busiestHour = 10;
-    let busiestAmt = -1;
     const hourlyData = Array.from({ length: 14 }, (_, i) => {
       const hour = 8 + i;
       const amt = hourSums[hour] || 0;
-      if (amt > busiestAmt) {
-        busiestAmt = amt;
-        busiestHour = hour;
-      }
       const pct = amt === 0 ? 8 : Math.max(15, Math.round((amt / maxHourAmount) * 90));
       return {
         hour,
@@ -352,6 +353,10 @@ export default function OwnerDashboardPage() {
         rawAmount: amt,
       };
     });
+    const busiestHour = hourlyData.reduce(
+      (best, cur) => (cur.rawAmount > best.rawAmount ? cur : best),
+      hourlyData[0] ?? { hour: 10, rawAmount: -1 }
+    ).hour;
     const chartTotalAmount = txPool.reduce((acc, t) => acc + t.priceNum, 0);
 
     // Stok & Kondisi Barang + Pelanggan + Riwayat
@@ -367,12 +372,20 @@ export default function OwnerDashboardPage() {
     );
 
     const dikembalikanCount = kSources.sewa.filter(
-      (tx) => tx.statusPengambilan === "sudah_diambil" && tx.statusPengembalian === "seluruhnya"
+      (tx) =>
+        tx.statusOperasional !== "batal" &&
+        tx.statusPengambilan === "sudah_diambil" &&
+        tx.statusPengembalian === "seluruhnya"
     ).length;
 
     const kondisiDetails = {
       disewa: kSources.sewa
-        .filter((tx) => tx.statusPengambilan === "sudah_diambil" && tx.statusPengembalian !== "seluruhnya")
+        .filter(
+          (tx) =>
+            tx.statusOperasional !== "batal" &&
+            tx.statusPengambilan === "sudah_diambil" &&
+            tx.statusPengembalian !== "seluruhnya"
+        )
         .slice(0, 6)
         .map((tx) => ({
           name: tx.barangDiPelanggan || tx.kode,
@@ -380,19 +393,31 @@ export default function OwnerDashboardPage() {
           due: `Kembali ${formatTanggalSingkat(tx.tglSelesai)}`,
         })),
       persiapan: stokReport.detailBarang
-        .filter((b) => b.kondisiUtama === "persiapan" || b.kondisiUtama === "dicuci")
+        .filter((b) =>
+          b.kondisiCounts
+            ? b.kondisiCounts.persiapan + b.kondisiCounts.dicuci > 0
+            : b.kondisiUtama === "persiapan" || b.kondisiUtama === "dicuci"
+        )
         .slice(0, 6)
         .map((b) => ({
           name: `${b.namaBarang} (${b.variasiNama})`,
-          status: b.statusRingkas,
+          status: b.kondisiCounts
+            ? `${b.kondisiCounts.persiapan} persiapan · ${b.kondisiCounts.dicuci} dicuci`
+            : b.statusRingkas,
           due: b.kategori,
         })),
       rusak: stokReport.detailBarang
-        .filter((b) => b.kondisiUtama === "rusak" || b.kondisiUtama === "perawatan")
+        .filter((b) =>
+          b.kondisiCounts
+            ? b.kondisiCounts.rusak + b.kondisiCounts.perawatan > 0
+            : b.kondisiUtama === "rusak" || b.kondisiUtama === "perawatan"
+        )
         .slice(0, 6)
         .map((b) => ({
           name: `${b.namaBarang} (${b.variasiNama})`,
-          status: b.statusRingkas,
+          status: b.kondisiCounts
+            ? `${b.kondisiCounts.rusak} rusak · ${b.kondisiCounts.perawatan} perawatan`
+            : b.statusRingkas,
           due: b.kategori,
         })),
     };
@@ -584,7 +609,11 @@ export default function OwnerDashboardPage() {
               className="date-today-btn"
               onClick={() => {
                 setDayOffset(0);
-                showToast("Reset ke tanggal acuan demo: 2 Nov 2026");
+                showToast(
+                  isSupabaseConfigured()
+                    ? `Reset ke hari ini (${formatTanggalSingkat(getTodayIso())})`
+                    : "Reset ke tanggal acuan demo: 2 Nov 2026"
+                );
               }}
             >
               Reset tanggal
@@ -796,7 +825,14 @@ export default function OwnerDashboardPage() {
         <div className="trans-header">
           <h2 className="card-title">
             <span className="card-dot" />
-            Transaksi {selectedPeriod === "harian" ? "pada tanggal ini" : `pada ${liveData.activeMonthLabel}`}
+            Transaksi{" "}
+            {selectedPeriod === "harian"
+              ? "pada tanggal ini"
+              : selectedPeriod === "bulan"
+                ? `pada ${liveData.activeMonthLabel}`
+                : selectedPeriod === "3bulan"
+                  ? "3 bulan terakhir"
+                  : `tahun ${currentDisplay.yearStr}`}
           </h2>
           <p className="card-subtitle">
             {selectedHour !== null

@@ -38,18 +38,15 @@
 .page-transition-content {
   width: 100%;
   min-height: 100%;
-  animation: pageFadeSlideIn 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  will-change: opacity, transform;
+  animation: pageFadeSlideIn 220ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @keyframes pageFadeSlideIn {
   0% {
     opacity: 0;
-    transform: translateY(8px);
   }
   100% {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 

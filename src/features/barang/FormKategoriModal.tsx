@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { upsertKategoriSafe } from "./barangStore";
+import { upsertKategoriSafeAsync } from "./barangStore";
 import { KategoriRecord } from "./types";
 
 interface FormKategoriModalProps {
@@ -29,6 +29,7 @@ function FormKategoriInner({
     editingKategori && editingKategori.deskripsi !== "—" ? editingKategori.deskripsi : ""
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -38,34 +39,40 @@ function FormKategoriInner({
     return () => window.removeEventListener("keydown", handleKey);
   }, [onClose]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     setErrorMsg(null);
+    setIsSaving(true);
 
-    const res = upsertKategoriSafe(
-      {
-        id: editingKategori ? editingKategori.id : `kat-${Date.now()}`,
-        nama,
-        deskripsi,
-        jumlahBarang: editingKategori ? editingKategori.jumlahBarang : 0,
-      },
-      {
-        previousNama: editingKategori?.nama,
-        actorRole: role,
+    try {
+      const res = await upsertKategoriSafeAsync(
+        {
+          id: editingKategori ? editingKategori.id : `kat-${Date.now()}`,
+          nama,
+          deskripsi,
+          jumlahBarang: editingKategori ? editingKategori.jumlahBarang : 0,
+        },
+        {
+          previousNama: editingKategori?.nama,
+          actorRole: role,
+        }
+      );
+
+      if (!res.ok) {
+        setErrorMsg(res.error);
+        return;
       }
-    );
 
-    if (!res.ok) {
-      setErrorMsg(res.error);
-      return;
+      onSuccess(
+        isEdit
+          ? `Kategori "${res.record.nama}" berhasil diperbarui.`
+          : `Kategori baru "${res.record.nama}" berhasil ditambahkan.`
+      );
+      onClose();
+    } finally {
+      setIsSaving(false);
     }
-
-    onSuccess(
-      isEdit
-        ? `Kategori "${res.record.nama}" berhasil diperbarui.`
-        : `Kategori baru "${res.record.nama}" berhasil ditambahkan.`
-    );
-    onClose();
   };
 
   return (
@@ -129,8 +136,8 @@ function FormKategoriInner({
             <button type="button" className="btn" onClick={onClose}>
               Batal
             </button>
-            <button type="submit" className="btn pri">
-              Simpan Kategori
+            <button type="submit" disabled={isSaving} className="btn pri">
+              {isSaving ? "Menyimpan..." : "Simpan Kategori"}
             </button>
           </div>
         </form>

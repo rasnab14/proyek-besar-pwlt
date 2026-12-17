@@ -35,6 +35,33 @@ export interface SewaAuditLog {
   catatan?: string;
 }
 
+export interface SewaPembayaranEntry {
+  id: string;
+  jenis: "dp" | "pelunasan" | "biaya_tambahan";
+  metode: MetodePembayaran;
+  nominal: number;
+  tanggalIso: string; // YYYY-MM-DD (Asia/Jakarta)
+  waktuIso: string;
+}
+
+export interface SewaBiayaTambahanEntry {
+  id: string;
+  jenis: "denda_keterlambatan" | "kerusakan" | "kehilangan";
+  nominal: number;
+  alasan: string;
+  tanggalIso: string; // YYYY-MM-DD (Asia/Jakarta)
+  waktuIso: string;
+}
+
+export interface SewaAssignedUnit {
+  sewaUnitId: string;
+  unitId: string;
+  kodeUnit: string;
+  namaBarang: string;
+  waktuKembali?: string | null;
+  kondisiKembali?: string | null;
+}
+
 export interface TransaksiSewaRecord {
   id: string; // e.g. "ts-0413"
   kode: string; // e.g. "TS-0413"
@@ -48,10 +75,16 @@ export interface TransaksiSewaRecord {
   durasiHari: number;
   periodeDisplay: string; // e.g. "2 - 5 Nov"
   items: SewaItem[];
+  assignedUnits?: SewaAssignedUnit[];
   barangDiPelanggan: string; // Teks ringkasan barang di pelanggan (untuk Owner view)
+  diskon?: number;
+  totalSewa?: number;
   totalTagihan: number;
   dpNominal: number; // 0 jika tanpa DP / langsung
+  totalDibayar?: number;
   sisaTagihan: number; // totalTagihan - (dpNominal + pelunasan)
+  pembayaranList?: SewaPembayaranEntry[];
+  biayaTambahanList?: SewaBiayaTambahanEntry[];
   statusPengambilan: StatusPengambilan;
   status: StatusSewa; // "lunas" | "belum_lunas"
   statusPembayaran?: StatusSewa;

@@ -10,6 +10,7 @@ interface SewaDetailModalProps {
   onClose: () => void;
   onOpenReceipt: (record: TransaksiSewaRecord) => void;
   onProcessHandover?: (record: TransaksiSewaRecord) => void;
+  onGoToPengembalian?: (record: TransaksiSewaRecord) => void;
 }
 
 export function SewaDetailModal({
@@ -18,6 +19,7 @@ export function SewaDetailModal({
   onClose,
   onOpenReceipt,
   onProcessHandover,
+  onGoToPengembalian,
 }: SewaDetailModalProps) {
   if (!isOpen || !record) return null;
 
@@ -230,6 +232,18 @@ export function SewaDetailModal({
               }}
             >
               Serah Terima &amp; Pelunasan
+            </button>
+          )}
+          {record.statusPengambilan === "sudah_diambil" && onGoToPengembalian && (
+            <button
+              type="button"
+              className="tx-btn-primary"
+              onClick={() => {
+                onClose();
+                onGoToPengembalian(record);
+              }}
+            >
+              Ke Menu Pengembalian →
             </button>
           )}
           <button

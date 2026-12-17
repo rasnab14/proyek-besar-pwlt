@@ -15,6 +15,7 @@ interface DbPenggunaRow {
   nama_lengkap: string;
   username: string;
   email: string | null;
+  telepon: string | null;
   peran: "owner" | "admin";
   status: StatusAkun;
   perlu_ganti_password: boolean;
@@ -62,6 +63,9 @@ export async function fetchAllPenggunaFromSupabase(): Promise<PenggunaRecord[] |
   if (!isSupabaseConfigured()) return null;
   const client = createClient();
   if (!client) return null;
+
+  const { data: authData } = await client.auth.getUser();
+  if (!authData?.user) return null;
 
   const [userRes, izinRes, riwRes] = await Promise.all([
     client.from("pengguna").select("*").order("id", { ascending: true }),
@@ -134,7 +138,7 @@ export async function fetchAllPenggunaFromSupabase(): Promise<PenggunaRecord[] |
       namaLengkap: u.nama_lengkap,
       username: u.username,
       email: u.email || "",
-      telepon: "",
+      telepon: u.telepon || "",
       peran: u.peran,
       status: u.status,
       izinKhusus: u.peran === "owner" ? [] : izinByUser.get(uId) || [],
@@ -223,59 +227,45 @@ export async function syncUpdatePenggunaInSupabase(
     namaLengkap: string;
     username: string;
     email?: string;
+    telepon?: string;
     status: StatusAkun;
   }
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!isNumericDbId(id)) {
     return { ok: false, error: "ID pengguna tidak valid." };
   }
-  const client = createClient();
-  if (!client) {
-    return { ok: false, error: "Koneksi Supabase belum tersedia." };
+
+  try {
+    const res = await fetch("/api/owner/pengguna", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "update_user",
+        id,
+        namaLengkap: patch.namaLengkap,
+        username: patch.username,
+        email: patch.email,
+        telepon: patch.telepon,
+        status: patch.status,
+      }),
+    });
+    const json = (await res.json()) as {
+      ok?: boolean;
+      error?: { message?: string };
+    };
+    if (!res.ok || !json.ok) {
+      return {
+        ok: false,
+        error: json.error?.message || "Gagal memperbarui akun pengguna.",
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Gagal menghubungi server.",
+    };
   }
-
-  const uId = Number(id);
-  const cleanUser = patch.username.trim().toLowerCase();
-  const cleanEmail = patch.email?.trim() || null;
-
-  const { data: dupUser } = await client
-    .from("pengguna")
-    .select("id")
-    .ilike("username", cleanUser)
-    .neq("id", uId)
-    .maybeSingle();
-  if (dupUser) {
-    return { ok: false, error: `Nama pengguna "${cleanUser}" sudah digunakan akun lain.` };
-  }
-
-  const actor = await resolveCurrentStaffActor(client);
-  const { error } = await client
-    .from("pengguna")
-    .update({
-      nama_lengkap: patch.namaLengkap.trim(),
-      username: cleanUser,
-      email: cleanEmail,
-      status: patch.status,
-      diubah_pada: new Date().toISOString(),
-    })
-    .eq("id", uId);
-
-  if (error) {
-    return { ok: false, error: error.message };
-  }
-
-  await client.from("riwayat_aktivitas").insert({
-    pengguna_id: actor.id,
-    jenis: "ubah",
-    entitas: "pengguna",
-    entitas_id: `@${cleanUser}`,
-    data_sesudah: {
-      kode: `@${cleanUser}`,
-      keterangan: `Memperbarui akun ${patch.namaLengkap.trim()} (@${cleanUser}) [status: ${patch.status}].`,
-    },
-  });
-
-  return { ok: true };
 }
 
 export async function syncUpdateIzinKhususInSupabase(
@@ -337,14 +327,17 @@ export async function fetchMatriksAksesFromSupabase(): Promise<Partial<MatriksAk
   const client = createClient();
   if (!client) return null;
 
+  const { data: authData } = await client.auth.getUser();
+  if (!authData?.user) return null;
+
   const { data, error } = await client
     .from("pengaturan")
     .select("nilai")
     .eq("kunci", "matriks_hak_akses")
     .maybeSingle<{ nilai: Partial<MatriksAksesAdminMap> }>();
 
-  if (error || !data?.nilai) return null;
-  return data.nilai;
+  if (error) return null;
+  return data?.nilai ?? {};
 }
 
 export async function syncMatriksAksesToSupabase(

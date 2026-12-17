@@ -4,11 +4,19 @@
  * Strict adherence to docs/KEBUTUHAN-FUNGSIONAL.md §E & ALUR-NAVIGASI.md
  */
 
-export type BookingStatus = "draft" | "selesai" | "dibatalkan";
+export type BookingStatus = "draft" | "selesai" | "dibatalkan" | "hangus";
 
-export type DPStatus = "lunas" | "belum" | "tidak_perlu" | "hangus";
+export type DPStatus = "lunas" | "sebagian" | "belum" | "tidak_perlu" | "hangus";
 
 export type DPMethod = "tunai" | "qris" | "transfer";
+
+export interface BookingPembayaranEntry {
+  id: string;
+  nominal: number;
+  metode: DPMethod;
+  tanggalIso: string; // YYYY-MM-DD (Asia/Jakarta)
+  waktuIso: string;
+}
 
 export interface BookingCustomer {
   nama: string;
@@ -50,10 +58,14 @@ export interface BookingRecord {
   tanggalPengembalian: string; // YYYY-MM-DD
   jamPengembalian: string; // e.g. "20:00 WIB"
   totalBiaya: number;
+  diskon?: number;
   dpPersen: number; // default 25% jika >= H-2
   dpNominal: number;
+  dpDibayar?: number;
+  dpDisepakati?: number;
   dpStatus: DPStatus;
   dpMetode?: DPMethod;
+  dpPembayaranList?: BookingPembayaranEntry[];
   sisaPelunasan: number;
   status: BookingStatus;
   catatan?: string;
@@ -62,6 +74,7 @@ export interface BookingRecord {
   riwayat: BookingAuditLog[];
   alasanPembatalan?: string;
   waktuPembatalan?: string;
+  waktuPembatalanIso?: string;
   userPembatalan?: string;
   isTodayPickup?: boolean; // Jadwal pengambilan hari ini
 }

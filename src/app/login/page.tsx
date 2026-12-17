@@ -4,7 +4,7 @@ import Image from "next/image";
 import { useState, useEffect, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/browser";
-import { isDevDemoMode, resolveAuthAccount } from "@/lib/supabase/auth-profile";
+import { isDevDemoMode } from "@/lib/supabase/auth-profile";
 import "./login.css";
 
 const subscribeNoop = () => () => {};
@@ -80,71 +80,44 @@ export default function LoginPage() {
     setIsLoading(true);
 
     try {
-      // 1. Cek apakah koneksi Supabase telah terkonfigurasi
+      // 1. Cek apakah koneksi Supabase telah terkonfigurasi -> login lewat endpoint server agar mendukung username & update terakhir_login bebas hambatan RLS
       if (isSupabaseConfigured()) {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            identifier: trimmedUser,
+            password,
+          }),
+        });
+        const json = (await res.json()) as {
+          ok?: boolean;
+          data?: { redirectTo?: string };
+          error?: { message?: string };
+        };
+
+        if (!res.ok || !json.ok || !json.data?.redirectTo) {
+          setErrorMsg(
+            json.error?.message ||
+              "Username/email atau password yang kamu masukkan salah. Silakan periksa kembali."
+          );
+          setIsLoading(false);
+          return;
+        }
+
+        // Sinkronkan client browser Supabase dengan cookie yang baru ditulis server
         const supabase = createClient();
         if (supabase) {
-          const { data: authData, error: authError } =
-            await supabase.auth.signInWithPassword({
-              email: trimmedUser,
-              password: password,
-            });
-
-          if (authError) {
-            setErrorMsg(
-              authError.message === "Invalid login credentials"
-                ? "Email atau password yang kamu masukkan salah. Silakan periksa kembali."
-                : authError.message
-            );
-            setIsLoading(false);
-            return;
-          }
-
-          if (authData.user) {
-            const account = await resolveAuthAccount(supabase, authData.user);
-
-            // Tolak login jika akun berstatus nonaktif
-            if (account.status === "nonaktif") {
-              try {
-                await supabase.auth.signOut();
-              } catch {
-                // Abaikan error signOut, tetap blokir sesi
-              }
-              setErrorMsg(
-                "Akun Anda sedang dinonaktifkan. Hubungi Owner untuk mengaktifkan kembali akses."
-              );
-              setIsLoading(false);
-              return;
-            }
-
-            // Catat waktu terakhir login pada tabel pengguna (best-effort)
-            if (account.penggunaId) {
-              try {
-                await supabase
-                  .from("pengguna")
-                  .update({ terakhir_login: new Date().toISOString() })
-                  .eq("id", account.penggunaId);
-              } catch {
-                // Jangan menggagalkan login jika update timestamp gagal
-              }
-            }
-
-            const target = account.perluGantiPassword
-              ? account.role === "owner"
-                ? "/owner/profil?wajibGantiPassword=1"
-                : "/admin/profil?wajibGantiPassword=1"
-              : account.role === "owner"
-                ? "/owner/dashboard"
-                : "/admin/dashboard";
-
-            setIsExiting(true);
-            setTimeout(() => {
-              router.push(target);
-              router.refresh();
-            }, 240);
-            return;
-          }
+          await supabase.auth.getUser();
         }
+
+        const target = json.data.redirectTo;
+        setIsExiting(true);
+        setTimeout(() => {
+          router.push(target);
+          router.refresh();
+        }, 240);
+        return;
       }
 
       // 2. Fallback mode hanya diizinkan pada mode development
@@ -253,7 +226,7 @@ export default function LoginPage() {
             <input
               id="username"
               type="text"
-              placeholder="contoh: admin@summit.local"
+              placeholder="contoh: admin atau admin@summit.local"
               autoComplete="username"
               value={username}
               onChange={(e) => {

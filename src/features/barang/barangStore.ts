@@ -16,6 +16,7 @@ import {
   syncAddMerekToSupabase,
   syncAddUnitsToVariasiInSupabase,
   syncAdjustJualStockInSupabase,
+  syncAdjustSewaStockInSupabase,
   syncRestoreKategoriInSupabase,
   syncSaveBarangToSupabase,
   syncSavePaketToSupabase,
@@ -42,11 +43,18 @@ const KEY_STOCK_HISTORY = "summit_data_stock_history";
 const KEY_UNIT_HISTORY = "summit_data_unit_history";
 const KEY_HYDRATED_MARKER = "summit_master_supabase_hydrated";
 
+const EMPTY_KATEGORI: KategoriRecord[] = [];
+const EMPTY_BARANG: BarangRecord[] = [];
+const EMPTY_MEREK: MerekRecord[] = [];
+const EMPTY_PAKET: PaketRecord[] = [];
+
+const isRemoteMode = () => isSupabaseConfigured();
+
 let cachedKategoriRaw: string | null | undefined = undefined;
-let cachedKategoriList: KategoriRecord[] = INITIAL_KATEGORI;
+let cachedKategoriList: KategoriRecord[] = isRemoteMode() ? EMPTY_KATEGORI : INITIAL_KATEGORI;
 
 let cachedBarangRaw: string | null | undefined = undefined;
-let cachedBarangList: BarangRecord[] = INITIAL_BARANG;
+let cachedBarangList: BarangRecord[] = isRemoteMode() ? EMPTY_BARANG : INITIAL_BARANG;
 
 let memoryHydrated = false;
 let inFlightHydration: Promise<boolean> | null = null;
@@ -65,6 +73,7 @@ export function hasBarangHydrated(): boolean {
 function notifyBarangUpdated() {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("summit_barang_updated"));
+    window.dispatchEvent(new Event("summit_produkjual_updated"));
   }
 }
 
@@ -122,7 +131,7 @@ export function ensureBarangHydrated(force = false): Promise<boolean> {
 }
 
 export function subscribeBarang(callback: () => void): () => void {
-  if (typeof window === "undefined") return () => {};
+  if (typeof window === "undefined") return () => { };
   window.addEventListener("summit_barang_updated", callback);
   window.addEventListener("storage", callback);
   void ensureBarangHydrated();
@@ -135,6 +144,9 @@ export function subscribeBarang(callback: () => void): () => void {
 // --- UNITS & HISTORIES FROM SUPABASE ---
 export function getAllUnitsMap(): Record<string, UnitBarangDBRecord[]> {
   if (typeof window === "undefined") return {};
+  if (!memoryHydrated && isSupabaseConfigured()) {
+    void ensureBarangHydrated();
+  }
   try {
     const raw = localStorage.getItem(KEY_UNITS);
     if (!raw) return {};
@@ -152,6 +164,9 @@ export function getUnitsForVariasi(variasiId: string): UnitBarangDBRecord[] {
 
 export function getStoredStockHistory(): RiwayatStokDBItem[] {
   if (typeof window === "undefined") return [];
+  if (!memoryHydrated && isSupabaseConfigured()) {
+    void ensureBarangHydrated();
+  }
   try {
     const raw = localStorage.getItem(KEY_STOCK_HISTORY);
     if (!raw) return [];
@@ -164,6 +179,9 @@ export function getStoredStockHistory(): RiwayatStokDBItem[] {
 
 export function getStoredUnitConditionHistory(): RiwayatKondisiDBItem[] {
   if (typeof window === "undefined") return [];
+  if (!memoryHydrated && isSupabaseConfigured()) {
+    void ensureBarangHydrated();
+  }
   try {
     const raw = localStorage.getItem(KEY_UNIT_HISTORY);
     if (!raw) return [];
@@ -230,28 +248,46 @@ export async function adjustJualStockAsync(
   return res;
 }
 
+export async function adjustSewaStockAsync(
+  variasiId: string,
+  delta: number,
+  jenisMutasi: "tambah" | "kurang" | "penyesuaian",
+  alasan: string
+): Promise<{ ok: boolean; error?: string }> {
+  const res = await syncAdjustSewaStockInSupabase(
+    variasiId,
+    delta,
+    jenisMutasi,
+    alasan
+  );
+  if (res.ok) {
+    await ensureBarangHydrated(true);
+  }
+  return res;
+}
+
 // --- KATEGORI STORE ---
 export function getStoredKategori(): KategoriRecord[] {
-  if (typeof window === "undefined") return INITIAL_KATEGORI;
+  if (typeof window === "undefined") return isRemoteMode() ? EMPTY_KATEGORI : INITIAL_KATEGORI;
   if (!memoryHydrated && isSupabaseConfigured()) {
     void ensureBarangHydrated();
   }
   try {
     const raw = localStorage.getItem(KEY_KATEGORI);
     if (!raw) {
-      if (hasBarangHydrated()) return [];
+      if (isSupabaseConfigured()) return EMPTY_KATEGORI;
       localStorage.setItem(KEY_KATEGORI, JSON.stringify(INITIAL_KATEGORI));
       return INITIAL_KATEGORI;
     }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : INITIAL_KATEGORI;
+    return Array.isArray(parsed) ? parsed : isSupabaseConfigured() ? EMPTY_KATEGORI : INITIAL_KATEGORI;
   } catch {
-    return INITIAL_KATEGORI;
+    return isSupabaseConfigured() ? EMPTY_KATEGORI : INITIAL_KATEGORI;
   }
 }
 
 export function getKategoriSnapshot(): KategoriRecord[] {
-  if (typeof window === "undefined") return INITIAL_KATEGORI;
+  if (typeof window === "undefined") return isRemoteMode() ? EMPTY_KATEGORI : INITIAL_KATEGORI;
   try {
     const raw = localStorage.getItem(KEY_KATEGORI);
     if (cachedKategoriRaw !== undefined && raw === cachedKategoriRaw) {
@@ -267,7 +303,7 @@ export function getKategoriSnapshot(): KategoriRecord[] {
 }
 
 export function getKategoriServerSnapshot(): KategoriRecord[] {
-  return INITIAL_KATEGORI;
+  return isRemoteMode() ? EMPTY_KATEGORI : INITIAL_KATEGORI;
 }
 
 export function saveOrUpdateKategori(item: KategoriRecord) {
@@ -366,9 +402,88 @@ export function upsertKategoriSafe(
       : `Menambahkan kategori barang baru "${nextRecord.nama}".`,
     perubahan: existing
       ? [
-          { field: "Nama kategori", sebelum: prevName || existing.nama, sesudah: nextRecord.nama },
-          { field: "Deskripsi", sebelum: existing.deskripsi, sesudah: nextRecord.deskripsi },
-        ]
+        { field: "Nama kategori", sebelum: prevName || existing.nama, sesudah: nextRecord.nama },
+        { field: "Deskripsi", sebelum: existing.deskripsi, sesudah: nextRecord.deskripsi },
+      ]
+      : [{ field: "Kategori baru", sebelum: "—", sesudah: nextRecord.nama }],
+  });
+
+  return { ok: true, record: nextRecord };
+}
+
+export async function upsertKategoriSafeAsync(
+  item: KategoriRecord,
+  options?: { previousNama?: string; actorRole?: "admin" | "owner" }
+): Promise<{ ok: true; record: KategoriRecord } | { ok: false; error: string }> {
+  const namaClean = item.nama.trim();
+  if (!namaClean) {
+    return { ok: false, error: "Nama kategori wajib diisi." };
+  }
+
+  const current = getStoredKategori();
+  const duplicate = current.some(
+    (k) => k.id !== item.id && k.nama.trim().toLowerCase() === namaClean.toLowerCase()
+  );
+  if (duplicate) {
+    return { ok: false, error: `Kategori "${namaClean}" sudah ada.` };
+  }
+
+  const existing = current.find((k) => k.id === item.id);
+  const nextRecord: KategoriRecord = {
+    ...item,
+    nama: namaClean,
+    deskripsi: item.deskripsi.trim() || "—",
+  };
+
+  if (isSupabaseConfigured()) {
+    const res = await syncUpsertKategoriToSupabase(nextRecord);
+    if (!res.ok) {
+      return { ok: false, error: res.error };
+    }
+    nextRecord.id = res.id;
+  }
+
+  saveOrUpdateKategori(nextRecord);
+
+  const prevName = (options?.previousNama ?? existing?.nama ?? "").trim();
+  if (existing && prevName && prevName.toLowerCase() !== namaClean.toLowerCase()) {
+    const barangList = getStoredBarang();
+    let changedBarang = false;
+    const syncedBarang = barangList.map((b) => {
+      if (b.kategori.trim().toLowerCase() === prevName.toLowerCase()) {
+        changedBarang = true;
+        return { ...b, kategori: namaClean };
+      }
+      return b;
+    });
+    if (changedBarang) {
+      localStorage.setItem(KEY_BARANG, JSON.stringify(syncedBarang));
+      cachedBarangRaw = localStorage.getItem(KEY_BARANG);
+      cachedBarangList = syncedBarang;
+      notifyBarangUpdated();
+    }
+  }
+
+  if (isSupabaseConfigured()) {
+    await ensureBarangHydrated(true);
+  }
+
+  const role = options?.actorRole ?? "admin";
+  appendRiwayatAktivitas({
+    penggunaNama: role === "owner" ? "Pemilik Toko" : "Admin Toko",
+    penggunaPeran: role,
+    jenis: existing ? "ubah" : "tambah",
+    entitas: "unit_barang",
+    entitasLabel: "Kategori Barang",
+    dataTerkaitKode: nextRecord.nama,
+    keterangan: existing
+      ? `Mengubah kategori barang "${prevName || nextRecord.nama}" -> "${nextRecord.nama}".`
+      : `Menambahkan kategori barang baru "${nextRecord.nama}".`,
+    perubahan: existing
+      ? [
+        { field: "Nama kategori", sebelum: prevName || existing.nama, sesudah: nextRecord.nama },
+        { field: "Deskripsi", sebelum: existing.deskripsi, sesudah: nextRecord.deskripsi },
+      ]
       : [{ field: "Kategori baru", sebelum: "—", sesudah: nextRecord.nama }],
   });
 
@@ -391,6 +506,42 @@ export function deleteKategoriSafe(
     void syncSoftDeleteKategoriInSupabase(id).then((res) => {
       if (res.ok) void ensureBarangHydrated(true);
     });
+  }
+
+  appendRiwayatAktivitas({
+    penggunaNama: role === "owner" ? "Pemilik Toko" : "Admin Toko",
+    penggunaPeran: role,
+    jenis: "hapus",
+    entitas: "unit_barang",
+    entitasLabel: "Kategori Barang",
+    dataTerkaitKode: target.nama,
+    keterangan: `Menghapus kategori barang "${target.nama}".`,
+    alasan: "Kategori tidak digunakan oleh barang mana pun.",
+  });
+
+  return { ok: true, deleted: target };
+}
+
+export async function deleteKategoriSafeAsync(
+  id: string,
+  role: "admin" | "owner" = "admin"
+): Promise<{ ok: true; deleted: KategoriRecord } | { ok: false; error: string }> {
+  const current = getStoredKategori();
+  const target = current.find((k) => k.id === id);
+  if (!target) {
+    return { ok: false, error: "Kategori tidak ditemukan." };
+  }
+
+  if (isSupabaseConfigured() && isNumericDbId(id)) {
+    const res = await syncSoftDeleteKategoriInSupabase(id);
+    if (!res.ok) {
+      return { ok: false, error: res.error || "Gagal menghapus kategori di database." };
+    }
+  }
+
+  deleteKategori(id);
+  if (isSupabaseConfigured()) {
+    await ensureBarangHydrated(true);
   }
 
   appendRiwayatAktivitas({
@@ -431,23 +582,51 @@ export function restoreKategori(
   });
 }
 
+export async function restoreKategoriAsync(
+  item: KategoriRecord,
+  role: "admin" | "owner" = "admin"
+): Promise<{ ok: boolean; error?: string }> {
+  if (isSupabaseConfigured()) {
+    const res = isNumericDbId(item.id)
+      ? await syncRestoreKategoriInSupabase(item.id)
+      : await syncUpsertKategoriToSupabase(item);
+    if (!res.ok) {
+      return { ok: false, error: res.error || "Gagal memulihkan kategori." };
+    }
+  }
+  saveOrUpdateKategori(item);
+  if (isSupabaseConfigured()) {
+    await ensureBarangHydrated(true);
+  }
+  appendRiwayatAktivitas({
+    penggunaNama: role === "owner" ? "Pemilik Toko" : "Admin Toko",
+    penggunaPeran: role,
+    jenis: "tambah",
+    entitas: "unit_barang",
+    entitasLabel: "Kategori Barang",
+    dataTerkaitKode: item.nama,
+    keterangan: `Mengembalikan kategori barang "${item.nama}" (Urungkan hapus).`,
+  });
+  return { ok: true };
+}
+
 // --- MEREK STORE ---
 export function getStoredMerek(): MerekRecord[] {
-  if (typeof window === "undefined") return INITIAL_MEREK;
+  if (typeof window === "undefined") return isRemoteMode() ? EMPTY_MEREK : INITIAL_MEREK;
   if (!memoryHydrated && isSupabaseConfigured()) {
     void ensureBarangHydrated();
   }
   try {
     const raw = localStorage.getItem(KEY_MEREK);
     if (!raw) {
-      if (hasBarangHydrated()) return [];
+      if (isSupabaseConfigured()) return EMPTY_MEREK;
       localStorage.setItem(KEY_MEREK, JSON.stringify(INITIAL_MEREK));
       return INITIAL_MEREK;
     }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : INITIAL_MEREK;
+    return Array.isArray(parsed) ? parsed : isSupabaseConfigured() ? EMPTY_MEREK : INITIAL_MEREK;
   } catch {
-    return INITIAL_MEREK;
+    return isSupabaseConfigured() ? EMPTY_MEREK : INITIAL_MEREK;
   }
 }
 
@@ -501,6 +680,59 @@ export function addMerekSafe(
   return { ok: true, record: newRecord };
 }
 
+export async function addMerekSafeAsync(
+  nama: string,
+  kodeInput?: string
+): Promise<{ ok: true; record: MerekRecord } | { ok: false; error: string }> {
+  const namaClean = nama.trim();
+  if (!namaClean) {
+    return { ok: false, error: "Nama merek wajib diisi." };
+  }
+
+  const current = getStoredMerek();
+  const duplicateName = current.find(
+    (m) => m.nama.trim().toLowerCase() === namaClean.toLowerCase()
+  );
+  if (duplicateName) {
+    return { ok: false, error: `Merek "${duplicateName.nama}" sudah terdaftar.` };
+  }
+
+  const rawCode = (kodeInput || namaClean.replace(/[^a-zA-Z0-9]/g, "").slice(0, 3))
+    .toUpperCase()
+    .trim();
+  let kodeClean = rawCode || "MRK";
+  let suffix = 2;
+  while (current.some((m) => m.kode.toUpperCase() === kodeClean)) {
+    kodeClean = `${(rawCode || "MRK").slice(0, 3)}${suffix}`;
+    suffix++;
+  }
+
+  let newRecord: MerekRecord = {
+    id: `mrk-${Date.now()}`,
+    kode: kodeClean,
+    nama: namaClean,
+    aktif: true,
+  };
+
+  if (isSupabaseConfigured()) {
+    const res = await syncAddMerekToSupabase(namaClean, kodeClean);
+    if (!res.ok) {
+      return { ok: false, error: res.error };
+    }
+    newRecord = res.record;
+  }
+
+  const updated = [...current, newRecord];
+  localStorage.setItem(KEY_MEREK, JSON.stringify(updated));
+  notifyBarangUpdated();
+
+  if (isSupabaseConfigured()) {
+    await ensureBarangHydrated(true);
+  }
+
+  return { ok: true, record: newRecord };
+}
+
 export function buildKodeVariasi(
   kodeProduk: string,
   merekNama: string | undefined,
@@ -534,22 +766,24 @@ export function buildKodeVariasi(
 
 // --- BARANG STORE ---
 export function getStoredBarang(): BarangRecord[] {
-  if (typeof window === "undefined") return INITIAL_BARANG;
+  if (typeof window === "undefined") return isRemoteMode() ? EMPTY_BARANG : INITIAL_BARANG;
   if (!memoryHydrated && isSupabaseConfigured()) {
     void ensureBarangHydrated();
   }
   try {
     const raw = localStorage.getItem(KEY_BARANG);
     if (!raw) {
-      if (hasBarangHydrated()) return [];
+      if (isSupabaseConfigured()) return EMPTY_BARANG;
       localStorage.setItem(KEY_BARANG, JSON.stringify(INITIAL_BARANG));
       return INITIAL_BARANG;
     }
     const parsed: BarangRecord[] = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return INITIAL_BARANG;
+    if (!Array.isArray(parsed)) {
+      return isSupabaseConfigured() ? EMPTY_BARANG : INITIAL_BARANG;
+    }
 
-    // Jika sudah terhubung & terhidrasi dari Supabase, jangan campur mock data
-    if (hasBarangHydrated()) {
+    // Jika mode Supabase aktif (terhubung DB), jangan campur mock data
+    if (isSupabaseConfigured() || hasBarangHydrated()) {
       return parsed;
     }
 
@@ -591,12 +825,12 @@ export function getStoredBarang(): BarangRecord[] {
     }
     return parsed;
   } catch {
-    return INITIAL_BARANG;
+    return isSupabaseConfigured() ? EMPTY_BARANG : INITIAL_BARANG;
   }
 }
 
 export function getBarangSnapshot(): BarangRecord[] {
-  if (typeof window === "undefined") return INITIAL_BARANG;
+  if (typeof window === "undefined") return isRemoteMode() ? EMPTY_BARANG : INITIAL_BARANG;
   try {
     const raw = localStorage.getItem(KEY_BARANG);
     if (cachedBarangRaw !== undefined && raw === cachedBarangRaw) {
@@ -612,7 +846,7 @@ export function getBarangSnapshot(): BarangRecord[] {
 }
 
 export function getBarangServerSnapshot(): BarangRecord[] {
-  return INITIAL_BARANG;
+  return isRemoteMode() ? EMPTY_BARANG : INITIAL_BARANG;
 }
 
 export function saveOrUpdateBarang(item: BarangRecord) {
@@ -646,6 +880,15 @@ export function saveOrUpdateBarang(item: BarangRecord) {
 export async function saveOrUpdateBarangAsync(
   item: BarangRecord
 ): Promise<{ ok: boolean; error?: string }> {
+  if (isSupabaseConfigured()) {
+    const res = await syncSaveBarangToSupabase(item);
+    if (!res.ok) {
+      return { ok: false, error: res.error };
+    }
+    await ensureBarangHydrated(true);
+    return { ok: true };
+  }
+
   const current = getStoredBarang();
   const idx = current.findIndex((b) => b.id === item.id);
   const updated =
@@ -656,16 +899,6 @@ export async function saveOrUpdateBarangAsync(
   cachedBarangRaw = localStorage.getItem(KEY_BARANG);
   cachedBarangList = updated;
   notifyBarangUpdated();
-
-  if (!isSupabaseConfigured()) {
-    return { ok: true };
-  }
-
-  const res = await syncSaveBarangToSupabase(item);
-  if (!res.ok) {
-    return { ok: false, error: res.error };
-  }
-  await ensureBarangHydrated(true);
   return { ok: true };
 }
 
@@ -692,23 +925,58 @@ export function deleteBarang(id: string) {
   return updated;
 }
 
+export async function deleteBarangAsync(
+  id: string
+): Promise<{ ok: boolean; error?: string }> {
+  const current = getStoredBarang();
+  const target = current.find((b) => b.id === id);
+  if (!target) {
+    return { ok: false, error: "Produk tidak ditemukan." };
+  }
+  if (target.terkaitTransaksi) {
+    return {
+      ok: false,
+      error: `Produk '${target.nama}' sudah terkait dengan transaksi, booking, paket, atau riwayat aktif dan tidak dapat dihapus.`,
+    };
+  }
+
+  if (isSupabaseConfigured() && isNumericDbId(id)) {
+    const res = await syncSoftDeleteBarangInSupabase(id);
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: res.error || `Gagal menghapus produk '${target.nama}' di database.`,
+      };
+    }
+    await ensureBarangHydrated(true);
+    return { ok: true };
+  }
+
+  const updated = current.filter((b) => b.id !== id);
+  localStorage.setItem(KEY_BARANG, JSON.stringify(updated));
+  cachedBarangRaw = localStorage.getItem(KEY_BARANG);
+  cachedBarangList = updated;
+  notifyBarangUpdated();
+  return { ok: true };
+}
+
 // --- PAKET STORE ---
 export function getStoredPaket(): PaketRecord[] {
-  if (typeof window === "undefined") return INITIAL_PAKET;
+  if (typeof window === "undefined") return isRemoteMode() ? EMPTY_PAKET : INITIAL_PAKET;
   if (!memoryHydrated && isSupabaseConfigured()) {
     void ensureBarangHydrated();
   }
   try {
     const raw = localStorage.getItem(KEY_PAKET);
     if (!raw) {
-      if (hasBarangHydrated()) return [];
+      if (isSupabaseConfigured()) return EMPTY_PAKET;
       localStorage.setItem(KEY_PAKET, JSON.stringify(INITIAL_PAKET));
       return INITIAL_PAKET;
     }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : INITIAL_PAKET;
+    return Array.isArray(parsed) ? parsed : isSupabaseConfigured() ? EMPTY_PAKET : INITIAL_PAKET;
   } catch {
-    return INITIAL_PAKET;
+    return isSupabaseConfigured() ? EMPTY_PAKET : INITIAL_PAKET;
   }
 }
 
@@ -743,6 +1011,15 @@ export async function saveOrUpdatePaketAsync(
     qty: number;
   }>
 ): Promise<{ ok: boolean; error?: string }> {
+  if (isSupabaseConfigured()) {
+    const res = await syncSavePaketToSupabase(item, itemsInput);
+    if (!res.ok) {
+      return { ok: false, error: res.error };
+    }
+    await ensureBarangHydrated(true);
+    return { ok: true };
+  }
+
   const current = getStoredPaket();
   const idx = current.findIndex((p) => p.id === item.id);
   const updated =
@@ -751,16 +1028,6 @@ export async function saveOrUpdatePaketAsync(
       : [item, ...current];
   localStorage.setItem(KEY_PAKET, JSON.stringify(updated));
   notifyBarangUpdated();
-
-  if (!isSupabaseConfigured()) {
-    return { ok: true };
-  }
-
-  const res = await syncSavePaketToSupabase(item, itemsInput);
-  if (!res.ok) {
-    return { ok: false, error: res.error };
-  }
-  await ensureBarangHydrated(true);
   return { ok: true };
 }
 
@@ -787,4 +1054,39 @@ export function toggleStatusPaket(id: string) {
   }
 
   return updated;
+}
+
+export async function toggleStatusPaketAsync(
+  id: string
+): Promise<{ ok: boolean; nextAktif?: boolean; error?: string }> {
+  const current = getStoredPaket();
+  const target = current.find((p) => p.id === id);
+  if (!target) {
+    return { ok: false, error: "Paket tidak ditemukan." };
+  }
+  const nextAktif = target.status !== "aktif";
+
+  if (isSupabaseConfigured() && isNumericDbId(id)) {
+    const res = await syncToggleStatusPaketInSupabase(id, nextAktif);
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: res.error || "Gagal mengubah status paket di database.",
+      };
+    }
+    await ensureBarangHydrated(true);
+    return { ok: true, nextAktif };
+  }
+
+  const updated = current.map((p) =>
+    p.id === id
+      ? {
+        ...p,
+        status: nextAktif ? ("aktif" as const) : ("nonaktif" as const),
+      }
+      : p
+  );
+  localStorage.setItem(KEY_PAKET, JSON.stringify(updated));
+  notifyBarangUpdated();
+  return { ok: true, nextAktif };
 }

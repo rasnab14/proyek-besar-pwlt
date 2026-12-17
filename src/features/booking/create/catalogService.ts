@@ -1,5 +1,6 @@
 import { isSupabaseConfigured } from "@/lib/supabase/browser";
 import {
+  getAllUnitsMap,
   getStoredBarang,
   getStoredPaket,
   hasBarangHydrated,
@@ -36,6 +37,8 @@ export function getRentalCatalogProducts(): CatalogProduct[] {
 
   const products: CatalogProduct[] = [];
 
+  const unitsMap = getAllUnitsMap();
+
   sewaBarang.forEach((b) => {
     const varList = b.variasi || [];
     const singleVar = varList.length === 1;
@@ -46,7 +49,10 @@ export function getRentalCatalogProducts(): CatalogProduct[] {
         (varLabel &&
           varLabel.toLowerCase() !== "standar" &&
           varLabel.toLowerCase() !== b.nama.toLowerCase());
-      const unitCount = Math.max(0, Number(v.stok) || 0);
+      const varUnits = unitsMap[v.id];
+      const unitCount = Array.isArray(varUnits)
+        ? varUnits.filter((u) => u.kondisi !== "Rusak" && u.kondisi !== "Perawatan").length
+        : Math.max(0, Number(v.stok) || 0);
       products.push({
         id: `var-${v.id}`,
         kode: v.sku || v.kodeVariasi || b.kode,

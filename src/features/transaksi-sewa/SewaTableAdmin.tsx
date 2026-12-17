@@ -207,7 +207,7 @@ export function SewaTableAdmin({
       {/* Pagination Footer */}
       <div className="tx-pagination">
         <span>
-          Menampilkan 1-{records.length} dari 96 transaksi
+          Menampilkan {records.length === 0 ? 0 : 1}-{records.length} dari {records.length} transaksi
         </span>
         <div className="tx-pagination-buttons">
           <button type="button" className="tx-page-btn" disabled>

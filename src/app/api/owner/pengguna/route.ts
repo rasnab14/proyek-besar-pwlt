@@ -112,11 +112,12 @@ export async function POST(req: Request) {
         nama_lengkap: namaLengkap,
         username,
         email,
+        telepon: telepon || null,
         peran: "admin",
         status: "aktif",
         perlu_ganti_password: wajibGantiPassword,
       })
-      .select("id, nama_lengkap, username, email, peran, status, perlu_ganti_password, dibuat_pada")
+      .select("id, nama_lengkap, username, email, telepon, peran, status, perlu_ganti_password, dibuat_pada")
       .single();
 
     if (insErr || !insertedUser) {
@@ -145,6 +146,19 @@ export async function POST(req: Request) {
         }))
       );
       if (izinErr) {
+        try {
+          await ctx.supabase.from("pengguna").delete().eq("id", newPenggunaId);
+        } catch {
+          // Abaikan error rollback pengguna
+        }
+        if (authUserId) {
+          try {
+            const adminClient = createAdminSupabaseClient();
+            await adminClient.auth.admin.deleteUser(authUserId);
+          } catch {
+            // Abaikan rollback auth error
+          }
+        }
         throw new ApiError(500, "INTERNAL_ERROR", izinErr.message);
       }
     }
@@ -180,8 +194,183 @@ export async function PATCH(req: Request) {
       id?: string;
       tempPassword?: string;
       wajibGantiPassword?: boolean;
+      namaLengkap?: string;
+      username?: string;
+      email?: string;
+      telepon?: string;
       status?: "aktif" | "nonaktif";
     };
+
+    if (body.action === "update_user") {
+      const penggunaId = Number(body.id);
+      if (!Number.isInteger(penggunaId) || penggunaId <= 0) {
+        throw new ApiError(400, "VALIDATION_ERROR", "ID pengguna tidak valid.");
+      }
+
+      const namaLengkap = String(body.namaLengkap || "").trim();
+      const username = normalizeUsername(String(body.username || ""));
+      const cleanEmail = String(body.email || "").trim().toLowerCase();
+      const cleanTelepon = String(body.telepon || "").trim();
+      const nextStatus: "aktif" | "nonaktif" =
+        body.status === "nonaktif" ? "nonaktif" : "aktif";
+
+      if (!namaLengkap) {
+        throw new ApiError(400, "VALIDATION_ERROR", "Nama lengkap wajib diisi.");
+      }
+      if (!isValidUsername(username)) {
+        throw new ApiError(
+          400,
+          "VALIDATION_ERROR",
+          "Nama pengguna harus 3–32 karakter huruf kecil, angka, titik, garis bawah, atau tanda hubung tanpa spasi."
+        );
+      }
+      if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        throw new ApiError(400, "VALIDATION_ERROR", "Format email tidak valid.");
+      }
+
+      const { data: target, error: findErr } = await ctx.supabase
+        .from("pengguna")
+        .select(
+          "id, auth_user_id, nama_lengkap, username, email, telepon, peran, status, perlu_ganti_password"
+        )
+        .eq("id", penggunaId)
+        .maybeSingle<{
+          id: number;
+          auth_user_id: string | null;
+          nama_lengkap: string;
+          username: string;
+          email: string | null;
+          telepon: string | null;
+          peran: "owner" | "admin";
+          status: "aktif" | "nonaktif";
+          perlu_ganti_password: boolean;
+        }>();
+
+      if (findErr || !target) {
+        throw new ApiError(404, "NOT_FOUND", "Akun pengguna tidak ditemukan.");
+      }
+
+      const { data: firstOwner } = await ctx.supabase
+        .from("pengguna")
+        .select("id")
+        .eq("peran", "owner")
+        .order("id", { ascending: true })
+        .limit(1)
+        .maybeSingle<{ id: number }>();
+
+      const isPrimaryOwner =
+        target.peran === "owner" && firstOwner && Number(firstOwner.id) === Number(target.id);
+      if ((isPrimaryOwner || Number(target.id) === Number(ctx.penggunaId)) && nextStatus === "nonaktif") {
+        throw new ApiError(
+          400,
+          "VALIDATION_ERROR",
+          "Akun Owner utama atau akun yang sedang login tidak dapat dinonaktifkan."
+        );
+      }
+
+      const [{ data: dupUser }, dupEmailRes] = await Promise.all([
+        ctx.supabase
+          .from("pengguna")
+          .select("id")
+          .ilike("username", username)
+          .neq("id", penggunaId)
+          .maybeSingle(),
+        cleanEmail
+          ? ctx.supabase
+              .from("pengguna")
+              .select("id")
+              .ilike("email", cleanEmail)
+              .neq("id", penggunaId)
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
+      ]);
+
+      if (dupUser) {
+        throw new ApiError(409, "CONFLICT", `Nama pengguna "${username}" sudah digunakan akun lain.`);
+      }
+      if (dupEmailRes?.data) {
+        throw new ApiError(409, "CONFLICT", `Email "${cleanEmail}" sudah digunakan akun lain.`);
+      }
+
+      if (target.auth_user_id) {
+        const adminClient = createAdminSupabaseClient();
+        const { error: updAuthErr } = await adminClient.auth.admin.updateUserById(
+          target.auth_user_id,
+          {
+            ...(cleanEmail && cleanEmail !== (target.email || "").toLowerCase()
+              ? { email: cleanEmail, email_confirm: true }
+              : {}),
+            ban_duration: nextStatus === "nonaktif" ? "876000h" : "none",
+            app_metadata: {
+              role: target.peran,
+              status: nextStatus,
+              perlu_ganti_password: target.perlu_ganti_password,
+            },
+            user_metadata: {
+              nama_lengkap: namaLengkap,
+              username,
+              telepon: cleanTelepon || "",
+            },
+          }
+        );
+        if (updAuthErr) {
+          throw new ApiError(500, "INTERNAL_ERROR", `Gagal menyinkronkan ke Auth: ${updAuthErr.message}`);
+        }
+      }
+
+      const { error: updDbErr } = await ctx.supabase
+        .from("pengguna")
+        .update({
+          nama_lengkap: namaLengkap,
+          username,
+          email: cleanEmail || null,
+          telepon: cleanTelepon || null,
+          status: nextStatus,
+          diubah_pada: new Date().toISOString(),
+        })
+        .eq("id", penggunaId);
+
+      if (updDbErr) {
+        throw new ApiError(500, "INTERNAL_ERROR", updDbErr.message);
+      }
+
+      const dataSebelum: Record<string, unknown> = {};
+      const dataSesudah: Record<string, unknown> = {
+        kode: `@${username}`,
+        keterangan: `Memperbarui akun ${namaLengkap} (@${username}) [status: ${nextStatus}].`,
+      };
+      if (target.nama_lengkap !== namaLengkap) {
+        dataSebelum["Nama lengkap"] = target.nama_lengkap;
+        dataSesudah["Nama lengkap"] = namaLengkap;
+      }
+      if (target.username !== username) {
+        dataSebelum["Nama pengguna"] = `@${target.username}`;
+        dataSesudah["Nama pengguna"] = `@${username}`;
+      }
+      if ((target.email || "") !== cleanEmail) {
+        dataSebelum["Email"] = target.email || "—";
+        dataSesudah["Email"] = cleanEmail || "—";
+      }
+      if ((target.telepon || "") !== cleanTelepon) {
+        dataSebelum["No. WhatsApp"] = target.telepon || "—";
+        dataSesudah["No. WhatsApp"] = cleanTelepon || "—";
+      }
+      if (target.status !== nextStatus) {
+        dataSebelum["Status akun"] = target.status === "aktif" ? "Aktif" : "Nonaktif";
+        dataSesudah["Status akun"] = nextStatus === "aktif" ? "Aktif" : "Nonaktif";
+      }
+
+      await ctx.supabase.from("riwayat_aktivitas").insert({
+        pengguna_id: ctx.penggunaId,
+        jenis: target.status !== nextStatus && Object.keys(dataSebelum).length === 1 ? "ubah_status" : "ubah",
+        entitas: "pengguna",
+        entitas_id: `@${username}`,
+        data_sebelum: Object.keys(dataSebelum).length > 0 ? dataSebelum : null,
+        data_sesudah: dataSesudah,
+      });
+
+      return ok({ id: String(penggunaId), namaLengkap, username, email: cleanEmail, status: nextStatus });
+    }
 
     if (body.action !== "reset_password") {
       throw new ApiError(400, "VALIDATION_ERROR", "Aksi tidak dikenali.");

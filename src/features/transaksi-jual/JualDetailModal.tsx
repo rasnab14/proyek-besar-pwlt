@@ -62,9 +62,38 @@ export function JualDetailModal({
             </div>
             <div>
               <span style={{ color: "#64748B", display: "block" }}>Status Pembayaran:</span>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontWeight: 700, color: "#166534" }}>
-                <span style={{ width: "6px", height: "6px", borderRadius: "50%", background: "#16A34A" }}></span>
-                Selesai (Lunas)
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  fontWeight: 700,
+                  color:
+                    record.status === "selesai"
+                      ? "#166534"
+                      : record.status === "belum_lunas"
+                        ? "#B45309"
+                        : "#991B1B",
+                }}
+              >
+                <span
+                  style={{
+                    width: "6px",
+                    height: "6px",
+                    borderRadius: "50%",
+                    background:
+                      record.status === "selesai"
+                        ? "#16A34A"
+                        : record.status === "belum_lunas"
+                          ? "#F59E0B"
+                          : "#EF4444",
+                  }}
+                ></span>
+                {record.status === "selesai"
+                  ? "Selesai (Lunas)"
+                  : record.status === "belum_lunas"
+                    ? "Belum Lunas"
+                    : "Dibatalkan"}
               </span>
               <span style={{ color: "#475569", display: "block", fontSize: "11.5px" }}>
                 Metode: {record.metodeBayar.toUpperCase()}

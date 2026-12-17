@@ -52,6 +52,7 @@ CREATE TABLE pengguna (
   nama_lengkap         text    NOT NULL,
   username             citext  NOT NULL UNIQUE,
   email                citext  UNIQUE,
+  telepon              text,
   password_hash        text,                               -- diisi bila memakai autentikasi lokal
   peran                peran_pengguna NOT NULL,
   status               status_akun    NOT NULL DEFAULT 'aktif',

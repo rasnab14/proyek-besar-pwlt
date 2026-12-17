@@ -10,6 +10,7 @@ import {
   ensureSewaHydrated,
   getStoredTransaksiSewa,
   deleteTransaksiSewaAsync,
+  syncPendingBookingsToSewaAsync,
   SewaHeader,
   SewaSummaryCards,
   SewaFilterBar,
@@ -59,8 +60,12 @@ export default function AdminTransaksiSewaPage() {
     };
     window.addEventListener("summit_transaksi_updated", handleUpdate);
     window.addEventListener("storage", handleUpdate);
-    void Promise.all([ensureSewaHydrated(), ensureBookingHydrated()]).then(() => {
+    void Promise.all([ensureSewaHydrated(), ensureBookingHydrated()]).then(async () => {
       if (active) handleUpdate();
+      const syncedCount = await syncPendingBookingsToSewaAsync();
+      if (active && syncedCount > 0) {
+        handleUpdate();
+      }
     });
     return () => {
       active = false;
@@ -152,16 +157,20 @@ export default function AdminTransaksiSewaPage() {
           <div
             style={{
               position: "fixed",
-              top: "24px",
-              right: "24px",
-              zIndex: 99999,
+              top: "20px",
+              left: 0,
+              right: 0,
+              marginInline: "auto",
+              width: "fit-content",
+              maxWidth: "min(560px, calc(100vw - 32px))",
+              zIndex: 110000,
               padding: "12px 18px",
               borderRadius: "8px",
               background: toastMessage.type === "success" ? "#065F46" : "#991B1B",
               color: "#FFFFFF",
               fontSize: "13.5px",
               fontWeight: 600,
-              boxShadow: "0 10px 15px -3px rgba(0, 0, 0, 0.2)",
+              boxShadow: "0 12px 32px rgba(0, 0, 0, 0.25)",
               display: "flex",
               alignItems: "center",
               gap: "8px",
@@ -173,7 +182,10 @@ export default function AdminTransaksiSewaPage() {
         )}
 
         {/* Header with Title, Breadcrumbs, & Action Buttons */}
-        <SewaHeader role="admin" />
+        <SewaHeader
+          role="admin"
+          onOpenSelectBooking={() => setIsSelectBookingOpen(true)}
+        />
 
         {/* Callout Info Banner matching reference screenshot */}
         <div className="tx-info-banner">
@@ -207,6 +219,13 @@ export default function AdminTransaksiSewaPage() {
         onClose={() => setIsSelectBookingOpen(false)}
         onSuccess={(newTx) => {
           reloadData();
+          if (newTx.statusPengambilan === "sudah_diambil") {
+            showToast(
+              `Transaksi ${newTx.kode} lunas & diserahterimakan! Siap dipantau di Menu Pengembalian.`
+            );
+          } else {
+            showToast(`Transaksi ${newTx.kode} dari booking berhasil dibuat.`);
+          }
           handleOpenReceipt(newTx);
         }}
       />
@@ -216,6 +235,13 @@ export default function AdminTransaksiSewaPage() {
         onClose={() => setIsDirectRentalOpen(false)}
         onSuccess={(newTx) => {
           reloadData();
+          if (newTx.statusPengambilan === "sudah_diambil") {
+            showToast(
+              `Transaksi ${newTx.kode} lunas & diserahterimakan! Siap dipantau di Menu Pengembalian.`
+            );
+          } else {
+            showToast(`Transaksi langsung ${newTx.kode} berhasil dibuat.`);
+          }
           handleOpenReceipt(newTx);
         }}
       />
@@ -229,12 +255,18 @@ export default function AdminTransaksiSewaPage() {
           handleOpenReceipt(r);
         }}
         onProcessHandover={handleProcessHandover}
+        onGoToPengembalian={(r) => {
+          router.push(`/admin/pengembalian?trx=${encodeURIComponent(r.kode)}`);
+        }}
       />
 
       <PrintReceiptModal
         record={receiptRecord}
         isOpen={isReceiptOpen}
         onClose={() => setIsReceiptOpen(false)}
+        onGoToPengembalian={(r) => {
+          router.push(`/admin/pengembalian?trx=${encodeURIComponent(r.kode)}`);
+        }}
       />
 
       {/* Formulir Serah Terima & Pelunasan Sewa */}
@@ -244,6 +276,9 @@ export default function AdminTransaksiSewaPage() {
         onClose={() => setHandoverRecord(null)}
         onSuccess={(updated) => {
           reloadData();
+          showToast(
+            `Pelunasan & serah terima ${updated.kode} berhasil! Transaksi masuk ke Menu Pengembalian.`
+          );
           handleOpenReceipt(updated);
         }}
       />

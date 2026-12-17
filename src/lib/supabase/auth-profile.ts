@@ -8,7 +8,7 @@ export interface ResolvedAuthAccount {
   role: AuthRole;
   status: AuthAccountStatus;
   perluGantiPassword: boolean;
-  source: "pengguna" | "app_metadata" | "profil" | "dev_fallback" | "default";
+  source: "pengguna" | "app_metadata" | "dev_fallback" | "default";
 }
 
 interface PenggunaAuthRow {
@@ -96,28 +96,7 @@ export async function resolveAuthAccount(
     };
   }
 
-  // 3. Tabel kompatibilitas profil
-  try {
-    const { data: profile } = await supabase
-      .from("profil")
-      .select("role")
-      .eq("id", user.id)
-      .maybeSingle<{ role: string | null }>();
-    const profileRole = String(profile?.role ?? "").toLowerCase();
-    if (profileRole === "owner" || profileRole === "admin") {
-      return {
-        penggunaId: null,
-        role: profileRole,
-        status: "aktif",
-        perluGantiPassword: false,
-        source: "profil",
-      };
-    }
-  } catch {
-    // Lanjut ke fallback berikutnya
-  }
-
-  // 4. Fallback khusus development jika DB/metadata belum terisi
+  // 3. Fallback khusus development jika DB/metadata belum terisi
   if (isDevDemoMode() && user.email?.toLowerCase().includes("owner")) {
     return {
       penggunaId: null,

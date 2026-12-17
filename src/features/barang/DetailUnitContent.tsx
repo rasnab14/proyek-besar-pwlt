@@ -7,8 +7,10 @@ import { useRouter } from "next/navigation";
 import { BarangRecord, VariasiBarang } from "./types";
 import {
   addUnitsToVariasiAsync,
+  adjustJualStockAsync,
   ensureBarangHydrated,
   getStoredBarang,
+  getStoredPaket,
   getStoredStockHistory,
   getStoredUnitConditionHistory,
   getUnitsForVariasi,
@@ -17,6 +19,17 @@ import {
   updateUnitConditionAsync,
 } from "./barangStore";
 import { isNumericDbId } from "./barangSupabase";
+import { ensureBookingHydrated, getStoredBookings } from "@/features/booking/bookingStore";
+import {
+  ensureSewaHydrated,
+  getStoredTransaksiSewa,
+} from "@/features/transaksi-sewa/sewaStore";
+import {
+  ensureJualHydrated,
+  getStoredTransaksiJual,
+} from "@/features/transaksi-jual/jualStore";
+import type { TransaksiJualRecord } from "@/features/transaksi-jual/types";
+import { buildVariationAllocationSnapshot } from "./bookingAllocation";
 import "./barang.css";
 
 interface DetailUnitContentProps {
@@ -40,6 +53,7 @@ export interface PhysicalUnit {
   alokasi: string;
   diperbarui: string;
   catatan?: string;
+  isDibooking?: boolean;
 }
 
 export interface UnitHistoryLog {
@@ -58,6 +72,13 @@ const CONDITION_COLORS: Record<UnitCondition, { bg: string; text: string; border
   Persiapan: { bg: "#FFFBEB", text: "#B45309", border: "#FDE68A", dot: "#F59E0B" },
   Rusak: { bg: "#FEF2F2", text: "#B91C1C", border: "#FECACA", dot: "#EF4444" },
   Perawatan: { bg: "#F8FAFC", text: "#475569", border: "#CBD5E1", dot: "#64748B" },
+};
+
+const DIBOOKING_STYLE = {
+  bg: "#FAF5FF",
+  text: "#7E22CE",
+  border: "#E9D5FF",
+  dot: "#A855F7",
 };
 
 export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentProps) {
@@ -87,6 +108,15 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
   const [addUnitNotes, setAddUnitNotes] = useState<string>("");
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
   const [isSavingAction, setIsSavingAction] = useState<boolean>(false);
+  const [allocTick, setAllocTick] = useState<number>(0);
+
+  // State khusus Detail Stok Barang Jual (tanpa unit individual)
+  const [jualList, setJualList] = useState<TransaksiJualRecord[]>([]);
+  const [isJualAdjustOpen, setIsJualAdjustOpen] = useState<boolean>(false);
+  const [jualAdjustType, setJualAdjustType] = useState<"tambah" | "kurang" | "penyesuaian">("tambah");
+  const [jualAdjustQty, setJualAdjustQty] = useState<number>(1);
+  const [jualAdjustReason, setJualAdjustReason] = useState<string>("");
+  const [jualAdjustError, setJualAdjustError] = useState<string>("");
 
   const basePath = role === "owner" ? "/owner/barang" : "/admin/barang";
   const decodedUnitParam = decodeURIComponent(unitParam);
@@ -96,6 +126,7 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
     const syncProductAndVar = () => {
       const hydrated = hasBarangHydrated();
       setIsHydrated(hydrated);
+      setJualList(getStoredTransaksiJual());
       const all = getStoredBarang();
       const foundBarang = all.find(
         (b) => b.kode.toLowerCase() === kode.toLowerCase() || b.id.toLowerCase() === kode.toLowerCase()
@@ -127,9 +158,25 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
 
     syncProductAndVar();
     void ensureBarangHydrated();
+    void ensureBookingHydrated();
+    void ensureSewaHydrated();
+    void ensureJualHydrated();
+
+    const bumpAlloc = () => {
+      setJualList(getStoredTransaksiJual());
+      setAllocTick((t) => t + 1);
+    };
     window.addEventListener("summit_barang_updated", syncProductAndVar);
+    window.addEventListener("summit_paket_updated", bumpAlloc);
+    window.addEventListener("summit_bookings_updated", bumpAlloc);
+    window.addEventListener("summit_transaksi_updated", bumpAlloc);
+    window.addEventListener("summit_transaksijual_updated", bumpAlloc);
     return () => {
       window.removeEventListener("summit_barang_updated", syncProductAndVar);
+      window.removeEventListener("summit_paket_updated", bumpAlloc);
+      window.removeEventListener("summit_bookings_updated", bumpAlloc);
+      window.removeEventListener("summit_transaksi_updated", bumpAlloc);
+      window.removeEventListener("summit_transaksijual_updated", bumpAlloc);
     };
   }, [kode, unitParam, decodedUnitParam]);
 
@@ -137,21 +184,48 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
   useEffect(() => {
     if (!barang || !variasi) return;
 
-    if (isHydrated && isNumericDbId(variasi.id)) {
+    const syncUnitsFromStores = () => {
+      const snapshot = buildVariationAllocationSnapshot(
+        getStoredBookings(),
+        getStoredTransaksiSewa(),
+        getStoredPaket()
+      );
+      const varKey = String(variasi.id);
+      const bookingSlots = snapshot.bookingAllocationsByVarId[varKey] ?? [];
+      const rentalFallbacks = [...(snapshot.rentedFallbackByVarId[varKey] ?? [])];
       const dbUnits = getUnitsForVariasi(variasi.id);
-      const mappedUnits: PhysicalUnit[] = dbUnits.map((u) => ({
-        id: u.id,
-        kodeUnit: u.kodeUnit,
-        kondisi: u.kondisi,
-        alokasi: u.kondisi === "Disewa" ? "Sedang disewa" : "Belum dialokasikan",
-        diperbarui: new Date(u.dibuatPada).toLocaleString("id-ID", {
-          day: "numeric",
-          month: "short",
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
-        catatan: u.catatan || "",
-      }));
+      let bookingIdx = 0;
+      const mappedUnits: PhysicalUnit[] = dbUnits.map((u) => {
+        let alokasi = "Belum dialokasikan";
+        let isDibooking = false;
+
+        if (u.kondisi === "Disewa") {
+          alokasi =
+            snapshot.rentedUnitAllocations[`unit:${u.id}`] ||
+            snapshot.rentedUnitAllocations[`kode:${u.kodeUnit.toUpperCase()}`] ||
+            rentalFallbacks.shift() ||
+            "Sedang disewa";
+        } else if (u.kondisi === "Tersedia" && bookingIdx < bookingSlots.length) {
+          alokasi = bookingSlots[bookingIdx].label;
+          isDibooking = true;
+          bookingIdx += 1;
+        }
+
+        return {
+          id: u.id,
+          kodeUnit: u.kodeUnit,
+          kondisi: u.kondisi,
+          alokasi,
+          isDibooking,
+          diperbarui: new Date(u.dibuatPada).toLocaleString("id-ID", {
+            day: "numeric",
+            month: "short",
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+          catatan: u.catatan || "",
+        };
+      });
       setUnits(mappedUnits);
 
       const condLogs: UnitHistoryLog[] = getStoredUnitConditionHistory()
@@ -179,8 +253,14 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
         }));
 
       setHistoryLogs([...condLogs, ...stockLogs]);
+    };
+
+    if (isHydrated && isNumericDbId(variasi.id)) {
+      syncUnitsFromStores();
       return;
     }
+
+    const syncOfflineUnitsAndLogs = () => {
 
     // Fallback offline mode
     let savedOverrides: Record<string, { kondisi: UnitCondition; catatan?: string; diperbarui: string }> = {};
@@ -251,6 +331,7 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
           kodeUnit: curCode,
           kondisi: defaultKondisi,
           alokasi: defaultAlokasi,
+          isDibooking: defaultAlokasi.toLowerCase().includes("booking"),
           diperbarui: defaultDiperbarui,
         });
       }
@@ -291,7 +372,10 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
         catatan: "Kondisi awal masuk: Tersedia siap pakai.",
       },
     ]);
-  }, [barang, variasi, isHydrated]);
+    };
+
+    syncOfflineUnitsAndLogs();
+  }, [barang, variasi, isHydrated, allocTick]);
 
   // KPI Calculations
   const conditionCounts = useMemo(() => {
@@ -299,14 +383,17 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
       Total: units.length,
       Tersedia: 0,
       Disewa: 0,
-      Dicuci: 0,
+      Dibooking: 0,
       Persiapan: 0,
       Rusak: 0,
       Perawatan: 0,
     };
     units.forEach((u) => {
-      if (counts[u.kondisi] !== undefined) {
+      if (u.kondisi !== "Dicuci" && counts[u.kondisi] !== undefined) {
         counts[u.kondisi]++;
+      }
+      if (u.isDibooking) {
+        counts.Dibooking++;
       }
     });
     return counts;
@@ -315,7 +402,12 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
   // Filtered unit rows
   const filteredUnits = useMemo(() => {
     return units.filter((u) => {
-      const matchFilter = activeFilter === "Semua" ? true : u.kondisi === activeFilter;
+      const matchFilter =
+        activeFilter === "Semua"
+          ? true
+          : activeFilter === "Dibooking"
+            ? Boolean(u.isDibooking)
+            : u.kondisi === activeFilter;
       const matchSearch = searchUnit.trim()
         ? u.kodeUnit.toLowerCase().includes(searchUnit.toLowerCase()) ||
           u.alokasi.toLowerCase().includes(searchUnit.toLowerCase()) ||
@@ -553,6 +645,636 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
   const varNameDisplay = variasi.merek
     ? `${barang.nama} - ${variasi.merek}${variasi.ukuran ? ` · ${variasi.ukuran}` : ""}`
     : `${barang.nama} - ${variasi.namaVariasi}`;
+
+  // Tampilan khusus Barang Jual (dikelola per kuantitas/SKU, tanpa unit fisik individual)
+  if (barang.jenis === "jual") {
+    const satuanJual = variasi.satuan || "pcs";
+    const skuDisplay = variasi.kodeVariasi || variasi.sku || barang.sku || barang.kode;
+    const stokNow = Math.max(0, Number(variasi.stok) || 0);
+    const stokMin = Math.max(0, Number(variasi.batasStokMin ?? variasi.stokMinimum ?? barang.stokMinimum ?? 0));
+    const isHabis = stokNow === 0;
+    const isMenipis = !isHabis && stokMin > 0 && stokNow <= stokMin;
+
+    const varIdLower = String(variasi.id || "").toLowerCase();
+    const skuLower = String(skuDisplay || "").toLowerCase();
+    const namaLower = barang.nama.trim().toLowerCase();
+    const matchingSales = jualList.flatMap((tx) => {
+      const matchedItems = (tx.items || []).filter((it) => {
+        const itId = String(it.id || "").toLowerCase();
+        const itKode = String(it.kode || "").toLowerCase();
+        const itNama = String(it.nama || "").trim().toLowerCase();
+        return (
+          (varIdLower && itId === varIdLower) ||
+          (skuLower && itKode === skuLower) ||
+          itNama === namaLower ||
+          itNama.startsWith(`${namaLower} `)
+        );
+      });
+      if (matchedItems.length === 0) return [];
+      const qty = matchedItems.reduce((sum, it) => sum + (Number(it.jumlah) || 0), 0);
+      const subtotal = matchedItems.reduce((sum, it) => sum + (Number(it.subtotal) || 0), 0);
+      return [
+        {
+          id: tx.id,
+          kode: tx.kode,
+          waktu: tx.waktu,
+          pelanggan: tx.pelanggan?.nama || "Pembeli Umum",
+          qty,
+          subtotal,
+          status: tx.status,
+        },
+      ];
+    });
+
+    const totalTerjual = matchingSales
+      .filter((s) => s.status !== "dibatalkan")
+      .reduce((sum, s) => sum + s.qty, 0);
+
+    const stockHistoryJual = getStoredStockHistory().filter((s) => s.variasiId === variasi.id);
+    const stokPagePath = role === "owner" ? "/owner/stok" : "/admin/stok";
+
+    const handleSaveJualAdjust = async () => {
+      if (isSavingAction) return;
+      setJualAdjustError("");
+
+      const qtyVal = Math.max(0, Number(jualAdjustQty) || 0);
+      let newStock = stokNow;
+      if (jualAdjustType === "tambah") {
+        if (qtyVal <= 0) {
+          setJualAdjustError("Jumlah penambahan harus lebih dari 0.");
+          return;
+        }
+        newStock = stokNow + qtyVal;
+      } else if (jualAdjustType === "kurang") {
+        if (qtyVal <= 0) {
+          setJualAdjustError("Jumlah pengurangan harus lebih dari 0.");
+          return;
+        }
+        newStock = Math.max(0, stokNow - qtyVal);
+      } else {
+        newStock = qtyVal;
+      }
+
+      const alasan =
+        jualAdjustReason.trim() ||
+        (jualAdjustType === "tambah"
+          ? "Barang masuk / restok supplier"
+          : jualAdjustType === "kurang"
+            ? "Pengurangan stok barang rusak/kadaluarsa"
+            : "Koreksi stok opname");
+
+      if (isHydrated && isNumericDbId(variasi.id)) {
+        setIsSavingAction(true);
+        try {
+          const res = await adjustJualStockAsync(
+            variasi.id,
+            stokNow,
+            newStock,
+            jualAdjustType,
+            alasan
+          );
+          if (!res.ok) {
+            setJualAdjustError(res.error || "Gagal menyimpan penyesuaian stok ke database.");
+            return;
+          }
+        } finally {
+          setIsSavingAction(false);
+        }
+      } else {
+        const all = getStoredBarang();
+        const bIdx = all.findIndex((b) => b.id === barang.id);
+        if (bIdx >= 0) {
+          const targetB = { ...all[bIdx] };
+          const varList = targetB.variasi ? [...targetB.variasi] : [];
+          const vIdx = varList.findIndex((v) => v.id === variasi.id);
+          if (vIdx >= 0) {
+            varList[vIdx] = { ...varList[vIdx], stok: newStock };
+            targetB.variasi = varList;
+            const totalStok = varList.reduce((acc, v) => acc + (Number(v.stok) || 0), 0);
+            targetB.totalStokDisplay = `${totalStok} ${satuanJual}`;
+            saveOrUpdateBarang(targetB);
+            setBarang(targetB);
+            setVariasi(varList[vIdx]);
+          }
+        }
+      }
+
+      setIsJualAdjustOpen(false);
+      setJualAdjustQty(1);
+      setJualAdjustReason("");
+    };
+
+    return (
+      <div className="main">
+        <div className="brg-form-container" style={{ gap: "22px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "16px", flexWrap: "wrap" }}>
+            <div>
+              <span className="brg-badge">
+                STOK DAN KETERSEDIAAN / BARANG JUAL / DETAIL STOK VARIASI
+              </span>
+              <h1 className="brg-title" style={{ marginTop: "6px", marginBottom: "4px" }}>
+                Detail Stok Barang Jual
+              </h1>
+              <p className="brg-subtitle" style={{ margin: 0 }}>
+                Pengelolaan berbasis kuantitas SKU dan batas minimum stok (tanpa kode unit fisik individual).
+              </p>
+            </div>
+
+            <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
+              <Link
+                href={`${basePath}/${barang.kode}`}
+                className="tx-btn-secondary"
+                style={{
+                  textDecoration: "none",
+                  padding: "8px 16px",
+                  fontSize: "12.5px",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                }}
+              >
+                ← Kembali ke Detail Produk
+              </Link>
+              <Link
+                href={stokPagePath}
+                className="tx-btn-secondary"
+                style={{
+                  textDecoration: "none",
+                  padding: "8px 16px",
+                  fontSize: "12.5px",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                }}
+              >
+                ← Halaman Stok
+              </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  setJualAdjustError("");
+                  setJualAdjustType("tambah");
+                  setJualAdjustQty(1);
+                  setJualAdjustReason("");
+                  setIsJualAdjustOpen(true);
+                }}
+                className="tx-btn-primary"
+                style={{
+                  padding: "8px 18px",
+                  fontSize: "12.5px",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  cursor: "pointer",
+                }}
+              >
+                Penyesuaian stok
+              </button>
+            </div>
+          </div>
+
+          {/* Profil Variasi Barang Jual */}
+          <div className="brg-card" style={{ width: "100%", padding: "26px 30px" }}>
+            <div style={{ display: "flex", gap: "24px", alignItems: "flex-start", flexWrap: "wrap" }}>
+              <div
+                style={{
+                  width: "95px",
+                  height: "95px",
+                  borderRadius: "14px",
+                  background: "#FEF3C7",
+                  border: "1px solid #FDE68A",
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  overflow: "hidden",
+                  flexShrink: 0,
+                }}
+              >
+                {barang.foto && (barang.foto.startsWith("data:") || barang.foto.startsWith("http") || barang.foto.startsWith("/")) ? (
+                  <img
+                    src={barang.foto}
+                    alt={barang.nama}
+                    style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                  />
+                ) : (
+                  <>
+                    <span style={{ fontSize: "36px" }}>📦</span>
+                    <span style={{ fontSize: "9px", fontWeight: 700, color: "#B45309", letterSpacing: "0.04em", marginTop: "2px" }}>
+                      FOTO
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <div style={{ flex: "1 1 240px", minWidth: 0 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                  <h2 style={{ fontSize: "16px", fontWeight: 700, color: "#0F172A", margin: 0 }}>
+                    {varNameDisplay}
+                  </h2>
+                  <span className="brg-badge-jenis jual">
+                    <span className="brg-badge-dot" />
+                    Barang Jual
+                  </span>
+                </div>
+
+                <div style={{ fontSize: "12.5px", color: "#64748B", marginTop: "4px", marginBottom: "18px" }}>
+                  Kode produk: <strong style={{ color: "#0F172A" }}>{barang.kode}</strong> · SKU:{" "}
+                  <span style={{ color: "#0284C7", fontFamily: "monospace", fontWeight: 600 }}>
+                    {skuDisplay}
+                  </span>{" "}
+                  · <strong style={{ color: "#0284C7" }}>Rp {(Number(variasi.harga) || 0).toLocaleString("id-ID")}</strong> / {satuanJual}
+                </div>
+
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+                    gap: "14px 20px",
+                    paddingTop: "14px",
+                    borderTop: "1px solid #F1F5F9",
+                  }}
+                >
+                  <div>
+                    <span style={{ display: "block", fontSize: "11px", color: "#94A3B8", fontWeight: 500, marginBottom: "2px" }}>
+                      Produk
+                    </span>
+                    <span style={{ fontSize: "13px", fontWeight: 600, color: "#0F172A" }}>
+                      {barang.nama}
+                    </span>
+                  </div>
+                  <div>
+                    <span style={{ display: "block", fontSize: "11px", color: "#94A3B8", fontWeight: 500, marginBottom: "2px" }}>
+                      Merek
+                    </span>
+                    <span style={{ fontSize: "13px", fontWeight: 600, color: "#0F172A" }}>
+                      {variasi.merek || "-"}
+                    </span>
+                  </div>
+                  <div>
+                    <span style={{ display: "block", fontSize: "11px", color: "#94A3B8", fontWeight: 500, marginBottom: "2px" }}>
+                      SKU Variasi
+                    </span>
+                    <span style={{ fontSize: "13px", fontWeight: 700, color: "#0284C7", fontFamily: "monospace" }}>
+                      {skuDisplay}
+                    </span>
+                  </div>
+                  <div>
+                    <span style={{ display: "block", fontSize: "11px", color: "#94A3B8", fontWeight: 500, marginBottom: "2px" }}>
+                      Satuan
+                    </span>
+                    <span style={{ fontSize: "13px", fontWeight: 600, color: "#0F172A" }}>
+                      {satuanJual}
+                    </span>
+                  </div>
+                  <div>
+                    <span style={{ display: "block", fontSize: "11px", color: "#94A3B8", fontWeight: 500, marginBottom: "2px" }}>
+                      Karakteristik lain
+                    </span>
+                    <span style={{ fontSize: "13px", fontWeight: 600, color: "#0F172A" }}>
+                      {barang.informasiSpesifikasi || variasi.spesifikasi || "-"}
+                    </span>
+                  </div>
+                  <div>
+                    <span style={{ display: "block", fontSize: "11px", color: "#94A3B8", fontWeight: 500, marginBottom: "2px" }}>
+                      Kategori
+                    </span>
+                    <span style={{ fontSize: "13px", fontWeight: 600, color: "#0F172A" }}>
+                      {barang.kategori}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 4 KPI Cards Khusus Barang Jual */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: "12px" }}>
+            <div className="brg-card" style={{ padding: "16px 20px", borderTop: "3px solid #22C55E" }}>
+              <span style={{ fontSize: "11.5px", color: "#64748B", fontWeight: 600, display: "block" }}>
+                Stok tersedia
+              </span>
+              <div style={{ fontSize: "22px", fontWeight: 800, color: isHabis ? "#DC2626" : isMenipis ? "#D97706" : "#166534", marginTop: "2px" }}>
+                {stokNow} {satuanJual}
+              </div>
+            </div>
+
+            <div className="brg-card" style={{ padding: "16px 20px", borderTop: "3px solid #F59E0B" }}>
+              <span style={{ fontSize: "11.5px", color: "#64748B", fontWeight: 600, display: "block" }}>
+                Batas stok minimum
+              </span>
+              <div style={{ fontSize: "22px", fontWeight: 800, color: "#B45309", marginTop: "2px" }}>
+                {stokMin} {satuanJual}
+              </div>
+            </div>
+
+            <div className="brg-card" style={{ padding: "16px 20px", borderTop: "3px solid #0284C7" }}>
+              <span style={{ fontSize: "11.5px", color: "#64748B", fontWeight: 600, display: "block" }}>
+                Total terjual
+              </span>
+              <div style={{ fontSize: "22px", fontWeight: 800, color: "#0284C7", marginTop: "2px" }}>
+                {totalTerjual} {satuanJual}
+              </div>
+            </div>
+
+            <div className="brg-card" style={{ padding: "16px 20px", borderTop: `3px solid ${isHabis ? "#EF4444" : isMenipis ? "#F59E0B" : "#16A34A"}` }}>
+              <span style={{ fontSize: "11.5px", color: "#64748B", fontWeight: 600, display: "block" }}>
+                Status stok
+              </span>
+              <div style={{ fontSize: "22px", fontWeight: 800, color: isHabis ? "#DC2626" : isMenipis ? "#D97706" : "#16A34A", marginTop: "2px" }}>
+                {isHabis ? "Habis" : isMenipis ? "Menipis" : "Aman"}
+              </div>
+            </div>
+          </div>
+
+          {/* Section: Transaksi Penjualan Terkait */}
+          <div className="brg-card" style={{ width: "100%", padding: "26px 30px" }}>
+            <div style={{ marginBottom: "16px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <span style={{ width: "4px", height: "16px", background: "#0284C7", borderRadius: "2px" }} />
+                <h3 style={{ fontSize: "15px", fontWeight: 700, color: "#0F172A", margin: 0 }}>
+                  Riwayat penjualan variasi ini
+                </h3>
+              </div>
+              <p style={{ margin: "4px 0 0 12px", fontSize: "12.5px", color: "#64748B" }}>
+                Otomatis tersinkronisasi dari transaksi penjualan toko.
+              </p>
+            </div>
+
+            <div style={{ overflowX: "auto", border: "1.5px solid #E2E8F0", borderRadius: "10px" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
+                <thead>
+                  <tr style={{ background: "#F8FAFC", borderBottom: "1.5px solid #E2E8F0", color: "#475569", fontSize: "11.5px", fontWeight: 700 }}>
+                    <th style={{ padding: "12px 16px", textAlign: "left" }}>KODE TRANSAKSI</th>
+                    <th style={{ padding: "12px 16px", textAlign: "left" }}>WAKTU</th>
+                    <th style={{ padding: "12px 16px", textAlign: "left" }}>PELANGGAN</th>
+                    <th style={{ padding: "12px 16px", textAlign: "center" }}>JUMLAH</th>
+                    <th style={{ padding: "12px 16px", textAlign: "right" }}>SUBTOTAL</th>
+                    <th style={{ padding: "12px 16px", textAlign: "right" }}>STATUS</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {matchingSales.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} style={{ padding: "28px", textAlign: "center", color: "#64748B" }}>
+                        Belum ada transaksi penjualan tercatat untuk variasi ini.
+                      </td>
+                    </tr>
+                  ) : (
+                    matchingSales.map((s, idx) => (
+                      <tr
+                        key={`${s.id}-${idx}`}
+                        style={{ borderBottom: idx < matchingSales.length - 1 ? "1px solid #F1F5F9" : "none" }}
+                      >
+                        <td style={{ padding: "12px 16px", fontWeight: 700, color: "#0284C7", fontFamily: "monospace" }}>
+                          {s.kode}
+                        </td>
+                        <td style={{ padding: "12px 16px", color: "#64748B", fontSize: "12.5px" }}>
+                          {new Date(s.waktu).toLocaleString("id-ID", {
+                            day: "numeric",
+                            month: "short",
+                            year: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </td>
+                        <td style={{ padding: "12px 16px", color: "#0F172A", fontWeight: 500 }}>
+                          {s.pelanggan}
+                        </td>
+                        <td style={{ padding: "12px 16px", textAlign: "center", fontWeight: 700, color: "#0F172A" }}>
+                          {s.qty} {satuanJual}
+                        </td>
+                        <td style={{ padding: "12px 16px", textAlign: "right", fontWeight: 600, color: "#0F172A" }}>
+                          Rp {s.subtotal.toLocaleString("id-ID")}
+                        </td>
+                        <td style={{ padding: "12px 16px", textAlign: "right" }}>
+                          <span
+                            style={{
+                              display: "inline-block",
+                              padding: "3px 10px",
+                              borderRadius: "14px",
+                              fontSize: "11.5px",
+                              fontWeight: 600,
+                              background: s.status === "dibatalkan" ? "#FEF2F2" : "#F0FDF4",
+                              color: s.status === "dibatalkan" ? "#DC2626" : "#166534",
+                            }}
+                          >
+                            {s.status === "dibatalkan" ? "Dibatalkan" : "Selesai"}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Section: Riwayat Mutasi Stok */}
+          <div className="brg-card" style={{ width: "100%", padding: "26px 30px" }}>
+            <div style={{ marginBottom: "16px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <span style={{ width: "4px", height: "16px", background: "#0284C7", borderRadius: "2px" }} />
+                <h3 style={{ fontSize: "15px", fontWeight: 700, color: "#0F172A", margin: 0 }}>
+                  Riwayat penyesuaian &amp; pergerakan stok
+                </h3>
+              </div>
+              <p style={{ margin: "4px 0 0 12px", fontSize: "12.5px", color: "#64748B" }}>
+                Catatan penambahan stok, pengurangan barang rusak, opname, dan pengurangan penjualan.
+              </p>
+            </div>
+
+            <div style={{ overflowX: "auto", border: "1.5px solid #E2E8F0", borderRadius: "10px" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
+                <thead>
+                  <tr style={{ background: "#F8FAFC", borderBottom: "1.5px solid #E2E8F0", color: "#475569", fontSize: "11.5px", fontWeight: 700 }}>
+                    <th style={{ padding: "12px 16px", textAlign: "left", width: "160px" }}>WAKTU</th>
+                    <th style={{ padding: "12px 16px", textAlign: "left" }}>KETERANGAN / ALASAN</th>
+                    <th style={{ padding: "12px 16px", textAlign: "center", width: "110px" }}>PERUBAHAN</th>
+                    <th style={{ padding: "12px 16px", textAlign: "left", width: "150px" }}>OLEH</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {stockHistoryJual.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} style={{ padding: "26px", textAlign: "center", color: "#64748B" }}>
+                        Belum ada riwayat mutasi stok untuk variasi ini.
+                      </td>
+                    </tr>
+                  ) : (
+                    stockHistoryJual.map((log, idx) => (
+                      <tr
+                        key={log.id || idx}
+                        style={{ borderBottom: idx < stockHistoryJual.length - 1 ? "1px solid #F1F5F9" : "none" }}
+                      >
+                        <td style={{ padding: "12px 16px", color: "#64748B", fontSize: "12.5px" }}>
+                          {log.waktu}
+                        </td>
+                        <td style={{ padding: "12px 16px", color: "#0F172A" }}>
+                          <div style={{ fontWeight: 600 }}>{log.alasan}</div>
+                          {log.keterangan && log.keterangan !== log.alasan && (
+                            <div style={{ fontSize: "12px", color: "#64748B", marginTop: "2px" }}>
+                              {log.keterangan}
+                            </div>
+                          )}
+                        </td>
+                        <td
+                          style={{
+                            padding: "12px 16px",
+                            textAlign: "center",
+                            fontFamily: "monospace",
+                            fontWeight: 700,
+                            color: log.delta >= 0 ? "#16A34A" : "#DC2626",
+                          }}
+                        >
+                          {log.delta > 0 ? `+${log.delta}` : log.delta} {satuanJual}
+                        </td>
+                        <td style={{ padding: "12px 16px", color: "#334155", fontWeight: 500 }}>
+                          {log.petugas}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        {/* Modal Penyesuaian Stok Barang Jual */}
+        {isJualAdjustOpen && (
+          <div
+            style={{
+              position: "fixed",
+              inset: 0,
+              background: "rgba(15, 23, 42, 0.55)",
+              backdropFilter: "blur(4px)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              zIndex: 9999,
+              padding: "20px",
+            }}
+            onClick={() => setIsJualAdjustOpen(false)}
+          >
+            <div
+              style={{
+                background: "#FFFFFF",
+                borderRadius: "14px",
+                width: "100%",
+                maxWidth: "460px",
+                boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.1)",
+                border: "1px solid #E2E8F0",
+                overflow: "hidden",
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div style={{ padding: "20px 24px", borderBottom: "1px solid #E2E8F0", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: "16px", fontWeight: 700, color: "#0F172A" }}>
+                    Penyesuaian Stok Barang Jual
+                  </h3>
+                  <span style={{ fontSize: "12px", color: "#64748B", marginTop: "2px", display: "block" }}>
+                    {varNameDisplay} · Stok saat ini: <strong>{stokNow} {satuanJual}</strong>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsJualAdjustOpen(false)}
+                  style={{ background: "transparent", border: "none", fontSize: "20px", color: "#94A3B8", cursor: "pointer" }}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div style={{ padding: "24px", display: "flex", flexDirection: "column", gap: "16px" }}>
+                {jualAdjustError && (
+                  <div
+                    role="alert"
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: "8px",
+                      background: "#FEF2F2",
+                      border: "1px solid #FECACA",
+                      color: "#B91C1C",
+                      fontSize: "12.5px",
+                      fontWeight: 500,
+                    }}
+                  >
+                    {jualAdjustError}
+                  </div>
+                )}
+
+                <div>
+                  <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#0F172A", marginBottom: "6px" }}>
+                    Jenis Penyesuaian
+                  </label>
+                  <select
+                    value={jualAdjustType}
+                    onChange={(e) => setJualAdjustType(e.target.value as "tambah" | "kurang" | "penyesuaian")}
+                    className="tx-select"
+                    style={{ width: "100%", height: "42px", borderRadius: "8px", border: "1.5px solid #CBD5E1", padding: "0 12px", fontSize: "13px", fontWeight: 600 }}
+                  >
+                    <option value="tambah">🟢 Tambah Stok (Barang Masuk / Pembelian)</option>
+                    <option value="kurang">🔴 Kurangi Stok (Barang Rusak / Hilang)</option>
+                    <option value="penyesuaian">🔵 Koreksi Opname (Setel Angka Baru)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#0F172A", marginBottom: "6px" }}>
+                    {jualAdjustType === "penyesuaian" ? `Jumlah Stok Baru (${satuanJual})` : `Jumlah Penyesuaian (${satuanJual})`}
+                  </label>
+                  <input
+                    type="number"
+                    min={jualAdjustType === "penyesuaian" ? 0 : 1}
+                    value={jualAdjustQty}
+                    onChange={(e) => setJualAdjustQty(Math.max(0, parseInt(e.target.value, 10) || 0))}
+                    className="tx-input"
+                    style={{ width: "100%", height: "40px", borderRadius: "8px", border: "1.5px solid #CBD5E1", padding: "0 12px", fontSize: "14px", fontWeight: 700 }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#0F172A", marginBottom: "6px" }}>
+                    Alasan / Keterangan
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Contoh: Restok supplier, Barang rusak/kadaluarsa..."
+                    value={jualAdjustReason}
+                    onChange={(e) => setJualAdjustReason(e.target.value)}
+                    className="tx-input"
+                    style={{ width: "100%", height: "40px", borderRadius: "8px", border: "1.5px solid #CBD5E1", padding: "0 12px", fontSize: "13px" }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ padding: "16px 24px", borderTop: "1px solid #E2E8F0", background: "#F8FAFC", display: "flex", justifyContent: "flex-end", gap: "10px" }}>
+                <button
+                  type="button"
+                  onClick={() => setIsJualAdjustOpen(false)}
+                  className="tx-btn-secondary"
+                  style={{ padding: "8px 16px", fontSize: "13px", cursor: "pointer" }}
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={isSavingAction}
+                  onClick={handleSaveJualAdjust}
+                  className="tx-btn-primary"
+                  style={{ padding: "8px 22px", fontSize: "13px", cursor: isSavingAction ? "not-allowed" : "pointer", opacity: isSavingAction ? 0.7 : 1 }}
+                >
+                  {isSavingAction ? "Menyimpan..." : "Simpan Penyesuaian"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="main">
@@ -793,13 +1515,13 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
             </div>
           </div>
 
-          {/* Dicuci */}
+          {/* Dibooking */}
           <div className="brg-card" style={{ padding: "14px 18px", borderTop: "3px solid #A855F7" }}>
             <span style={{ fontSize: "11.5px", color: "#7E22CE", fontWeight: 600, display: "block" }}>
-              Dicuci
+              Dibooking
             </span>
             <div style={{ fontSize: "22px", fontWeight: 800, color: "#7E22CE", marginTop: "2px" }}>
-              {conditionCounts.Dicuci}
+              {conditionCounts.Dibooking}
             </div>
           </div>
 
@@ -881,7 +1603,7 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
 
             {/* Condition Pills */}
             <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
-              {(["Semua", "Tersedia", "Disewa", "Dicuci", "Persiapan", "Rusak", "Perawatan"] as const).map((c) => {
+              {(["Semua", "Tersedia", "Disewa", "Dibooking", "Persiapan", "Rusak", "Perawatan"] as const).map((c) => {
                 const count = c === "Semua" ? conditionCounts.Total : conditionCounts[c] || 0;
                 const isActive = activeFilter === c;
 
@@ -935,7 +1657,10 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
                   </tr>
                 ) : (
                   filteredUnits.map((u, idx) => {
-                    const styleConf = CONDITION_COLORS[u.kondisi] || CONDITION_COLORS.Tersedia;
+                    const styleConf = u.isDibooking
+                      ? DIBOOKING_STYLE
+                      : CONDITION_COLORS[u.kondisi] || CONDITION_COLORS.Tersedia;
+                    const displayConditionLabel = u.isDibooking ? "Dibooking" : u.kondisi;
 
                     return (
                       <tr
@@ -953,6 +1678,11 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
                         {/* Kondisi Badge */}
                         <td style={{ padding: "12px 16px" }}>
                           <span
+                            title={
+                              u.isDibooking
+                                ? "Kondisi fisik: Tersedia (siap di toko), dialokasikan untuk booking"
+                                : undefined
+                            }
                             style={{
                               display: "inline-flex",
                               alignItems: "center",
@@ -974,7 +1704,7 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
                                 background: styleConf.dot,
                               }}
                             />
-                            {u.kondisi}
+                            {displayConditionLabel}
                           </span>
                         </td>
 
@@ -1337,11 +2067,17 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
                       borderRadius: "14px",
                       fontSize: "12px",
                       fontWeight: 700,
-                      background: CONDITION_COLORS[selectedUnitForDetail.kondisi]?.bg,
-                      color: CONDITION_COLORS[selectedUnitForDetail.kondisi]?.text,
+                      background: selectedUnitForDetail.isDibooking
+                        ? DIBOOKING_STYLE.bg
+                        : CONDITION_COLORS[selectedUnitForDetail.kondisi]?.bg,
+                      color: selectedUnitForDetail.isDibooking
+                        ? DIBOOKING_STYLE.text
+                        : CONDITION_COLORS[selectedUnitForDetail.kondisi]?.text,
                     }}
                   >
-                    {selectedUnitForDetail.kondisi}
+                    {selectedUnitForDetail.isDibooking
+                      ? "Dibooking"
+                      : selectedUnitForDetail.kondisi}
                   </span>
                 </div>
                 <div>

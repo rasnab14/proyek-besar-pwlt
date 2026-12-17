@@ -10,6 +10,12 @@ import {
   getCurrentPermissionsSnapshot,
   subscribeCurrentPermissions,
 } from "@/features/pengguna/currentPermissionsStore";
+import {
+  getInitials,
+  getProfilServerSnapshot,
+  getProfilSnapshot,
+  subscribeProfil,
+} from "@/features/profil/profilStore";
 import "./mobile-nav.css";
 
 function getPageTitle(pathname: string, role: Role): string {
@@ -49,11 +55,19 @@ export default function MobileNav({ role, userName }: Props) {
   const pathname = usePathname();
   const router = useRouter();
   const info = ROLE_INFO[role];
+  const profilMap = useSyncExternalStore(
+    subscribeProfil,
+    getProfilSnapshot,
+    getProfilServerSnapshot
+  );
   const permissions = useSyncExternalStore(
     subscribeCurrentPermissions,
     getCurrentPermissionsSnapshot,
     getCurrentPermissionsServerSnapshot
   );
+  const profilAktif = profilMap[role];
+  const displayName = userName ?? profilAktif.namaLengkap ?? info.name;
+  const displayInitial = getInitials(displayName, role);
 
   const isMenuPage = pathname.includes("/menu");
   const currentTitle = getPageTitle(pathname, role);
@@ -177,10 +191,19 @@ export default function MobileNav({ role, userName }: Props) {
         <Link
           href={`/${role}/profil`}
           className="mob-header-avatar"
-          aria-label={`Profil ${info.label}`}
-          title={userName ?? info.name}
+          aria-label={`Profil ${displayName}`}
+          title={displayName}
         >
-          {info.initial}
+          {profilAktif.fotoDataUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={profilAktif.fotoDataUrl}
+              alt={displayName}
+              style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "50%", display: "block" }}
+            />
+          ) : (
+            displayInitial
+          )}
         </Link>
       </header>
 

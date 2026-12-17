@@ -37,12 +37,12 @@ import {
   BookingItem,
 } from "@/features/booking";
 import {
+  createTransaksiFromBookingAsync,
   ensureSewaHydrated,
   getStoredTransaksiSewa,
   updateExistingTransaksiSewaAsync,
   getTransaksiByIdOrKode,
   TransaksiSewaRecord,
-  SewaItem,
 } from "@/features/transaksi-sewa";
 import { ensureBarangHydrated } from "@/features/barang/barangStore";
 import {
@@ -132,10 +132,14 @@ function BookingFormInner() {
     window.addEventListener("summit_pelanggan_updated", syncCustomers);
     window.addEventListener("summit_barang_updated", syncCatalog);
     window.addEventListener("summit_paket_updated", syncCatalog);
+    window.addEventListener("summit_bookings_updated", syncCatalog);
+    window.addEventListener("summit_transaksi_updated", syncCatalog);
     return () => {
       window.removeEventListener("summit_pelanggan_updated", syncCustomers);
       window.removeEventListener("summit_barang_updated", syncCatalog);
       window.removeEventListener("summit_paket_updated", syncCatalog);
+      window.removeEventListener("summit_bookings_updated", syncCatalog);
+      window.removeEventListener("summit_transaksi_updated", syncCatalog);
     };
   }, [editId, searchTransaksiId]);
 
@@ -153,7 +157,7 @@ function BookingFormInner() {
   const [cart, setCart] = useState<CartItem[]>([]);
 
   // ─── Payment States (§4) ───
-  const [nominalDpDisepakati, setNominalDpDisepakati] = useState(0);
+  const [customDpDisepakati, setCustomDpDisepakati] = useState<number | null>(null);
   const [dpDiterimaSekarang, setDpDiterimaSekarang] = useState(0);
   const [metodePembayaran, setMetodePembayaran] = useState<PaymentMethod>("tunai");
 
@@ -161,11 +165,13 @@ function BookingFormInner() {
   const [isSuccessOpen, setIsSuccessOpen] = useState(false);
   const [isSuccessDraft, setIsSuccessDraft] = useState(false);
   const [isConfirmBookingOpen, setIsConfirmBookingOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [toastError, setToastError] = useState<string | null>(null);
 
   // ─── Load Existing Draft Data on Mount if editId or transaksiId is provided (§1, §2, §4) ───
   useEffect(() => {
-    if ((editId || searchTransaksiId) && !isDraftLoaded) {
+    if ((!editId && !searchTransaksiId) || isDraftLoaded) return;
+    const timer = window.setTimeout(() => {
       let draft = editId ? getBookingByIdOrCode(editId) : undefined;
       let tx = searchTransaksiId ? getTransaksiByIdOrKode(searchTransaksiId) : undefined;
 
@@ -297,32 +303,52 @@ function BookingFormInner() {
         setCart(mappedCart);
 
         // 4. Pembayaran DP
-        setNominalDpDisepakati(draft.dpNominal || 0);
-        setDpDiterimaSekarang(draft.dpStatus === "lunas" ? draft.dpNominal : 0);
+        const initialAgreedDp = draft.dpDisepakati ?? draft.dpNominal ?? 0;
+        const initialPaidDp =
+          draft.dpDibayar !== undefined
+            ? draft.dpDibayar
+            : draft.dpStatus === "lunas"
+              ? draft.dpNominal
+              : 0;
+        setCustomDpDisepakati(initialAgreedDp);
+        setDpDiterimaSekarang(initialPaidDp);
         if (draft.dpMetode) {
           setMetodePembayaran(draft.dpMetode);
         }
 
         setIsDraftLoaded(true);
       }
-    } else if (!editId && !searchTransaksiId) {
-      // Sync client-side actual current date on mount for new booking
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [editId, searchTransaksiId, isDraftLoaded, customers, catalogProducts]);
+
+  // Set default tanggal hari ini & estimasi kode booking baru hanya sekali saat mode buat baru
+  useEffect(() => {
+    if (editId || searchTransaksiId) return;
+    const syncNextBookingCode = () => {
+      if (!isSupabaseConfigured()) return;
+      const list = getStoredBookings();
+      let maxN = 0;
+      list.forEach((b) => {
+        const m = b.kode.match(/BK-0*(\d+)/i);
+        if (m) maxN = Math.max(maxN, parseInt(m[1], 10));
+      });
+      setCreatedBookingCode(`BK-${String(maxN + 1).padStart(4, "0")}`);
+    };
+    const timer = window.setTimeout(() => {
       const today = getTodayString();
       if (today && today !== DEFAULT_BOOKING_DATE) {
         setTanggalBooking(today);
         setTanggalMulaiSewa(addDays(today, 3));
       }
-      if (isSupabaseConfigured()) {
-        const list = getStoredBookings();
-        let maxN = 0;
-        list.forEach((b) => {
-          const m = b.kode.match(/BK-0*(\d+)/i);
-          if (m) maxN = Math.max(maxN, parseInt(m[1], 10));
-        });
-        setCreatedBookingCode(`BK-${String(maxN + 1).padStart(4, "0")}`);
-      }
-    }
-  }, [editId, searchTransaksiId, isDraftLoaded, customers, catalogProducts]);
+      syncNextBookingCode();
+    }, 0);
+    window.addEventListener("summit_bookings_updated", syncNextBookingCode);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("summit_bookings_updated", syncNextBookingCode);
+    };
+  }, [editId, searchTransaksiId]);
 
   // Trigger ulang lookup draft ketika data booking/sewa selesai dimuat dari Supabase
   useEffect(() => {
@@ -388,12 +414,7 @@ function BookingFormInner() {
     return 0;
   }, [hDiff, totalBiaya]);
 
-  // Reaktif: perbarui nominalDpDisepakati saat dpWajib berubah (jika bukan saat edit draft awal)
-  useEffect(() => {
-    if (!existingDraft) {
-      setNominalDpDisepakati(dpWajib);
-    }
-  }, [dpWajib, existingDraft]);
+  const nominalDpDisepakati = customDpDisepakati ?? (existingDraft ? existingDraft.dpNominal || 0 : dpWajib);
 
   // ─── Handle Duration Change & Update Cart Subtotals (§1 & §2) ───
   const handleDurasiChange = (newDurasi: number) => {
@@ -500,13 +521,16 @@ function BookingFormInner() {
     }));
 
     const isLunasDP = dpDiterimaSekarang >= nominalDpDisepakati && nominalDpDisepakati > 0;
-    const isNoDpNeeded = hDiff <= 1;
+    const isSebagianDP = dpDiterimaSekarang > 0 && dpDiterimaSekarang < nominalDpDisepakati;
+    const isNoDpNeeded = hDiff <= 1 && dpDiterimaSekarang === 0;
 
-    let dpStatusValue: "lunas" | "belum" | "tidak_perlu" = "belum";
+    let dpStatusValue: "lunas" | "sebagian" | "belum" | "tidak_perlu" = "belum";
     if (isNoDpNeeded) {
       dpStatusValue = "tidak_perlu";
     } else if (isLunasDP) {
       dpStatusValue = "lunas";
+    } else if (isSebagianDP) {
+      dpStatusValue = "sebagian";
     }
 
     const nowStr = new Date().toLocaleDateString("id-ID", {
@@ -547,6 +571,8 @@ function BookingFormInner() {
       totalBiaya,
       dpPersen: totalBiaya > 0 ? Math.round((nominalDpDisepakati / totalBiaya) * 100) : 0,
       dpNominal: nominalDpDisepakati,
+      dpDibayar: dpDiterimaSekarang,
+      dpDisepakati: nominalDpDisepakati,
       dpStatus: dpStatusValue,
       dpMetode: metodePembayaran,
       sisaPelunasan: Math.max(0, totalBiaya - dpDiterimaSekarang),
@@ -560,11 +586,13 @@ function BookingFormInner() {
 
   // ─── Simpan Sebagai Draft (§5) ───
   const handleSaveDraft = async () => {
+    if (isSubmitting) return;
     if (!selectedCustomer) {
       showToast("Pilih data pelanggan terlebih dahulu untuk menyimpan draft!");
       return;
     }
 
+    setIsSubmitting(true);
     try {
       const draftRecord = buildBookingRecord("draft");
       const saved = await saveOrUpdateBookingAsync(draftRecord, dpDiterimaSekarang);
@@ -575,11 +603,14 @@ function BookingFormInner() {
       setIsSuccessOpen(true);
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : "Gagal menyimpan draft booking ke database.");
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   // ─── Selesaikan Booking (§6 & §8 dengan Konfirmasi) ───
   const handleOpenBookingConfirmation = () => {
+    if (isSubmitting) return;
     if (dateError) {
       showToast(dateError);
       return;
@@ -601,7 +632,9 @@ function BookingFormInner() {
   };
 
   const handleExecuteCreateBooking = async () => {
+    if (isSubmitting) return;
     setIsConfirmBookingOpen(false);
+    setIsSubmitting(true);
     try {
       const finishedRecord = buildBookingRecord("selesai");
       const saved = await saveOrUpdateBookingAsync(finishedRecord, dpDiterimaSekarang);
@@ -629,7 +662,8 @@ function BookingFormInner() {
         };
 
         const barangSummary = cart.map((it) => `${it.nama} ×${it.jumlah}`).join(", ");
-        const sisa = Math.max(0, totalBiaya - nominalDpDisepakati);
+        const dpMasuk = dpDiterimaSekarang;
+        const sisa = Math.max(0, totalBiaya - dpMasuk);
 
         const updatedTx: TransaksiSewaRecord = {
           ...targetTx,
@@ -655,7 +689,7 @@ function BookingFormInner() {
           })),
           barangDiPelanggan: barangSummary,
           totalTagihan: totalBiaya,
-          dpNominal: nominalDpDisepakati,
+          dpNominal: dpMasuk,
           sisaTagihan: sisa,
           status: sisa === 0 ? "lunas" : "belum_lunas",
           statusPembayaran: sisa === 0 ? "lunas" : "belum_lunas",
@@ -670,23 +704,43 @@ function BookingFormInner() {
           ],
         };
         await updateExistingTransaksiSewaAsync(updatedTx, false);
+      } else if (!targetTx) {
+        await createTransaksiFromBookingAsync(
+          saved,
+          "",
+          saved.dpMetode || "tunai",
+          saved.dibuatOleh || "Admin Toko",
+          false
+        );
       }
 
       setIsSuccessDraft(false);
       setIsSuccessOpen(true);
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : "Gagal menyimpan booking ke database.");
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   const handleResetForm = () => {
     setIsSuccessOpen(false);
     setCart([]);
-    setNominalDpDisepakati(0);
+    setCustomDpDisepakati(null);
     setDpDiterimaSekarang(0);
     setExistingDraft(null);
     setLinkedTxRecord(null);
-    setCreatedBookingCode(`BK-0${Math.floor(Math.random() * 800 + 100)}`);
+    if (isSupabaseConfigured()) {
+      const list = getStoredBookings();
+      let maxN = 0;
+      list.forEach((b) => {
+        const m = b.kode.match(/BK-0*(\d+)/i);
+        if (m) maxN = Math.max(maxN, parseInt(m[1], 10));
+      });
+      setCreatedBookingCode(`BK-${String(maxN + 1).padStart(4, "0")}`);
+    } else {
+      setCreatedBookingCode(`BK-0${Math.floor(Math.random() * 800 + 100)}`);
+    }
   };
 
   if (isAlreadyHandedOver) {
@@ -778,7 +832,7 @@ function BookingFormInner() {
               dpWajib={dpWajib}
               hDiff={hDiff}
               nominalDpDisepakati={nominalDpDisepakati}
-              onNominalDpDisepakatiChange={setNominalDpDisepakati}
+              onNominalDpDisepakatiChange={setCustomDpDisepakati}
               dpDiterimaSekarang={dpDiterimaSekarang}
               onDpDiterimaSekarangChange={setDpDiterimaSekarang}
               metodePembayaran={metodePembayaran}
@@ -786,6 +840,7 @@ function BookingFormInner() {
               onSubmitBooking={handleOpenBookingConfirmation}
               onSaveDraft={handleSaveDraft}
               isDraftEdit={Boolean(existingDraft)}
+              isSubmitting={isSubmitting}
             />
           </div>
         </div>
@@ -831,9 +886,16 @@ function BookingFormInner() {
                   <span style={{ fontWeight: 700, color: "#0284C7" }}>Rp {totalBiaya.toLocaleString("id-ID")}</span>
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between" }}>
-                  <span style={{ color: "#64748B" }}>DP ({metodePembayaran.toUpperCase()}):</span>
-                  <span style={{ fontWeight: 700, color: "#166534" }}>Rp {dpDiterimaSekarang.toLocaleString("id-ID")}</span>
+                  <span style={{ color: "#64748B" }}>DP Diterima ({metodePembayaran.toUpperCase()}):</span>
+                  <span style={{ fontWeight: 700, color: dpDiterimaSekarang > 0 ? "#166534" : "#B45309" }}>
+                    Rp {dpDiterimaSekarang.toLocaleString("id-ID")}
+                  </span>
                 </div>
+                {nominalDpDisepakati > 0 && dpDiterimaSekarang < nominalDpDisepakati && (
+                  <div style={{ marginTop: "4px", padding: "7px 10px", background: "#FFFBEB", border: "1px solid #FDE68A", borderRadius: "6px", fontSize: "12px", color: "#92400E" }}>
+                    ⚠️ <strong>DP diterima sekarang</strong> masih Rp {dpDiterimaSekarang.toLocaleString("id-ID")} dari DP disepakati Rp {nominalDpDisepakati.toLocaleString("id-ID")}. Jika sudah dibayar pelanggan, isi kolom <em>DP diterima sekarang</em> terlebih dahulu sebelum menyimpan.
+                  </div>
+                )}
               </div>
             </div>
 
@@ -848,9 +910,10 @@ function BookingFormInner() {
               <button
                 type="button"
                 className="btn pri sm"
+                disabled={isSubmitting}
                 onClick={handleExecuteCreateBooking}
               >
-                Ya, Simpan
+                {isSubmitting ? "Menyimpan..." : "Ya, Simpan"}
               </button>
             </div>
           </div>

@@ -12,10 +12,11 @@ import {
   subscribeKategoriPengeluaran,
   getKategoriPengeluaranSnapshot,
   getKategoriPengeluaranServerSnapshot,
-  toggleStatusBayarPengeluaran,
-  deletePengeluaran,
-  restorePengeluaran,
+  toggleStatusBayarPengeluaranAsync,
+  deletePengeluaranAsync,
+  restorePengeluaranAsync,
 } from "./pengeluaranStore";
+import { getPengeluaranLampiranSignedUrl } from "./pengeluaranSupabase";
 import { KelolaKategoriModal } from "./KelolaKategoriModal";
 import {
   getCurrentPermissionsServerSnapshot,
@@ -102,6 +103,8 @@ export function PengeluaranPageContent({ role }: PengeluaranPageContentProps) {
   const [kategoriFilter, setKategoriFilter] = useState<string>("semua");
   const [isKategoriOpen, setIsKategoriOpen] = useState(false);
   const [deletedItem, setDeletedItem] = useState<PengeluaranRecord | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const basePath = role === "owner" ? "/owner/pengeluaran" : "/admin/pengeluaran";
   const formBasePath = `${basePath}/form`;
@@ -222,17 +225,63 @@ export function PengeluaranPageContent({ role }: PengeluaranPageContentProps) {
     handleApplyPreset("semua");
   };
 
-  const handleDeleteRow = (item: PengeluaranRecord) => {
-    const res = deletePengeluaran(item.id);
-    if (res.deleted) {
-      setDeletedItem(res.deleted);
+  const handleToggleBayarRow = async (item: PengeluaranRecord) => {
+    if (busyId) return;
+    setActionError(null);
+    setBusyId(item.id);
+    try {
+      const res = await toggleStatusBayarPengeluaranAsync(item.id, role);
+      if (!res.ok) {
+        setActionError(res.error || "Gagal mengubah status pembayaran.");
+      }
+    } finally {
+      setBusyId(null);
     }
   };
 
-  const handleUndoDelete = () => {
+  const handleDeleteRow = async (item: PengeluaranRecord) => {
+    if (busyId) return;
+    setActionError(null);
+    setBusyId(item.id);
+    try {
+      const res = await deletePengeluaranAsync(item.id);
+      if (!res.ok) {
+        setActionError(res.error || "Gagal menghapus data pengeluaran.");
+        return;
+      }
+      if (res.deleted) {
+        setDeletedItem(res.deleted);
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleUndoDelete = async () => {
     if (!deletedItem) return;
-    restorePengeluaran(deletedItem);
+    const itemToRestore = deletedItem;
+    setActionError(null);
+    const res = await restorePengeluaranAsync(itemToRestore);
+    if (!res.ok) {
+      setActionError(res.error || "Gagal mengembalikan pengeluaran.");
+      return;
+    }
     setDeletedItem(null);
+  };
+
+  const handleOpenLampiran = async (item: PengeluaranRecord) => {
+    if (item.lampiranSignedUrl) {
+      window.open(item.lampiranSignedUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (item.lampiranPath) {
+      const signed = await getPengeluaranLampiranSignedUrl(item.lampiranPath);
+      if (signed) {
+        window.open(signed, "_blank", "noopener,noreferrer");
+        return;
+      }
+    }
+    setActionError("Tautan lampiran belum tersedia atau file tidak ditemukan di penyimpanan.");
   };
 
   return (
@@ -265,6 +314,12 @@ export function PengeluaranPageContent({ role }: PengeluaranPageContentProps) {
             </Link>
           </div>
         </div>
+
+        {actionError && (
+          <div className="pgl-error-inline" role="alert" style={{ marginBottom: 12 }}>
+            {actionError}
+          </div>
+        )}
 
         {/* Kartu Ringkasan Atas */}
         <div className="pgl-summary-grid">
@@ -454,7 +509,29 @@ export function PengeluaranPageContent({ role }: PengeluaranPageContentProps) {
                         <td>
                           <div className="pgl-item-title">{item.keterangan}</div>
                           {item.lampiranNama && (
-                            <div className="pgl-item-note">Lampiran: {item.lampiranNama}</div>
+                            <div className="pgl-item-note">
+                              Lampiran:{" "}
+                              {item.lampiranSignedUrl || (item.lampiranPath && item.lampiranPath.includes("/")) ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenLampiran(item)}
+                                  style={{
+                                    background: "none",
+                                    border: "none",
+                                    padding: 0,
+                                    color: "#0284C7",
+                                    textDecoration: "underline",
+                                    cursor: "pointer",
+                                    font: "inherit",
+                                    fontWeight: 600,
+                                  }}
+                                >
+                                  {item.lampiranNama}
+                                </button>
+                              ) : (
+                                item.lampiranNama
+                              )}
+                            </div>
                           )}
                         </td>
                         <td>{item.kategoriNama}</td>
@@ -475,7 +552,8 @@ export function PengeluaranPageContent({ role }: PengeluaranPageContentProps) {
                             <button
                               type="button"
                               className="btn sm"
-                              onClick={() => toggleStatusBayarPengeluaran(item.id, role)}
+                              disabled={busyId === item.id}
+                              onClick={() => handleToggleBayarRow(item)}
                             >
                               {isPaid ? "Batalkan bayar" : "Tandai dibayar"}
                             </button>

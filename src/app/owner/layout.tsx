@@ -12,12 +12,26 @@ export default async function OwnerLayout({
   children: React.ReactNode;
 }) {
   let effectiveRole: Role = "owner";
+  let userName: string | undefined;
   try {
     const supabase = await createServerSupabaseClient();
     const { data } = await supabase.auth.getUser();
     if (data?.user) {
       const account = await resolveAuthAccount(supabase, data.user);
       effectiveRole = account.role === "owner" ? "owner" : "admin";
+      if (account.penggunaId) {
+        const { data: pRow } = await supabase
+          .from("pengguna")
+          .select("nama_lengkap")
+          .eq("id", account.penggunaId)
+          .maybeSingle<{ nama_lengkap: string }>();
+        if (pRow?.nama_lengkap) {
+          userName = pRow.nama_lengkap;
+        }
+      }
+      if (!userName && typeof data.user.user_metadata?.nama_lengkap === "string") {
+        userName = data.user.user_metadata.nama_lengkap;
+      }
     }
   } catch {
     effectiveRole = "owner";
@@ -26,8 +40,8 @@ export default async function OwnerLayout({
   return (
     <div className="app-layout">
       <RouteProgressBar />
-      <MobileNav role={effectiveRole} />
-      <Sidebar role={effectiveRole} />
+      <MobileNav role={effectiveRole} userName={userName} />
+      <Sidebar role={effectiveRole} userName={userName} />
       <div className="app-main">
         <PageTransition>{children}</PageTransition>
       </div>

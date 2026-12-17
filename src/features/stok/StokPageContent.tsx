@@ -7,9 +7,12 @@ import { useRouter } from "next/navigation";
 import {
   addUnitsToVariasiAsync,
   adjustJualStockAsync,
+  adjustSewaStockAsync,
   ensureBarangHydrated,
   getAllUnitsMap,
   getStoredBarang,
+  getStoredKategori,
+  getStoredMerek,
   getStoredPaket,
   getStoredStockHistory,
   hasBarangHydrated,
@@ -18,6 +21,19 @@ import {
 } from "@/features/barang/barangStore";
 import { isNumericDbId } from "@/features/barang/barangSupabase";
 import { BarangRecord, PaketRecord, VariasiBarang } from "@/features/barang/types";
+import { ensureBookingHydrated, getStoredBookings } from "@/features/booking/bookingStore";
+import type { BookingRecord } from "@/features/booking/types";
+import {
+  ensureSewaHydrated,
+  getStoredTransaksiSewa,
+} from "@/features/transaksi-sewa/sewaStore";
+import type { TransaksiSewaRecord } from "@/features/transaksi-sewa/types";
+import {
+  ensureJualHydrated,
+  getStoredTransaksiJual,
+} from "@/features/transaksi-jual/jualStore";
+import type { TransaksiJualRecord } from "@/features/transaksi-jual/types";
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
 import { appendRiwayatAktivitas } from "@/features/riwayat/riwayatStore";
 import { calculatePeriodBaseStock, PACKAGE_COMPONENTS_MAP } from "@/features/booking/create/stockService";
 import { MOCK_PRODUCTS } from "@/features/booking/create/mockData";
@@ -54,11 +70,17 @@ export function StokPageContent({ role }: StokPageContentProps) {
   const [activeTab, setActiveTab] = useState<TabType>("sewa");
   const [barangList, setBarangList] = useState<BarangRecord[]>([]);
   const [paketList, setPaketList] = useState<PaketRecord[]>([]);
+  const [bookingList, setBookingList] = useState<BookingRecord[]>([]);
+  const [sewaList, setSewaList] = useState<TransaksiSewaRecord[]>([]);
+  const [jualList, setJualList] = useState<TransaksiJualRecord[]>([]);
   const [unitsMap, setUnitsMap] = useState<ReturnType<typeof getAllUnitsMap>>({});
   const [dbStockHistory, setDbStockHistory] = useState<ReturnType<typeof getStoredStockHistory>>([]);
   const [isHydrated, setIsHydrated] = useState(false);
+  const [stokFeedback, setStokFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [adjustModalError, setAdjustModalError] = useState<string>("");
+  const [isSavingAdjust, setIsSavingAdjust] = useState<boolean>(false);
 
-  // Cek ketersediaan form state
+  // Cek ketersediaan form state (nilai awal deterministik agar bebas hydration mismatch)
   const [tglMulai, setTglMulai] = useState("2026-11-05");
   const [tglSelesai, setTglSelesai] = useState("2026-11-08");
   const [selectedTarget, setSelectedTarget] = useState("pkg-brm4");
@@ -133,6 +155,9 @@ export function StokPageContent({ role }: StokPageContentProps) {
       setBarangList(getStoredBarang());
       const pakets = getStoredPaket();
       setPaketList(pakets);
+      setBookingList(getStoredBookings());
+      setSewaList(getStoredTransaksiSewa());
+      setJualList(getStoredTransaksiJual());
       setUnitsMap(getAllUnitsMap());
       setDbStockHistory(getStoredStockHistory());
       if (hydrated && pakets.length > 0) {
@@ -143,14 +168,91 @@ export function StokPageContent({ role }: StokPageContentProps) {
     };
 
     syncAll();
-    void ensureBarangHydrated();
-    window.addEventListener("summit_barang_updated", syncAll);
-    return () => window.removeEventListener("summit_barang_updated", syncAll);
+    const timer = window.setTimeout(() => {
+      if (isSupabaseConfigured()) {
+        const fmt = new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Asia/Jakarta",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        });
+        setTglMulai(fmt.format(new Date()));
+        setTglSelesai(fmt.format(new Date(Date.now() + 2 * 24 * 60 * 60 * 1000)));
+      }
+    }, 0);
+    void Promise.all([
+      ensureBarangHydrated(),
+      ensureBookingHydrated(),
+      ensureSewaHydrated(),
+      ensureJualHydrated(),
+    ]).then(syncAll);
+
+    const events = [
+      "summit_barang_updated",
+      "summit_paket_updated",
+      "summit_bookings_updated",
+      "summit_transaksi_updated",
+      "summit_transaksijual_updated",
+    ];
+    events.forEach((ev) => window.addEventListener(ev, syncAll));
+    return () => {
+      window.clearTimeout(timer);
+      events.forEach((ev) => window.removeEventListener(ev, syncAll));
+    };
   }, []);
 
   // Filter Barang Sewa vs Barang Jual
   const sewaProducts = useMemo(() => barangList.filter((b) => b.jenis === "sewa"), [barangList]);
   const jualProducts = useMemo(() => barangList.filter((b) => b.jenis === "jual"), [barangList]);
+
+  // Flattened variations for Barang Jual (mendukung multi-variasi)
+  const jualVariationRows = useMemo(() => {
+    return jualProducts.flatMap((b) => {
+      const vars = b.variasi && b.variasi.length > 0 ? b.variasi : [];
+      if (vars.length === 0) {
+        return [
+          {
+            bId: b.id,
+            kode: b.kode,
+            vId: "var-0",
+            nama: b.nama,
+            sku: b.sku || b.kode,
+            kategori: b.kategori,
+            harga: 0,
+            hargaDisplay: b.rentangHargaDisplay,
+            stok: 0,
+            min: b.stokMinimum || 10,
+            satuan: "pcs",
+          },
+        ];
+      }
+      const multi = vars.length > 1;
+      return vars.map((v, idx) => {
+        const stok = Number(v.stok) || 0;
+        const min = Number(v.batasStokMin ?? v.stokMinimum ?? b.stokMinimum ?? 10);
+        const label = (v.namaVariasi || "").trim();
+        const showVarSuffix =
+          multi ||
+          (label && label.toLowerCase() !== "standar" && label.toLowerCase() !== b.nama.toLowerCase());
+        return {
+          bId: b.id,
+          kode: b.kode,
+          vId: v.id || `var-${idx}`,
+          nama: showVarSuffix ? `${b.nama} — ${label || `Variasi ${idx + 1}`}` : b.nama,
+          sku: v.sku || v.kodeVariasi || b.sku || b.kode,
+          kategori: b.kategori,
+          harga: Number(v.harga) || 0,
+          hargaDisplay:
+            Number(v.harga) > 0
+              ? `Rp ${(Number(v.harga) || 0).toLocaleString("id-ID")}`
+              : b.rentangHargaDisplay,
+          stok,
+          min,
+          satuan: v.satuan || "pcs",
+        };
+      });
+    });
+  }, [jualProducts]);
 
   // KPI Calculations & Counts untuk Barang Jual
   const jualStatusCounts = useMemo(() => {
@@ -159,49 +261,71 @@ export function StokPageContent({ role }: StokPageContentProps) {
     let habis = 0;
     let totalStock = 0;
 
-    jualProducts.forEach((b) => {
-      const v = b.variasi?.[0];
-      const stok = Number(v?.stok) || 0;
-      const min = b.stokMinimum || v?.stokMinimum || 10;
-      totalStock += stok;
-
-      if (stok === 0) habis++;
-      else if (stok <= min) menipis++;
+    jualVariationRows.forEach((row) => {
+      totalStock += row.stok;
+      if (row.stok === 0) habis++;
+      else if (row.stok <= row.min) menipis++;
       else aman++;
     });
 
     return {
-      semua: jualProducts.length,
+      semua: jualVariationRows.length,
       aman,
       menipis,
       habis,
       menipisAtauHabis: menipis + habis,
       totalStock,
     };
-  }, [jualProducts]);
+  }, [jualVariationRows]);
+
+  // Total pcs terjual bulan ini dari jualStore
+  const terjualBulanIni = useMemo(() => {
+    const now = new Date();
+    const ymNow = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Jakarta",
+      year: "numeric",
+      month: "2-digit",
+    }).format(now);
+
+    let totalQty = 0;
+    jualList.forEach((tx) => {
+      if (tx.status === "dibatalkan") return;
+      const d = new Date(tx.waktu);
+      const isValidDate = !Number.isNaN(d.getTime());
+      const txYm = isValidDate
+        ? new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Asia/Jakarta",
+          year: "numeric",
+          month: "2-digit",
+        }).format(d)
+        : "";
+      if (!isValidDate || txYm === ymNow) {
+        (tx.items || []).forEach((it) => {
+          totalQty += Math.max(0, Number(it.jumlah) || 0);
+        });
+      }
+    });
+    return totalQty;
+  }, [jualList]);
 
   // Filtered List Barang Jual berdasarkan Search & Pill Filter
   const filteredJualList = useMemo(() => {
-    return jualProducts.filter((b) => {
-      const v = b.variasi?.[0];
-      const stok = Number(v?.stok) || 0;
-      const min = b.stokMinimum || v?.stokMinimum || 10;
-
-      if (filterStatusJual === "aman" && (stok <= min || stok === 0)) return false;
-      if (filterStatusJual === "menipis" && (stok > min || stok === 0)) return false;
-      if (filterStatusJual === "habis" && stok !== 0) return false;
+    return jualVariationRows.filter((row) => {
+      if (filterStatusJual === "aman" && (row.stok <= row.min || row.stok === 0)) return false;
+      if (filterStatusJual === "menipis" && (row.stok > row.min || row.stok === 0)) return false;
+      if (filterStatusJual === "habis" && row.stok !== 0) return false;
 
       if (searchJual.trim()) {
         const q = searchJual.toLowerCase();
-        const matchName = b.nama.toLowerCase().includes(q);
-        const matchSku = (b.sku || b.kode || "").toLowerCase().includes(q);
-        const matchKat = b.kategori.toLowerCase().includes(q);
+        const matchName = row.nama.toLowerCase().includes(q);
+        const matchSku = (row.sku || "").toLowerCase().includes(q);
+        const matchKat = row.kategori.toLowerCase().includes(q);
         return matchName || matchSku || matchKat;
       }
 
       return true;
     });
-  }, [jualProducts, filterStatusJual, searchJual]);
+  }, [jualVariationRows, filterStatusJual, searchJual]);
 
   // KPI calculations for Barang Sewa (real DB unit_barang saat terhidrasi)
   const kpiSewa = useMemo(() => {
@@ -224,6 +348,10 @@ export function StokPageContent({ role }: StokPageContentProps) {
       });
 
       return { totalUnit, tersedia, disewa, tidakSiap };
+    }
+
+    if (isSupabaseConfigured()) {
+      return { totalUnit: 0, tersedia: 0, disewa: 0, tidakSiap: 0 };
     }
 
     let totalUnit = 0;
@@ -260,97 +388,140 @@ export function StokPageContent({ role }: StokPageContentProps) {
       kapasitas?: string;
       jenisSpec?: string;
     }> = [
-      {
-        bId: "brg-1",
-        kode: "JKT",
-        produk: "Jaket Gunung",
-        merek: "Rimba",
-        spesifikasi: "Ukuran M",
-        total: 8,
-        tersedia: 6,
-        disewa: 1,
-        tidakSiap: 1,
-        dibooking: 2,
-        vId: "v-jkt-1",
-        kategori: "Pakaian",
-        ukuran: "M",
-      },
-      {
-        bId: "brg-1",
-        kode: "JKT",
-        produk: "Jaket Gunung",
-        merek: "Rimba",
-        spesifikasi: "Ukuran L",
-        total: 8,
-        tersedia: 5,
-        disewa: 2,
-        tidakSiap: 1,
-        dibooking: 1,
-        vId: "v-jkt-2",
-        kategori: "Pakaian",
-        ukuran: "L",
-      },
-      {
-        bId: "brg-2",
-        kode: "TND",
-        produk: "Tenda Dome",
-        merek: "Rimba",
-        spesifikasi: "Kapasitas 4P",
-        total: 10,
-        tersedia: 6,
-        disewa: 3,
-        tidakSiap: 1,
-        dibooking: 3,
-        vId: "v-tnd-2",
-        kategori: "Tenda",
-        kapasitas: "4P",
-      },
-      {
-        bId: "brg-3",
-        kode: "CRR",
-        produk: "Carrier",
-        merek: "Kelana",
-        spesifikasi: "Kapasitas 60L",
-        total: 12,
-        tersedia: 8,
-        disewa: 3,
-        tidakSiap: 1,
-        dibooking: 5,
-        vId: "v-crr-2",
-        kategori: "Tas & Carrier",
-        kapasitas: "60L",
-      },
-      {
-        bId: "brg-5",
-        kode: "SBG",
-        produk: "Sleeping Bag",
-        merek: "Kelana",
-        spesifikasi: "Jenis Mummy",
-        total: 14,
-        tersedia: 9,
-        disewa: 3,
-        tidakSiap: 2,
-        dibooking: 2,
-        vId: "v-sbg-1",
-        kategori: "Peralatan Tidur",
-        jenisSpec: "Mummy",
-      },
-      {
-        bId: "brg-6",
-        kode: "HDL",
-        produk: "Headlamp",
-        merek: "Rimba",
-        spesifikasi: "Jenis Rechargeable",
-        total: 10,
-        tersedia: 7,
-        disewa: 2,
-        tidakSiap: 1,
-        dibooking: 0,
-        vId: "v-hdl-1",
-        kategori: "Penerangan",
-        jenisSpec: "Rechargeable",
-      },
-    ];
+        {
+          bId: "brg-1",
+          kode: "JKT",
+          produk: "Jaket Gunung",
+          merek: "Rimba",
+          spesifikasi: "Ukuran M",
+          total: 8,
+          tersedia: 6,
+          disewa: 1,
+          tidakSiap: 1,
+          dibooking: 2,
+          vId: "v-jkt-1",
+          kategori: "Pakaian",
+          ukuran: "M",
+        },
+        {
+          bId: "brg-1",
+          kode: "JKT",
+          produk: "Jaket Gunung",
+          merek: "Rimba",
+          spesifikasi: "Ukuran L",
+          total: 8,
+          tersedia: 5,
+          disewa: 2,
+          tidakSiap: 1,
+          dibooking: 1,
+          vId: "v-jkt-2",
+          kategori: "Pakaian",
+          ukuran: "L",
+        },
+        {
+          bId: "brg-2",
+          kode: "TND",
+          produk: "Tenda Dome",
+          merek: "Rimba",
+          spesifikasi: "Kapasitas 4P",
+          total: 10,
+          tersedia: 6,
+          disewa: 3,
+          tidakSiap: 1,
+          dibooking: 3,
+          vId: "v-tnd-2",
+          kategori: "Tenda",
+          kapasitas: "4P",
+        },
+        {
+          bId: "brg-3",
+          kode: "CRR",
+          produk: "Carrier",
+          merek: "Kelana",
+          spesifikasi: "Kapasitas 60L",
+          total: 12,
+          tersedia: 8,
+          disewa: 3,
+          tidakSiap: 1,
+          dibooking: 5,
+          vId: "v-crr-2",
+          kategori: "Tas & Carrier",
+          kapasitas: "60L",
+        },
+        {
+          bId: "brg-5",
+          kode: "SBG",
+          produk: "Sleeping Bag",
+          merek: "Kelana",
+          spesifikasi: "Jenis Mummy",
+          total: 14,
+          tersedia: 9,
+          disewa: 3,
+          tidakSiap: 2,
+          dibooking: 2,
+          vId: "v-sbg-1",
+          kategori: "Peralatan Tidur",
+          jenisSpec: "Mummy",
+        },
+        {
+          bId: "brg-6",
+          kode: "HDL",
+          produk: "Headlamp",
+          merek: "Rimba",
+          spesifikasi: "Jenis Rechargeable",
+          total: 10,
+          tersedia: 7,
+          disewa: 2,
+          tidakSiap: 1,
+          dibooking: 0,
+          vId: "v-hdl-1",
+          kategori: "Penerangan",
+          jenisSpec: "Rechargeable",
+        },
+      ];
+
+    // Hitung total unit dibooking dari booking "selesai" & transaksi "belum_diambil"
+    const dibookingByVarId: Record<string, number> = {};
+    const addVarAlloc = (varKey: string, qty: number) => {
+      dibookingByVarId[varKey] = (dibookingByVarId[varKey] || 0) + qty;
+    };
+    const expandItemToVarAlloc = (
+      item: { id: string; tipe: "satuan" | "paket"; jumlah: number },
+    ) => {
+      const qty = Math.max(1, Number(item.jumlah) || 1);
+      if (item.tipe === "satuan") {
+        const vId = String(item.id).replace(/^var-/, "");
+        addVarAlloc(vId, qty);
+      } else if (item.tipe === "paket") {
+        const pId = String(item.id).replace(/^pkt-/, "");
+        const pkt = paketList.find((p) => p.id === pId);
+        (pkt?.items || []).forEach((comp) => {
+          if (comp.variasiId) {
+            addVarAlloc(String(comp.variasiId), qty * Math.max(1, Number(comp.jumlah) || 1));
+          }
+        });
+      }
+    };
+
+    const linkedBookingKeys = new Set<string>();
+    sewaList.forEach((tx) => {
+      if (tx.statusOperasional === "batal") return;
+      if (tx.bookingId) linkedBookingKeys.add(tx.bookingId.toLowerCase());
+      if (tx.bookingKode) linkedBookingKeys.add(tx.bookingKode.toLowerCase());
+      if (tx.statusPengambilan === "belum_diambil") {
+        (tx.items || []).forEach((it) => expandItemToVarAlloc(it));
+      }
+    });
+    bookingList.forEach((bk) => {
+      if (bk.status !== "selesai") return;
+      if (
+        linkedBookingKeys.has(bk.id.toLowerCase()) ||
+        linkedBookingKeys.has(bk.kode.toLowerCase())
+      ) {
+        return;
+      }
+      (bk.items || []).forEach((it) => expandItemToVarAlloc(it));
+    });
 
     // Combine with current stored sewaProducts
     const customList = sewaProducts.flatMap((b) =>
@@ -377,7 +548,7 @@ export function StokPageContent({ role }: StokPageContentProps) {
             tersedia,
             disewa,
             tidakSiap,
-            dibooking: 0,
+            dibooking: dibookingByVarId[v.id] || 0,
             vId: v.id || `var-${idx}`,
             kategori: b.kategori,
             ukuran: v.ukuran,
@@ -412,7 +583,7 @@ export function StokPageContent({ role }: StokPageContentProps) {
       })
     );
 
-    if (isHydrated) {
+    if (isHydrated || isSupabaseConfigured()) {
       return customList;
     }
 
@@ -425,16 +596,48 @@ export function StokPageContent({ role }: StokPageContentProps) {
     });
 
     return combined;
-  }, [sewaProducts, isHydrated, unitsMap]);
+  }, [sewaProducts, isHydrated, unitsMap, bookingList, paketList, sewaList]);
+
+  // Dynamic dropdown filter options dari variasi & master kategori/merek
+  const {
+    kategoriFilterOptions,
+    merekFilterOptions,
+    ukuranFilterOptions,
+    kapasitasFilterOptions,
+    jenisFilterOptions,
+  } = useMemo(() => {
+    const katSet = new Set<string>(getStoredKategori().map((k) => k.nama).filter(Boolean));
+    const merekSet = new Set<string>(getStoredMerek().map((m) => m.nama).filter(Boolean));
+    const ukuranSet = new Set<string>();
+    const kapasitasSet = new Set<string>();
+    const jenisSet = new Set<string>();
+
+    variationRows.forEach((r) => {
+      if (r.kategori && r.kategori !== "-") katSet.add(r.kategori);
+      if (r.merek && r.merek !== "-") merekSet.add(r.merek);
+      if (r.ukuran && r.ukuran !== "-") ukuranSet.add(r.ukuran);
+      if (r.kapasitas && r.kapasitas !== "-") kapasitasSet.add(r.kapasitas);
+      if (r.jenisSpec && r.jenisSpec !== "-") jenisSet.add(r.jenisSpec);
+    });
+
+    const sortAlpha = (arr: Set<string>) => Array.from(arr).sort((a, b) => a.localeCompare(b));
+    return {
+      kategoriFilterOptions: sortAlpha(katSet),
+      merekFilterOptions: sortAlpha(merekSet),
+      ukuranFilterOptions: sortAlpha(ukuranSet),
+      kapasitasFilterOptions: sortAlpha(kapasitasSet),
+      jenisFilterOptions: sortAlpha(jenisSet),
+    };
+  }, [variationRows]);
 
   // Filtered rows for "Ringkasan per variasi"
   const filteredVariations = useMemo(() => {
     return variationRows.filter((r) => {
       const matchSearch = searchVariasi.trim()
         ? r.produk.toLowerCase().includes(searchVariasi.toLowerCase()) ||
-          r.kode.toLowerCase().includes(searchVariasi.toLowerCase()) ||
-          r.merek.toLowerCase().includes(searchVariasi.toLowerCase()) ||
-          r.spesifikasi.toLowerCase().includes(searchVariasi.toLowerCase())
+        r.kode.toLowerCase().includes(searchVariasi.toLowerCase()) ||
+        r.merek.toLowerCase().includes(searchVariasi.toLowerCase()) ||
+        r.spesifikasi.toLowerCase().includes(searchVariasi.toLowerCase())
         : true;
 
       const matchKategori = filterKategori === "semua" ? true : r.kategori.toLowerCase() === filterKategori.toLowerCase();
@@ -515,13 +718,61 @@ export function StokPageContent({ role }: StokPageContentProps) {
       const effectiveEnd = !selesai || (mulai && selesai < mulai) ? mulai : selesai;
 
       if (isHydrated) {
+        // Hitung alokasi per variasi yang overlap dengan rentang [mulai, effectiveEnd]
+        const periodLockedByVar: Record<string, number> = {};
+        const overlaps = (startB: string, endB: string) =>
+          !mulai || !effectiveEnd || (startB <= effectiveEnd && endB >= mulai);
+        const addLocked = (vKey: string, qty: number) => {
+          periodLockedByVar[vKey] = (periodLockedByVar[vKey] || 0) + qty;
+        };
+        const expandLocked = (it: { id: string; tipe: "satuan" | "paket"; jumlah: number }) => {
+          const qty = Math.max(1, Number(it.jumlah) || 1);
+          if (it.tipe === "satuan") {
+            addLocked(String(it.id).replace(/^var-/, ""), qty);
+          } else if (it.tipe === "paket") {
+            const pId = String(it.id).replace(/^pkt-/, "");
+            const pkt = paketList.find((p) => p.id === pId);
+            (pkt?.items || []).forEach((comp) => {
+              if (comp.variasiId) {
+                addLocked(String(comp.variasiId), qty * Math.max(1, Number(comp.jumlah) || 1));
+              }
+            });
+          }
+        };
+
+        const linkedKeys = new Set<string>();
+        sewaList.forEach((tx) => {
+          if (tx.statusOperasional === "batal" || tx.statusPengembalian === "seluruhnya") return;
+          if (tx.bookingId) linkedKeys.add(tx.bookingId.toLowerCase());
+          if (tx.bookingKode) linkedKeys.add(tx.bookingKode.toLowerCase());
+          if (overlaps(tx.tglMulai || "", tx.tglSelesai || tx.tglMulai || "")) {
+            (tx.items || []).forEach((it) => expandLocked(it));
+          }
+        });
+        bookingList.forEach((bk) => {
+          if (bk.status !== "selesai") return;
+          if (linkedKeys.has(bk.id.toLowerCase()) || linkedKeys.has(bk.kode.toLowerCase())) return;
+          const bStart = bk.tanggalMulaiSewa || bk.tanggalPengambilan || "";
+          const bEnd = bk.tanggalSelesaiSewa || bk.tanggalPengembalian || bStart;
+          if (overlaps(bStart, bEnd)) {
+            (bk.items || []).forEach((it) => expandLocked(it));
+          }
+        });
+
+        const getAvailableCountForVar = (varId: string) => {
+          const varUnits = unitsMap[varId] ?? [];
+          const usableUnits = varUnits.filter(
+            (u) => u.kondisi !== "Rusak" && u.kondisi !== "Perawatan"
+          ).length;
+          return Math.max(0, usableUnits - (periodLockedByVar[varId] || 0));
+        };
+
         if (targetId.startsWith("paket-")) {
           const pId = targetId.replace("paket-", "");
           const pkt = paketList.find((p) => p.id === pId);
           if (pkt && pkt.items && pkt.items.length > 0) {
             const rows: CheckItemResult[] = pkt.items.map((it) => {
-              const varUnits = it.variasiId ? (unitsMap[it.variasiId] ?? []) : [];
-              const tersedia = varUnits.filter((u) => u.kondisi === "Tersedia").length;
+              const tersedia = it.variasiId ? getAvailableCountForVar(String(it.variasiId)) : 0;
               const kurang = Math.max(0, it.jumlah - tersedia);
               return {
                 variasi: it.namaBarang,
@@ -543,8 +794,7 @@ export function StokPageContent({ role }: StokPageContentProps) {
           );
           const matchedVar = matchedProd?.variasi?.find((v) => v.id === vId);
           if (matchedProd && matchedVar) {
-            const varUnits = unitsMap[vId] ?? [];
-            const tersedia = varUnits.filter((u) => u.kondisi === "Tersedia").length;
+            const tersedia = getAvailableCountForVar(vId);
             const dibutuhkan = 1;
             const kurang = Math.max(0, dibutuhkan - tersedia);
             setCheckResults([
@@ -599,7 +849,7 @@ export function StokPageContent({ role }: StokPageContentProps) {
         },
       ]);
     },
-    [isHydrated, paketList, sewaProducts, unitsMap]
+    [isHydrated, paketList, sewaProducts, unitsMap, bookingList, sewaList]
   );
 
   useEffect(() => {
@@ -622,6 +872,15 @@ export function StokPageContent({ role }: StokPageContentProps) {
         const list = unitsMap[v.id] ?? [];
         list.forEach((u) => {
           if (u.kondisi !== "Tersedia") {
+            const linkedActiveTx =
+              u.kondisi === "Disewa"
+                ? sewaList.find(
+                  (tx) =>
+                    tx.statusPengambilan === "sudah_diambil" &&
+                    tx.statusPengembalian !== "seluruhnya" &&
+                    tx.assignedUnits?.some((au) => au.unitId === u.id)
+                )
+                : undefined;
             rows.push({
               dbId: u.id,
               kodeUnit: u.kodeUnit,
@@ -630,7 +889,9 @@ export function StokPageContent({ role }: StokPageContentProps) {
               kodeBarang: b.kode,
               varParam: v.id,
               kondisi: u.kondisi,
-              alokasi: u.catatan || (u.kondisi === "Disewa" ? "Sedang disewa" : "Dalam penanganan"),
+              alokasi: linkedActiveTx
+                ? `${linkedActiveTx.kode} (${linkedActiveTx.pelanggan.nama}) · kembali ${linkedActiveTx.tglSelesai}`
+                : u.catatan || (u.kondisi === "Disewa" ? "Sedang disewa" : "Dalam penanganan"),
               diperbarui: new Date(u.dibuatPada).toLocaleString("id-ID", {
                 day: "numeric",
                 month: "short",
@@ -643,7 +904,7 @@ export function StokPageContent({ role }: StokPageContentProps) {
       });
     });
     return rows;
-  }, [isHydrated, individualUnits, sewaProducts, unitsMap]);
+  }, [isHydrated, individualUnits, sewaProducts, unitsMap, sewaList]);
 
   const displayedStockHistory = useMemo(() => {
     if (!isHydrated) return stockAdjustmentHistory;
@@ -667,12 +928,20 @@ export function StokPageContent({ role }: StokPageContentProps) {
     if (isHydrated) {
       const target = displayedIndividualUnits.find((u) => u.kodeUnit === unitCode);
       if (target?.dbId && isNumericDbId(target.dbId)) {
-        await updateUnitConditionAsync(
+        const res = await updateUnitConditionAsync(
           target.dbId,
           target.kondisi,
           "Tersedia",
           "Ditandai siap disewa melalui halaman Stok."
         );
+        if (!res.ok) {
+          setStokFeedback({
+            text: res.error || `Gagal memperbarui status unit ${unitCode}.`,
+            isError: true,
+          });
+        } else {
+          setStokFeedback({ text: `Unit ${unitCode} ditandai siap disewa.` });
+        }
         return;
       }
     }
@@ -697,12 +966,22 @@ export function StokPageContent({ role }: StokPageContentProps) {
     if (!unitToChangeCondition) return;
 
     if (isHydrated && unitToChangeCondition.dbId && isNumericDbId(unitToChangeCondition.dbId)) {
-      await updateUnitConditionAsync(
+      const res = await updateUnitConditionAsync(
         unitToChangeCondition.dbId,
         unitToChangeCondition.kondisi,
         newUnitCondition,
         unitConditionNotes
       );
+      if (!res.ok) {
+        setStokFeedback({
+          text: res.error || `Gagal mengubah kondisi unit ${unitToChangeCondition.kodeUnit}.`,
+          isError: true,
+        });
+        return;
+      }
+      setStokFeedback({
+        text: `Kondisi unit ${unitToChangeCondition.kodeUnit} berhasil diubah menjadi ${newUnitCondition}.`,
+      });
       setUnitToChangeCondition(null);
       setUnitConditionNotes("");
       return;
@@ -728,7 +1007,8 @@ export function StokPageContent({ role }: StokPageContentProps) {
 
   // Handler Simpan Penyesuaian Stok
   const handleSaveStockAdjustment = async () => {
-    if (!adjustTargetVar || adjustQty < 0) return;
+    if (!adjustTargetVar || adjustQty < 0 || isSavingAdjust) return;
+    setAdjustModalError("");
 
     const all = getStoredBarang();
     const bIdx = all.findIndex((b) => b.id === adjustTargetVar.bId || b.kode === adjustTargetVar.bId);
@@ -742,7 +1022,10 @@ export function StokPageContent({ role }: StokPageContentProps) {
 
       if (vIdx >= 0) {
         const curV = { ...varList[vIdx] };
-        const oldStock = Number(curV.stok) || 0;
+        const oldStock =
+          targetB.jenis === "sewa" && isHydrated
+            ? (unitsMap[curV.id] ?? []).filter((u) => u.kondisi === "Tersedia").length
+            : Number(curV.stok) || 0;
         let newStock = oldStock;
 
         if (adjustType === "tambah") {
@@ -765,22 +1048,41 @@ export function StokPageContent({ role }: StokPageContentProps) {
               : "Hasil koreksi opname");
 
         if (isHydrated && isNumericDbId(curV.id)) {
-          if (targetB.jenis === "jual") {
-            await adjustJualStockAsync(curV.id, oldStock, newStock, adjustType, adjDesc);
-            setIsAdjustModalOpen(false);
-            setAdjustTargetVar(null);
-            setAdjustQty(1);
-            setAdjustReason("");
-            return;
+          setIsSavingAdjust(true);
+          try {
+            if (targetB.jenis === "jual") {
+              const res = await adjustJualStockAsync(
+                curV.id,
+                oldStock,
+                newStock,
+                adjustType,
+                adjDesc
+              );
+              if (!res.ok) {
+                setAdjustModalError(res.error || "Gagal menyimpan penyesuaian stok jual.");
+                return;
+              }
+            } else {
+              const res =
+                adjustType === "tambah" && adjustQty > 0
+                  ? await addUnitsToVariasiAsync(curV.id, adjustQty, "Tersedia", adjDesc)
+                  : await adjustSewaStockAsync(curV.id, delta, adjustType, adjDesc);
+              if (!res.ok) {
+                setAdjustModalError(res.error || "Gagal menyimpan penyesuaian stok sewa.");
+                return;
+              }
+            }
+          } finally {
+            setIsSavingAdjust(false);
           }
-          if (targetB.jenis === "sewa" && adjustType === "tambah" && adjustQty > 0) {
-            await addUnitsToVariasiAsync(curV.id, adjustQty, "Tersedia", adjDesc);
-            setIsAdjustModalOpen(false);
-            setAdjustTargetVar(null);
-            setAdjustQty(1);
-            setAdjustReason("");
-            return;
-          }
+          setStokFeedback({
+            text: `Penyesuaian stok ${adjustTargetVar.nama} berhasil disimpan.`,
+          });
+          setIsAdjustModalOpen(false);
+          setAdjustTargetVar(null);
+          setAdjustQty(1);
+          setAdjustReason("");
+          return;
         }
 
         curV.stok = newStock;
@@ -832,6 +1134,33 @@ export function StokPageContent({ role }: StokPageContentProps) {
   return (
     <div className="main">
       <div className="brg-form-container" style={{ gap: "22px" }}>
+        {stokFeedback && (
+          <div
+            role="status"
+            style={{
+              padding: "10px 14px",
+              borderRadius: "8px",
+              fontSize: "13px",
+              fontWeight: 500,
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: "12px",
+              background: stokFeedback.isError ? "#FEF2F2" : "#ECFDF5",
+              color: stokFeedback.isError ? "#991B1B" : "#065F46",
+              border: `1px solid ${stokFeedback.isError ? "#FECACA" : "#A7F3D0"}`,
+            }}
+          >
+            <span>{stokFeedback.text}</span>
+            <button
+              type="button"
+              onClick={() => setStokFeedback(null)}
+              style={{ background: "transparent", border: "none", cursor: "pointer", fontWeight: 700, color: "inherit" }}
+            >
+              ✕
+            </button>
+          </div>
+        )}
         {/* Header Breadcrumbs, Title & Top Action Buttons */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "16px", flexWrap: "wrap" }}>
           <div>
@@ -856,7 +1185,8 @@ export function StokPageContent({ role }: StokPageContentProps) {
                   onClick={() => {
                     if (variationRows.length > 0) {
                       const first = variationRows[0];
-                      setAdjustTargetVar({ bId: first.bId, vId: first.vId, nama: `${first.produk} - ${first.merek} · ${first.spesifikasi}`, stokNow: first.total });
+                      setAdjustModalError("");
+                      setAdjustTargetVar({ bId: first.bId, vId: first.vId, nama: `${first.produk} - ${first.merek} · ${first.spesifikasi}`, stokNow: first.tersedia });
                       setIsAdjustModalOpen(true);
                     }
                   }}
@@ -1225,11 +1555,11 @@ export function StokPageContent({ role }: StokPageContentProps) {
                   style={{ height: "38px", fontSize: "12.5px", borderRadius: "8px", border: "1.5px solid #CBD5E1", padding: "0 10px" }}
                 >
                   <option value="semua">Semua kategori</option>
-                  <option value="Pakaian">Pakaian</option>
-                  <option value="Tenda">Tenda</option>
-                  <option value="Tas & Carrier">Tas & Carrier</option>
-                  <option value="Peralatan Tidur">Peralatan Tidur</option>
-                  <option value="Penerangan">Penerangan</option>
+                  {kategoriFilterOptions.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
                 </select>
 
                 <select
@@ -1239,10 +1569,11 @@ export function StokPageContent({ role }: StokPageContentProps) {
                   style={{ height: "38px", fontSize: "12.5px", borderRadius: "8px", border: "1.5px solid #CBD5E1", padding: "0 10px" }}
                 >
                   <option value="semua">Semua merek</option>
-                  <option value="Rimba">Rimba</option>
-                  <option value="Kelana">Kelana</option>
-                  <option value="Eiger">Eiger</option>
-                  <option value="Consina">Consina</option>
+                  {merekFilterOptions.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
                 </select>
 
                 <select
@@ -1252,9 +1583,11 @@ export function StokPageContent({ role }: StokPageContentProps) {
                   style={{ height: "38px", fontSize: "12.5px", borderRadius: "8px", border: "1.5px solid #CBD5E1", padding: "0 10px" }}
                 >
                   <option value="semua">Semua ukuran</option>
-                  <option value="M">Ukuran M</option>
-                  <option value="L">Ukuran L</option>
-                  <option value="XL">Ukuran XL</option>
+                  {ukuranFilterOptions.map((opt) => (
+                    <option key={opt} value={opt}>
+                      Ukuran {opt}
+                    </option>
+                  ))}
                 </select>
 
                 <select
@@ -1264,9 +1597,11 @@ export function StokPageContent({ role }: StokPageContentProps) {
                   style={{ height: "38px", fontSize: "12.5px", borderRadius: "8px", border: "1.5px solid #CBD5E1", padding: "0 10px" }}
                 >
                   <option value="semua">Semua kapasitas</option>
-                  <option value="4P">4P</option>
-                  <option value="2P">2P</option>
-                  <option value="60L">60L</option>
+                  {kapasitasFilterOptions.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
                 </select>
 
                 <select
@@ -1276,8 +1611,11 @@ export function StokPageContent({ role }: StokPageContentProps) {
                   style={{ height: "38px", fontSize: "12.5px", borderRadius: "8px", border: "1.5px solid #CBD5E1", padding: "0 10px" }}
                 >
                   <option value="semua">Semua jenis</option>
-                  <option value="Mummy">Mummy</option>
-                  <option value="Rechargeable">Rechargeable</option>
+                  {jenisFilterOptions.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
                 </select>
 
                 <select
@@ -1411,64 +1749,85 @@ export function StokPageContent({ role }: StokPageContentProps) {
                       </tr>
                     ) : (
                       displayedIndividualUnits.map((u, idx) => (
-                      <tr key={u.kodeUnit} style={{ borderBottom: idx < displayedIndividualUnits.length - 1 ? "1px solid #F1F5F9" : "none" }}>
-                        <td style={{ padding: "12px 14px", fontWeight: 700, color: "#0284C7", fontFamily: "monospace" }}>
-                          {u.kodeUnit}
-                        </td>
-                        <td style={{ padding: "12px 14px" }}>
-                          <span style={{ fontWeight: 600, color: "#0F172A" }}>{u.produkNama}</span>
-                          <span style={{ color: "#64748B", fontSize: "12px", marginLeft: "6px" }}>{u.variasiNama}</span>
-                        </td>
-                        <td style={{ padding: "12px 14px" }}>
-                          <span
-                            style={{
-                              display: "inline-block",
-                              padding: "3px 10px",
-                              borderRadius: "14px",
-                              fontSize: "11.5px",
-                              fontWeight: 700,
-                              background:
-                                u.kondisi === "Tersedia"
-                                  ? "#F0FDF4"
-                                  : u.kondisi === "Disewa"
-                                  ? "#EFF6FF"
-                                  : u.kondisi === "Rusak"
-                                  ? "#FEF2F2"
-                                  : u.kondisi === "Dicuci"
-                                  ? "#FAF5FF"
-                                  : "#FFFBEB",
-                              color:
-                                u.kondisi === "Tersedia"
-                                  ? "#166534"
-                                  : u.kondisi === "Disewa"
-                                  ? "#1D4ED8"
-                                  : u.kondisi === "Rusak"
-                                  ? "#B91C1C"
-                                  : u.kondisi === "Dicuci"
-                                  ? "#7E22CE"
-                                  : "#B45309",
-                            }}
-                          >
-                            • {u.kondisi}
-                          </span>
-                        </td>
-                        <td style={{ padding: "12px 14px", color: "#334155" }}>
-                          {u.alokasi}
-                        </td>
-                        <td style={{ padding: "12px 14px", color: "#64748B", fontSize: "12px" }}>
-                          {u.diperbarui}
-                        </td>
-                        <td style={{ padding: "12px 14px", textAlign: "right" }}>
-                          <div style={{ display: "inline-flex", gap: "6px" }}>
-                            {u.kondisi !== "Tersedia" && (
+                        <tr key={u.kodeUnit} style={{ borderBottom: idx < displayedIndividualUnits.length - 1 ? "1px solid #F1F5F9" : "none" }}>
+                          <td style={{ padding: "12px 14px", fontWeight: 700, color: "#0284C7", fontFamily: "monospace" }}>
+                            {u.kodeUnit}
+                          </td>
+                          <td style={{ padding: "12px 14px" }}>
+                            <span style={{ fontWeight: 600, color: "#0F172A" }}>{u.produkNama}</span>
+                            <span style={{ color: "#64748B", fontSize: "12px", marginLeft: "6px" }}>{u.variasiNama}</span>
+                          </td>
+                          <td style={{ padding: "12px 14px" }}>
+                            <span
+                              style={{
+                                display: "inline-block",
+                                padding: "3px 10px",
+                                borderRadius: "14px",
+                                fontSize: "11.5px",
+                                fontWeight: 700,
+                                background:
+                                  u.kondisi === "Tersedia"
+                                    ? "#F0FDF4"
+                                    : u.kondisi === "Disewa"
+                                      ? "#EFF6FF"
+                                      : u.kondisi === "Rusak"
+                                        ? "#FEF2F2"
+                                        : u.kondisi === "Dicuci"
+                                          ? "#FAF5FF"
+                                          : "#FFFBEB",
+                                color:
+                                  u.kondisi === "Tersedia"
+                                    ? "#166534"
+                                    : u.kondisi === "Disewa"
+                                      ? "#1D4ED8"
+                                      : u.kondisi === "Rusak"
+                                        ? "#B91C1C"
+                                        : u.kondisi === "Dicuci"
+                                          ? "#7E22CE"
+                                          : "#B45309",
+                              }}
+                            >
+                              • {u.kondisi}
+                            </span>
+                          </td>
+                          <td style={{ padding: "12px 14px", color: "#334155" }}>
+                            {u.alokasi}
+                          </td>
+                          <td style={{ padding: "12px 14px", color: "#64748B", fontSize: "12px" }}>
+                            {u.diperbarui}
+                          </td>
+                          <td style={{ padding: "12px 14px", textAlign: "right" }}>
+                            <div style={{ display: "inline-flex", gap: "6px" }}>
+                              {u.kondisi !== "Tersedia" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleMarkAsReady(u.kodeUnit)}
+                                  className="brg-btn-action"
+                                  style={{
+                                    background: "#F0FDF4",
+                                    border: "1px solid #BBF7D0",
+                                    color: "#166534",
+                                    padding: "5px 10px",
+                                    borderRadius: "6px",
+                                    fontSize: "11.5px",
+                                    fontWeight: 600,
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  Tandai siap
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => handleMarkAsReady(u.kodeUnit)}
+                                onClick={() => {
+                                  setUnitToChangeCondition(u);
+                                  setNewUnitCondition(u.kondisi);
+                                  setUnitConditionNotes(u.alokasi);
+                                }}
                                 className="brg-btn-action"
                                 style={{
-                                  background: "#F0FDF4",
-                                  border: "1px solid #BBF7D0",
-                                  color: "#166534",
+                                  background: "#FFFFFF",
+                                  border: "1.5px solid #CBD5E1",
                                   padding: "5px 10px",
                                   borderRadius: "6px",
                                   fontSize: "11.5px",
@@ -1476,50 +1835,29 @@ export function StokPageContent({ role }: StokPageContentProps) {
                                   cursor: "pointer",
                                 }}
                               >
-                                Tandai siap
+                                Ubah kondisi
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setUnitToChangeCondition(u);
-                                setNewUnitCondition(u.kondisi);
-                                setUnitConditionNotes(u.alokasi);
-                              }}
-                              className="brg-btn-action"
-                              style={{
-                                background: "#FFFFFF",
-                                border: "1.5px solid #CBD5E1",
-                                padding: "5px 10px",
-                                borderRadius: "6px",
-                                fontSize: "11.5px",
-                                fontWeight: 600,
-                                cursor: "pointer",
-                              }}
-                            >
-                              Ubah kondisi
-                            </button>
-                            <Link
-                              href={`${basePath}/${u.kodeBarang}/unit/${u.varParam}`}
-                              className="brg-btn-action"
-                              style={{
-                                textDecoration: "none",
-                                background: "#0F172A",
-                                color: "#FFFFFF",
-                                border: "none",
-                                padding: "5px 10px",
-                                borderRadius: "6px",
-                                fontSize: "11.5px",
-                                fontWeight: 600,
-                                display: "inline-block",
-                              }}
-                            >
-                              Detail Unit
-                            </Link>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
+                              <Link
+                                href={`${basePath}/${u.kodeBarang}/unit/${u.varParam}`}
+                                className="brg-btn-action"
+                                style={{
+                                  textDecoration: "none",
+                                  background: "#0F172A",
+                                  color: "#FFFFFF",
+                                  border: "none",
+                                  padding: "5px 10px",
+                                  borderRadius: "6px",
+                                  fontSize: "11.5px",
+                                  fontWeight: 600,
+                                  display: "inline-block",
+                                }}
+                              >
+                                Detail Unit
+                              </Link>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
                     )}
                   </tbody>
                 </table>
@@ -1606,7 +1944,7 @@ export function StokPageContent({ role }: StokPageContentProps) {
                 <div>
                   <span style={{ fontSize: "12px", color: "#64748B", fontWeight: 600 }}>Terjual bulan ini</span>
                   <div style={{ fontSize: "30px", fontWeight: 800, color: "#0F172A", marginTop: "4px" }}>
-                    162 pcs
+                    {terjualBulanIni} pcs
                   </div>
                 </div>
                 <div style={{ width: "42px", height: "42px", borderRadius: "10px", background: "#EFF6FF", color: "#0284C7", display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -1735,30 +2073,27 @@ export function StokPageContent({ role }: StokPageContentProps) {
                         </td>
                       </tr>
                     ) : (
-                      filteredJualList.map((b, idx) => {
-                        const v = b.variasi?.[0];
-                        const stok = Number(v?.stok) || 0;
-                        const min = b.stokMinimum || v?.stokMinimum || 10;
-                        const isHabis = stok === 0;
-                        const isMenipis = !isHabis && stok <= min;
+                      filteredJualList.map((row, idx) => {
+                        const isHabis = row.stok === 0;
+                        const isMenipis = !isHabis && row.stok <= row.min;
 
                         return (
-                          <tr key={b.id} style={{ borderBottom: idx < filteredJualList.length - 1 ? "1px solid #F1F5F9" : "none" }}>
+                          <tr key={`${row.bId}-${row.vId}-${idx}`} style={{ borderBottom: idx < filteredJualList.length - 1 ? "1px solid #F1F5F9" : "none" }}>
                             <td style={{ padding: "12px 16px" }}>
-                              <div style={{ fontWeight: 700, color: "#0F172A", fontSize: "13px" }}>{b.nama}</div>
+                              <div style={{ fontWeight: 700, color: "#0F172A", fontSize: "13px" }}>{row.nama}</div>
                               <span style={{ color: "#94A3B8", fontSize: "11.5px", fontFamily: "monospace" }}>
-                                {b.sku || b.kode}
+                                {row.sku}
                               </span>
                             </td>
-                            <td style={{ padding: "12px 16px", color: "#475569" }}>{b.kategori}</td>
+                            <td style={{ padding: "12px 16px", color: "#475569" }}>{row.kategori}</td>
                             <td style={{ padding: "12px 16px", fontWeight: 600, color: "#0F172A" }}>
-                              {b.rentangHargaDisplay}
+                              {row.hargaDisplay}
                             </td>
                             <td style={{ padding: "12px 16px", fontWeight: 700, color: "#0F172A" }}>
-                              {stok} pcs
+                              {row.stok} {row.satuan}
                             </td>
                             <td style={{ padding: "12px 16px", color: "#64748B" }}>
-                              {min}
+                              {row.min}
                             </td>
                             <td style={{ padding: "12px 16px" }}>
                               <span
@@ -1777,31 +2112,51 @@ export function StokPageContent({ role }: StokPageContentProps) {
                               </span>
                             </td>
                             <td style={{ padding: "12px 16px", textAlign: "right" }}>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setAdjustTargetVar({
-                                    bId: b.id,
-                                    vId: v?.id || "var-0",
-                                    nama: b.nama,
-                                    stokNow: stok,
-                                  });
-                                  setIsAdjustModalOpen(true);
-                                }}
-                                className="brg-btn-action"
-                                style={{
-                                  background: "#FFFFFF",
-                                  border: "1.5px solid #CBD5E1",
-                                  padding: "5px 12px",
-                                  borderRadius: "6px",
-                                  fontSize: "12px",
-                                  fontWeight: 600,
-                                  color: "#0F172A",
-                                  cursor: "pointer",
-                                }}
-                              >
-                                Penyesuaian stok
-                              </button>
+                              <div style={{ display: "inline-flex", gap: "6px", flexWrap: "wrap", justifyContent: "flex-end" }}>
+                                <Link
+                                  href={`${basePath}/${row.kode}/unit/${encodeURIComponent(row.vId)}`}
+                                  className="brg-btn-action"
+                                  style={{
+                                    textDecoration: "none",
+                                    background: "#FFFFFF",
+                                    border: "1.5px solid #CBD5E1",
+                                    padding: "5px 12px",
+                                    borderRadius: "6px",
+                                    fontSize: "12px",
+                                    fontWeight: 600,
+                                    color: "#0F172A",
+                                    display: "inline-block",
+                                  }}
+                                >
+                                  Detail Stok
+                                </Link>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAdjustModalError("");
+                                    setAdjustTargetVar({
+                                      bId: row.bId,
+                                      vId: row.vId,
+                                      nama: row.nama,
+                                      stokNow: row.stok,
+                                    });
+                                    setIsAdjustModalOpen(true);
+                                  }}
+                                  className="brg-btn-action"
+                                  style={{
+                                    background: "#FFFFFF",
+                                    border: "1.5px solid #CBD5E1",
+                                    padding: "5px 12px",
+                                    borderRadius: "6px",
+                                    fontSize: "12px",
+                                    fontWeight: 600,
+                                    color: "#0F172A",
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  Penyesuaian stok
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -1813,7 +2168,7 @@ export function StokPageContent({ role }: StokPageContentProps) {
 
               {/* Table Footer */}
               <div style={{ marginTop: "14px", fontSize: "12.5px", color: "#64748B" }}>
-                Menampilkan {filteredJualList.length} dari {jualProducts.length} produk jual
+                Menampilkan {filteredJualList.length} dari {jualVariationRows.length} variasi produk jual
               </div>
             </div>
 
@@ -1838,46 +2193,46 @@ export function StokPageContent({ role }: StokPageContentProps) {
                   </p>
                 ) : (
                   displayedStockHistory.map((item, idx) => (
-                  <div
-                    key={item.id}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      padding: "14px 0",
-                      borderBottom: idx < displayedStockHistory.length - 1 ? "1px solid #F1F5F9" : "none",
-                      gap: "16px",
-                      flexWrap: "wrap",
-                    }}
-                  >
-                    <div style={{ display: "flex", alignItems: "flex-start", gap: "24px", flex: "1 1 auto" }}>
-                      <span style={{ fontSize: "12px", color: "#64748B", minWidth: "100px" }}>
-                        {item.waktu}
-                      </span>
-                      <div>
-                        <div style={{ fontSize: "13px", fontWeight: 700, color: "#0F172A" }}>
-                          {item.produkNama}
+                    <div
+                      key={item.id}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        padding: "14px 0",
+                        borderBottom: idx < displayedStockHistory.length - 1 ? "1px solid #F1F5F9" : "none",
+                        gap: "16px",
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "flex-start", gap: "24px", flex: "1 1 auto" }}>
+                        <span style={{ fontSize: "12px", color: "#64748B", minWidth: "100px" }}>
+                          {item.waktu}
+                        </span>
+                        <div>
+                          <div style={{ fontSize: "13px", fontWeight: 700, color: "#0F172A" }}>
+                            {item.produkNama}
+                          </div>
+                          <span style={{ fontSize: "12px", color: "#64748B", marginTop: "2px", display: "block" }}>
+                            {item.keterangan} · {item.petugas}
+                          </span>
                         </div>
-                        <span style={{ fontSize: "12px", color: "#64748B", marginTop: "2px", display: "block" }}>
-                          {item.keterangan} · {item.petugas}
+                      </div>
+
+                      <div style={{ textAlign: "right" }}>
+                        <span
+                          style={{
+                            fontSize: "14px",
+                            fontWeight: 800,
+                            color: item.delta > 0 ? "#16A34A" : "#DC2626",
+                            fontFamily: "monospace",
+                          }}
+                        >
+                          {item.delta > 0 ? `+${item.delta}` : item.delta}
                         </span>
                       </div>
                     </div>
-
-                    <div style={{ textAlign: "right" }}>
-                      <span
-                        style={{
-                          fontSize: "14px",
-                          fontWeight: 800,
-                          color: item.delta > 0 ? "#16A34A" : "#DC2626",
-                          fontFamily: "monospace",
-                        }}
-                      >
-                        {item.delta > 0 ? `+${item.delta}` : item.delta}
-                      </span>
-                    </div>
-                  </div>
-                ))
+                  ))
                 )}
               </div>
             </div>
@@ -1932,6 +2287,22 @@ export function StokPageContent({ role }: StokPageContentProps) {
             </div>
 
             <div style={{ padding: "24px", display: "flex", flexDirection: "column", gap: "16px" }}>
+              {adjustModalError && (
+                <div
+                  role="alert"
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: "8px",
+                    background: "#FEF2F2",
+                    border: "1px solid #FECACA",
+                    color: "#B91C1C",
+                    fontSize: "12.5px",
+                    fontWeight: 500,
+                  }}
+                >
+                  {adjustModalError}
+                </div>
+              )}
               <div>
                 <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#0F172A", marginBottom: "6px" }}>
                   Item yang Disesuaikan
@@ -1944,7 +2315,11 @@ export function StokPageContent({ role }: StokPageContentProps) {
                     const b = all.find((x) => x.id === targetBId || x.kode === targetBId);
                     if (b) {
                       const v = b.variasi?.find((x) => x.id === targetVId) || b.variasi?.[0];
-                      const stok = Number(v?.stok) || 0;
+                      const stok =
+                        b.jenis === "sewa" && isHydrated && v?.id
+                          ? (unitsMap[v.id] ?? []).filter((u) => u.kondisi === "Tersedia").length
+                          : Number(v?.stok) || 0;
+                      setAdjustModalError("");
                       setAdjustTargetVar({
                         bId: b.id,
                         vId: v?.id || "var-0",
@@ -2025,10 +2400,11 @@ export function StokPageContent({ role }: StokPageContentProps) {
               <button
                 type="button"
                 onClick={handleSaveStockAdjustment}
+                disabled={isSavingAdjust}
                 className="tx-btn-primary"
-                style={{ padding: "8px 22px", fontSize: "13px", cursor: "pointer" }}
+                style={{ padding: "8px 22px", fontSize: "13px", cursor: isSavingAdjust ? "not-allowed" : "pointer", opacity: isSavingAdjust ? 0.7 : 1 }}
               >
-                Simpan Penyesuaian
+                {isSavingAdjust ? "Menyimpan..." : "Simpan Penyesuaian"}
               </button>
             </div>
           </div>
@@ -2082,6 +2458,22 @@ export function StokPageContent({ role }: StokPageContentProps) {
             </div>
 
             <div style={{ padding: "24px", display: "flex", flexDirection: "column", gap: "16px" }}>
+              {adjustModalError && (
+                <div
+                  role="alert"
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: "8px",
+                    background: "#FEF2F2",
+                    border: "1px solid #FECACA",
+                    color: "#B91C1C",
+                    fontSize: "12.5px",
+                    fontWeight: 500,
+                  }}
+                >
+                  {adjustModalError}
+                </div>
+              )}
               <div>
                 <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#0F172A", marginBottom: "6px" }}>
                   Kondisi Baru

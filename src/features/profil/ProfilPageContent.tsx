@@ -291,8 +291,17 @@ function ProfilPageInner({ role, profil }: InnerProps) {
             }
           }
 
+          const now = new Date();
+          const bulan = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+          const pwTimestamp = `${now.getDate()} ${bulan[now.getMonth()]} ${now.getFullYear()}, ${String(
+            now.getHours()
+          ).padStart(2, "0")}.${String(now.getMinutes()).padStart(2, "0")} WIB`;
+
           const { error: updateErr } = await supabase.auth.updateUser({
             password: newPassword,
+            data: {
+              terakhir_ubah_password: pwTimestamp,
+            },
           });
           if (updateErr) {
             setErrorMsg(updateErr.message || "Gagal memperbarui password akun.");

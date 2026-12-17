@@ -112,7 +112,7 @@ function TransaksiJualFormInner() {
 
   // ─── Pembayaran Kasir ───
   const [diskonManual, setDiskonManual] = useState<number>(0);
-  const [nominalDiterima, setNominalDiterima] = useState<number>(0);
+  const [customNominalDiterima, setCustomNominalDiterima] = useState<number | null>(null);
   const [metodePembayaran, setMetodePembayaran] = useState<MetodePembayaranJual>("tunai");
 
   // ─── Modals & Feedback ───
@@ -183,8 +183,9 @@ function TransaksiJualFormInner() {
             };
           });
           setCart(loadedCart);
-          setDiskonManual(target.diskon || 0);
-          setNominalDiterima(target.nominalBayar || target.total);
+          const loadedDiskon = target.diskon || 0;
+          setDiskonManual(loadedDiskon);
+          setCustomNominalDiterima(target.nominalBayar || target.total);
           setMetodePembayaran(target.metodeBayar);
           return;
         }
@@ -228,21 +229,19 @@ function TransaksiJualFormInner() {
     );
   }, [customers, customerSearchQuery]);
 
-  // Dynamic Categories with counts
+  // Dynamic Categories with counts (diambil langsung dari produk aktif)
   const categoriesWithCounts = useMemo(() => {
-    const counts: { [key: string]: number } = {};
+    const counts: Record<string, number> = {};
     products.forEach((p) => {
-      counts[p.kategori] = (counts[p.kategori] || 0) + 1;
+      const cat = (p.kategori || "Perlengkapan").trim() || "Perlengkapan";
+      counts[cat] = (counts[cat] || 0) + 1;
     });
 
-    return [
-      { name: "Semua", count: products.length },
-      { name: "Gas", count: counts["Gas"] || 0 },
-      { name: "Aksesoris", count: counts["Aksesoris"] || 0 },
-      { name: "Pakaian", count: counts["Pakaian"] || 0 },
-      { name: "Perlengkapan", count: counts["Perlengkapan"] || 0 },
-      { name: "Alas Kaki", count: counts["Alas Kaki"] || 0 },
-    ];
+    const dynamicCats = Object.keys(counts)
+      .sort((a, b) => a.localeCompare(b))
+      .map((name) => ({ name, count: counts[name] }));
+
+    return [{ name: "Semua", count: products.length }, ...dynamicCats];
   }, [products]);
 
   // Sisa stok real-time (stok master + unit di transaksi asal jika mode edit - unit di keranjang)
@@ -307,12 +306,7 @@ function TransaksiJualFormInner() {
   }, [cart]);
 
   const totalTagihan = Math.max(0, subtotal - diskonManual);
-
-  // Sync uang diterima default = total
-  useEffect(() => {
-    setNominalDiterima(totalTagihan);
-  }, [totalTagihan]);
-
+  const nominalDiterima = customNominalDiterima ?? totalTagihan;
   const kembalian = Math.max(0, nominalDiterima - totalTagihan);
 
   // ─── Cart Actions ───
@@ -323,6 +317,7 @@ function TransaksiJualFormInner() {
       return;
     }
 
+    setCustomNominalDiterima(null);
     setCart((prev) => {
       const existing = prev.find((ci) => ci.id === product.id);
       if (existing) {
@@ -361,6 +356,7 @@ function TransaksiJualFormInner() {
       }
     }
 
+    setCustomNominalDiterima(null);
     setCart((prev) =>
       prev
         .map((ci) => {
@@ -380,6 +376,7 @@ function TransaksiJualFormInner() {
   };
 
   const handleRemoveFromCart = (id: string) => {
+    setCustomNominalDiterima(null);
     setCart((prev) => prev.filter((ci) => ci.id !== id));
   };
 
@@ -474,6 +471,7 @@ function TransaksiJualFormInner() {
     setCart([]);
     setSelectedCustomer(null);
     setDiskonManual(0);
+    setCustomNominalDiterima(null);
     setKodeTransaksi(generateNextJualKode());
     setProducts(getStoredProdukJual());
   };
@@ -1083,7 +1081,10 @@ function TransaksiJualFormInner() {
                   step={1000}
                   className="bc-pay-input"
                   value={diskonManual}
-                  onChange={(e) => setDiskonManual(Math.max(0, parseInt(e.target.value, 10) || 0))}
+                  onChange={(e) => {
+                    setDiskonManual(Math.max(0, parseInt(e.target.value, 10) || 0));
+                    setCustomNominalDiterima(null);
+                  }}
                 />
               </div>
 
@@ -1096,7 +1097,7 @@ function TransaksiJualFormInner() {
                   step={1000}
                   className="bc-pay-input"
                   value={nominalDiterima}
-                  onChange={(e) => setNominalDiterima(parseInt(e.target.value, 10) || 0)}
+                  onChange={(e) => setCustomNominalDiterima(Math.max(0, parseInt(e.target.value, 10) || 0))}
                   style={{ fontSize: "14px", fontWeight: 600 }}
                 />
               </div>

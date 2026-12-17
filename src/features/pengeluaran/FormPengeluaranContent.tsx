@@ -21,6 +21,7 @@ import {
   saveOrUpdatePengeluaranAsync,
   deletePengeluaranAsync,
 } from "./pengeluaranStore";
+import { getPengeluaranLampiranSignedUrl } from "./pengeluaranSupabase";
 import "./pengeluaran.css";
 
 interface FormPengeluaranContentProps {
@@ -164,7 +165,12 @@ function FormPengeluaranInner({
     setIsSubmitting(true);
     setErrorMsg(null);
     try {
-      await deletePengeluaranAsync(existingRecord.id);
+      const res = await deletePengeluaranAsync(existingRecord.id);
+      if (!res.ok) {
+        setErrorMsg(res.error || "Gagal menghapus pengeluaran.");
+        setIsSubmitting(false);
+        return;
+      }
       router.push(listPath);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : "Gagal menghapus pengeluaran.");
@@ -375,10 +381,16 @@ function FormPengeluaranInner({
             <div className="pgl-file-row">
               <input
                 type="file"
-                accept="image/*,.pdf"
+                accept="image/jpeg,image/png,image/webp,application/pdf,.jpg,.jpeg,.png,.webp,.pdf"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   if (file) {
+                    if (file.size > 5 * 1024 * 1024) {
+                      setErrorMsg("Ukuran lampiran maksimal 5 MB.");
+                      e.target.value = "";
+                      return;
+                    }
+                    setErrorMsg(null);
                     setLampiranFile(file);
                     setLampiranNama(file.name);
                     setClearLampiran(false);
@@ -388,6 +400,33 @@ function FormPengeluaranInner({
               {lampiranNama && (
                 <span className="pgl-file-pill">
                   <span>{lampiranNama}</span>
+                  {!lampiranFile && !clearLampiran && existingRecord?.lampiranPath && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const url =
+                          existingRecord.lampiranSignedUrl ||
+                          (await getPengeluaranLampiranSignedUrl(existingRecord.lampiranPath));
+                        if (url) {
+                          window.open(url, "_blank", "noopener,noreferrer");
+                        } else {
+                          setErrorMsg("Gagal membuat tautan lampiran dari Storage.");
+                        }
+                      }}
+                      style={{
+                        background: "none",
+                        border: "none",
+                        cursor: "pointer",
+                        color: "#0284C7",
+                        textDecoration: "underline",
+                        fontWeight: 600,
+                        fontSize: "12px",
+                        padding: "0 4px",
+                      }}
+                    >
+                      Lihat nota
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {

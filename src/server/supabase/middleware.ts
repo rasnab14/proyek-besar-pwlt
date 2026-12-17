@@ -203,6 +203,8 @@ export async function updateSession(request: NextRequest) {
           allowedOwnerReport = izinSet.has("laporan_stok");
         } else if (url.pathname.startsWith("/owner/laporan/pelanggan")) {
           allowedOwnerReport = izinSet.has("laporan_pelanggan");
+        } else if (/^\/owner\/pelanggan\/[^/]+$/.test(url.pathname)) {
+          allowedOwnerReport = izinSet.has("laporan_pelanggan");
         } else if (url.pathname.startsWith("/owner/laporan/detail")) {
           const jenis = url.searchParams.get("jenis") || "keuangan";
           if (jenis === "penyewaan") allowedOwnerReport = izinSet.has("laporan_penyewaan");
@@ -235,6 +237,11 @@ export async function updateSession(request: NextRequest) {
         if (
           (isOperasionalRoute && matriks.operasional_inti === false) ||
           (isMasterPengeluaranRoute && matriks.master_data_pengeluaran === false) ||
+          (url.pathname.startsWith("/admin/pengeluaran/kategori") &&
+            matriks.kategori_pengeluaran === false) ||
+          (url.pathname.startsWith("/admin/booking/batal") &&
+            matriks.pembatalan_booking === false &&
+            !izinSet.has("pembatalan_booking")) ||
           (isRiwayatRoute && matriks.riwayat_aktivitas === false)
         ) {
           url.pathname = "/admin/dashboard";

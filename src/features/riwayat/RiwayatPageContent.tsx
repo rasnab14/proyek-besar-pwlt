@@ -2,6 +2,7 @@
 "use client";
 
 import React, { useState, useMemo, useSyncExternalStore } from "react";
+import { getTodayIso } from "@/features/laporan/keuanganEngine";
 import { JenisAktivitas, RiwayatAktivitasRecord } from "./types";
 import {
   subscribeRiwayat,
@@ -15,7 +16,21 @@ interface RiwayatPageContentProps {
   role: "admin" | "owner";
 }
 
-type PeriodeFilterKey = "semua" | "nov_1_2" | "okt_2026" | "kustom";
+type PeriodeFilterKey = "semua" | "hari_ini" | "7_hari" | "bulan_ini" | "bulan_lalu" | "kustom";
+
+function shiftIsoDays(baseIso: string, deltaDays: number): string {
+  const [y, m, d] = baseIso.split("-").map(Number);
+  const dt = new Date(y, (m || 1) - 1, (d || 1) + deltaDays);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(
+    dt.getDate()
+  ).padStart(2, "0")}`;
+}
+
+function getPreviousMonthIso(monthIso: string): string {
+  const [y, m] = monthIso.split("-").map(Number);
+  const dt = new Date(y, (m || 1) - 2, 1);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
+}
 
 export const JENIS_AKTIVITAS_LABEL: Record<JenisAktivitas, string> = {
   tambah: "Tambah",
@@ -35,11 +50,16 @@ export function RiwayatPageContent({ role }: RiwayatPageContentProps) {
     getRiwayatServerSnapshot
   );
 
+  const todayIso = useMemo(() => getTodayIso(), []);
+  const sevenDaysAgoIso = useMemo(() => shiftIsoDays(todayIso, -6), [todayIso]);
+  const currentMonthIso = todayIso.slice(0, 7);
+  const prevMonthIso = useMemo(() => getPreviousMonthIso(currentMonthIso), [currentMonthIso]);
+
   const [penggunaFilter, setPenggunaFilter] = useState<string>("semua");
   const [aktivitasFilter, setAktivitasFilter] = useState<string>("semua");
   const [periodeFilter, setPeriodeFilter] = useState<PeriodeFilterKey>("semua");
-  const [customStart, setCustomStart] = useState<string>("2026-10-30");
-  const [customEnd, setCustomEnd] = useState<string>("2026-11-02");
+  const [customStart, setCustomStart] = useState<string>(sevenDaysAgoIso);
+  const [customEnd, setCustomEnd] = useState<string>(todayIso);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [selectedRecord, setSelectedRecord] = useState<RiwayatAktivitasRecord | null>(null);
@@ -74,14 +94,14 @@ export function RiwayatPageContent({ role }: RiwayatPageContentProps) {
         return false;
       }
 
-      if (periodeFilter === "nov_1_2") {
-        if (item.tanggalIso < "2026-11-01" || item.tanggalIso > "2026-11-02") {
-          return false;
-        }
-      } else if (periodeFilter === "okt_2026") {
-        if (item.tanggalIso < "2026-10-01" || item.tanggalIso > "2026-10-31") {
-          return false;
-        }
+      if (periodeFilter === "hari_ini") {
+        if (item.tanggalIso !== todayIso) return false;
+      } else if (periodeFilter === "7_hari") {
+        if (item.tanggalIso < sevenDaysAgoIso || item.tanggalIso > todayIso) return false;
+      } else if (periodeFilter === "bulan_ini") {
+        if (item.tanggalIso.slice(0, 7) !== currentMonthIso) return false;
+      } else if (periodeFilter === "bulan_lalu") {
+        if (item.tanggalIso.slice(0, 7) !== prevMonthIso) return false;
       } else if (periodeFilter === "kustom") {
         if (customStart && item.tanggalIso < customStart) return false;
         if (customEnd && item.tanggalIso > customEnd) return false;
@@ -109,6 +129,10 @@ export function RiwayatPageContent({ role }: RiwayatPageContentProps) {
     customEnd,
     searchQuery,
     isCustomInvalid,
+    todayIso,
+    sevenDaysAgoIso,
+    currentMonthIso,
+    prevMonthIso,
   ]);
 
   const totalPages = Math.ceil(filteredList.length / itemsPerPage);
@@ -194,8 +218,10 @@ export function RiwayatPageContent({ role }: RiwayatPageContentProps) {
               aria-label="Filter periode"
             >
               <option value="semua">Semua periode</option>
-              <option value="nov_1_2">1–2 Nov 2026</option>
-              <option value="okt_2026">Okt 2026</option>
+              <option value="hari_ini">Hari ini</option>
+              <option value="7_hari">7 hari terakhir</option>
+              <option value="bulan_ini">Bulan ini</option>
+              <option value="bulan_lalu">Bulan lalu</option>
               <option value="kustom">Rentang kustom</option>
             </select>
 

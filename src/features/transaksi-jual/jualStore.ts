@@ -37,7 +37,7 @@ function buildProdukJualFromBarangStore(): ProdukJualItem[] {
     const varList = b.variasi || [];
     if (varList.length === 0) {
       items.push({
-        id: b.id,
+        id: `brg-${b.id}`,
         kode: b.sku || b.kode,
         nama: b.nama,
         kategori: b.kategori || "Perlengkapan",

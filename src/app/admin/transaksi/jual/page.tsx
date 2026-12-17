@@ -25,7 +25,10 @@ export default function AdminTransaksiJualPage() {
     searchQuery: "",
     status: "semua",
     metode: "semua",
-    dateRange: "1 – 30 Nov 2026",
+    dateRange: "Semua tanggal",
+    datePreset: "semua",
+    startDate: "",
+    endDate: "",
   });
 
   // Modal states
@@ -75,6 +78,15 @@ export default function AdminTransaksiJualPage() {
 
       // Metode Pembayaran
       if (filters.metode !== "semua" && r.metodeBayar !== filters.metode) {
+        return false;
+      }
+
+      // Filter Rentang Tanggal
+      const txDate = String(r.waktu || "").slice(0, 10);
+      if (filters.startDate && /^\d{4}-\d{2}-\d{2}$/.test(txDate) && txDate < filters.startDate) {
+        return false;
+      }
+      if (filters.endDate && /^\d{4}-\d{2}-\d{2}$/.test(txDate) && txDate > filters.endDate) {
         return false;
       }
 

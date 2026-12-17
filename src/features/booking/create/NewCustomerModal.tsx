@@ -3,7 +3,7 @@
 
 import React, { useState } from "react";
 import { CustomerData } from "./types";
-import { upsertPelangganFromQuickAdd } from "@/features/pelanggan/pelangganStore";
+import { upsertPelangganFromQuickAddAsync } from "@/features/pelanggan/pelangganStore";
 
 interface NewCustomerModalProps {
   isOpen: boolean;
@@ -16,11 +16,15 @@ export function NewCustomerModal({ isOpen, onClose, onAddCustomer }: NewCustomer
   const [telepon, setTelepon] = useState("");
   const [alamat, setAlamat] = useState("");
   const [errors, setErrors] = useState<{ [key: string]: string }>({});
+  const [submitError, setSubmitError] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
+    setSubmitError("");
     const errs: { [key: string]: string } = {};
     if (!nama.trim()) errs.nama = "Nama pelanggan wajib diisi";
     if (!telepon.trim()) errs.telepon = "Nomor WhatsApp wajib diisi";
@@ -33,25 +37,35 @@ export function NewCustomerModal({ isOpen, onClose, onAddCustomer }: NewCustomer
       return;
     }
 
-    const saved = upsertPelangganFromQuickAdd({
-      nama: nama.trim(),
-      telepon: telepon.trim(),
-      alamat: alamat.trim() || undefined,
-    });
+    setIsSaving(true);
+    try {
+      const res = await upsertPelangganFromQuickAddAsync({
+        nama: nama.trim(),
+        telepon: telepon.trim(),
+        alamat: alamat.trim() || undefined,
+      });
+      if (!res.ok) {
+        setSubmitError(res.error || "Gagal menyimpan data pelanggan ke database.");
+        return;
+      }
 
-    const newCustomer: CustomerData = {
-      id: saved.id,
-      nama: saved.nama,
-      telepon: saved.telepon,
-      alamat: saved.alamat && saved.alamat !== "-" ? saved.alamat : undefined,
-    };
+      const saved = res.record;
+      const newCustomer: CustomerData = {
+        id: saved.id,
+        nama: saved.nama,
+        telepon: saved.telepon,
+        alamat: saved.alamat && saved.alamat !== "-" ? saved.alamat : undefined,
+      };
 
-    onAddCustomer(newCustomer);
-    onClose();
-    setNama("");
-    setTelepon("");
-    setAlamat("");
-    setErrors({});
+      onAddCustomer(newCustomer);
+      onClose();
+      setNama("");
+      setTelepon("");
+      setAlamat("");
+      setErrors({});
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -70,6 +84,11 @@ export function NewCustomerModal({ isOpen, onClose, onAddCustomer }: NewCustomer
 
         <form onSubmit={handleSubmit}>
           <div className="modal-body" style={{ gap: "14px" }}>
+            {submitError && (
+              <div style={{ padding: "8px 10px", background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: "6px", color: "#B91C1C", fontSize: "12px" }}>
+                {submitError}
+              </div>
+            )}
             <div className="form-group">
               <label className="form-label">
                 Nama Pelanggan <span className="req">*</span>

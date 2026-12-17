@@ -1,9 +1,15 @@
 // components/transaksi/DirectRentalModal.tsx
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { SewaItem, MetodePembayaran, TransaksiSewaRecord } from "./types";
-import { createTransaksiLangsung } from "./sewaStore";
+import { createTransaksiLangsungAsync } from "./sewaStore";
+import {
+  ensureBarangHydrated,
+  getStoredBarang,
+  getStoredPaket,
+} from "@/features/barang/barangStore";
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
 
 interface DirectRentalModalProps {
   isOpen: boolean;
@@ -71,26 +77,70 @@ const CATALOG_ITEMS: CatalogItem[] = [
 export function DirectRentalModal({ isOpen, onClose, onSuccess }: DirectRentalModalProps) {
   const today = new Date().toISOString().substring(0, 10);
 
+  const [liveCatalog, setLiveCatalog] = useState<CatalogItem[]>(() =>
+    isSupabaseConfigured() ? [] : CATALOG_ITEMS
+  );
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
   // Form State
   const [nama, setNama] = useState("");
   const [telepon, setTelepon] = useState("");
   const [alamat, setAlamat] = useState("");
   const [tglMulai, setTglMulai] = useState(today);
   const [durasiHari, setDurasiHari] = useState(2);
-  const [cartItems, setCartItems] = useState<SewaItem[]>([
-    {
-      id: "b-01",
-      nama: "Tenda Dome 4P Double Layer",
-      tipe: "satuan",
-      kategori: "Tenda",
-      jumlah: 1,
-      hargaPerHari: 60000,
-      subtotal: 120000,
-    },
-  ]);
+  const [cartItems, setCartItems] = useState<SewaItem[]>([]);
   const [jaminanFisik, setJaminanFisik] = useState("");
   const [langsungSerahTerima, setLangsungSerahTerima] = useState(true);
   const [metodePembayaran, setMetodePembayaran] = useState<MetodePembayaran>("tunai");
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const syncCatalog = () => {
+      const barangList = getStoredBarang().filter((b) => b.jenis === "sewa");
+      const paketList = getStoredPaket().filter((p) => p.status === "aktif");
+      const items: CatalogItem[] = [];
+
+      barangList.forEach((b) => {
+        (b.variasi || []).forEach((v) => {
+          items.push({
+            id: `var-${v.id}`,
+            nama: v.namaVariasi ? `${b.nama} (${v.namaVariasi})` : b.nama,
+            tipe: "satuan",
+            kategori: b.kategori,
+            hargaPerHari: Number(v.harga) || 0,
+            stokTersedia: Number(v.stok) || 0,
+            deskripsi: v.spesifikasi || b.deskripsi,
+          });
+        });
+      });
+
+      paketList.forEach((p) => {
+        items.push({
+          id: `pkt-${p.id}`,
+          nama: p.nama,
+          tipe: "paket",
+          kategori: "Paket Hemat",
+          hargaPerHari: Number(p.hargaPerHari) || 0,
+          stokTersedia: 99,
+          deskripsi: p.deskripsi,
+          rincianPaket: p.barangPenyusun,
+        });
+      });
+
+      if (items.length > 0 || isSupabaseConfigured()) {
+        setLiveCatalog(items);
+      }
+    };
+
+    syncCatalog();
+    void ensureBarangHydrated().then(syncCatalog);
+    window.addEventListener("summit_barang_updated", syncCatalog);
+    window.addEventListener("summit_paket_updated", syncCatalog);
+    return () => {
+      window.removeEventListener("summit_barang_updated", syncCatalog);
+      window.removeEventListener("summit_paket_updated", syncCatalog);
+    };
+  }, [isOpen]);
 
   // Catalog UI State
   const [activeTab, setActiveTab] = useState<"satuan" | "paket">("satuan");
@@ -111,7 +161,7 @@ export function DirectRentalModal({ isOpen, onClose, onSuccess }: DirectRentalMo
   }, [tglMulai, durasiHari]);
 
   // Filtered Catalog
-  const filteredCatalog = CATALOG_ITEMS.filter((item) => {
+  const filteredCatalog = liveCatalog.filter((item) => {
     if (item.tipe !== activeTab) return false;
     if (selectedKategori !== "semua" && item.kategori !== selectedKategori) return false;
     if (searchCatalog.trim()) {
@@ -124,7 +174,7 @@ export function DirectRentalModal({ isOpen, onClose, onSuccess }: DirectRentalMo
   });
 
   // Unique categories for active tab
-  const kategoriOptions = ["semua", ...Array.from(new Set(CATALOG_ITEMS.filter((i) => i.tipe === activeTab).map((i) => i.kategori)))];
+  const kategoriOptions = ["semua", ...Array.from(new Set(liveCatalog.filter((i) => i.tipe === activeTab).map((i) => i.kategori)))];
 
   // Cart operations
   const handleAddToCart = (cat: CatalogItem) => {
@@ -190,8 +240,10 @@ export function DirectRentalModal({ isOpen, onClose, onSuccess }: DirectRentalMo
   const totalTagihan = cartItems.reduce((acc, it) => acc + it.subtotal, 0);
   const formatRupiah = (val: number) => `Rp ${val.toLocaleString("id-ID")}`;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg("");
+    if (isSubmitting) return;
     if (!nama.trim() || !telepon.trim()) {
       setErrorMsg("Nama dan nomor telepon pelanggan wajib diisi.");
       return;
@@ -205,8 +257,9 @@ export function DirectRentalModal({ isOpen, onClose, onSuccess }: DirectRentalMo
       return;
     }
 
+    setIsSubmitting(true);
     try {
-      const newTx = createTransaksiLangsung({
+      const newTx = await createTransaksiLangsungAsync({
         pelanggan: { nama: nama.trim(), telepon: telepon.trim(), alamat: alamat.trim() },
         tglMulai,
         durasiHari,
@@ -219,6 +272,8 @@ export function DirectRentalModal({ isOpen, onClose, onSuccess }: DirectRentalMo
       onClose();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : "Gagal menyimpan transaksi langsung.");
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -228,7 +283,7 @@ export function DirectRentalModal({ isOpen, onClose, onSuccess }: DirectRentalMo
     <div className="tx-modal-overlay" onClick={onClose}>
       <div
         className="tx-modal-container"
-        style={{ maxWidth: "980px", width: "95vw", height: "92vh" }}
+        style={{ maxWidth: "980px", width: "95vw", maxHeight: "90dvh" }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -243,6 +298,24 @@ export function DirectRentalModal({ isOpen, onClose, onSuccess }: DirectRentalMo
             ✕
           </button>
         </div>
+
+        {errorMsg && (
+          <div
+            role="alert"
+            style={{
+              margin: "12px 22px 0",
+              color: "#991B1B",
+              fontSize: "13px",
+              fontWeight: 600,
+              background: "#FEF2F2",
+              border: "1px solid #FECACA",
+              padding: "10px 14px",
+              borderRadius: "8px",
+            }}
+          >
+            ⚠ {errorMsg}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", flex: 1, overflow: "hidden" }}>
           {/* Main Body - Split 2 Kolom */}
@@ -621,25 +694,28 @@ export function DirectRentalModal({ isOpen, onClose, onSuccess }: DirectRentalMo
                   ))}
                 </div>
               </div>
-
-              {errorMsg && (
-                <div style={{ color: "#DC2626", fontSize: "12px", background: "#FEF2F2", padding: "8px 12px", borderRadius: "6px" }}>
-                  {errorMsg}
-                </div>
-              )}
             </div>
           </div>
 
           {/* Footer Actions */}
           <div className="tx-modal-footer">
-            <button type="button" className="tx-btn-secondary" onClick={onClose}>
+            <button
+              type="button"
+              className="tx-btn-secondary"
+              onClick={onClose}
+              disabled={isSubmitting}
+            >
               Batal
             </button>
-            <button type="submit" className="tx-btn-primary">
+            <button type="submit" className="tx-btn-primary" disabled={isSubmitting}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                 <polyline points="20 6 9 17 4 12" />
               </svg>
-              {langsungSerahTerima ? "Simpan Transaksi & Serahkan Barang" : "Simpan Transaksi (Menunggu Serah Terima)"}
+              {isSubmitting
+                ? "Menyimpan..."
+                : langsungSerahTerima
+                  ? "Simpan Transaksi & Serahkan Barang"
+                  : "Simpan Transaksi (Menunggu Serah Terima)"}
             </button>
           </div>
         </form>

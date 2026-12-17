@@ -92,6 +92,80 @@ const BULAN_PENDEK = [
   "Des",
 ];
 
+const BULAN_MAP_FLEX: Record<string, string> = {
+  jan: "01",
+  januari: "01",
+  feb: "02",
+  februari: "02",
+  mar: "03",
+  maret: "03",
+  apr: "04",
+  april: "04",
+  mei: "05",
+  jun: "06",
+  juni: "06",
+  jul: "07",
+  juli: "07",
+  agu: "08",
+  agustus: "08",
+  sep: "09",
+  september: "09",
+  okt: "10",
+  oktober: "10",
+  nov: "11",
+  november: "11",
+  des: "12",
+  desember: "12",
+};
+
+/**
+ * Mengonversi format tanggal ISO ("2026-11-02", ISO timestamp UTC/WIB) maupun tampilan Indonesia
+ * ("12 – 15 Nov 2026", "16 Des 2026, 14:20 WIB", "16 Des, 14.20") menjadi "YYYY-MM-DD".
+ */
+export function parseDateToIso(raw: string | undefined): string {
+  if (!raw) return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+
+  if (/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}.*(?:Z|[+-]\d{2}:?\d{2}))$/i.test(trimmed)) {
+    const dt = new Date(trimmed);
+    if (!Number.isNaN(dt.getTime())) {
+      return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Jakarta",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(dt);
+    }
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
+    return trimmed.slice(0, 10);
+  }
+
+  const matchWithYear = trimmed.match(/(\d{1,2})\s*(?:[–-]\s*\d{1,2}\s*)?([A-Za-z]+)\s*(\d{4})/);
+  if (matchWithYear) {
+    const day = matchWithYear[1].padStart(2, "0");
+    const monthNum = BULAN_MAP_FLEX[matchWithYear[2].toLowerCase()];
+    const year = matchWithYear[3];
+    if (monthNum) {
+      return `${year}-${monthNum}-${day}`;
+    }
+  }
+
+  const matchNoYear = trimmed.match(/(\d{1,2})\s+([A-Za-z]+)/);
+  if (matchNoYear) {
+    const day = matchNoYear[1].padStart(2, "0");
+    const monthNum = BULAN_MAP_FLEX[matchNoYear[2].toLowerCase()];
+    if (monthNum) {
+      const year = getTodayIso().slice(0, 4);
+      return `${year}-${monthNum}-${day}`;
+    }
+  }
+
+  return "";
+}
+
 export function getTodayIso(): string {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Jakarta",
@@ -311,7 +385,6 @@ export function buildLaporanKeuangan(
   let tagihanSewa = 0;
   let tagihanJual = 0;
   let belumDiterima = 0;
-  let jumlahBelumLunas = 0;
   let diterimaSewaJual = 0;
   let dendaKeterlambatan = 0;
   let biayaKerusakan = 0;
@@ -321,159 +394,401 @@ export function buildLaporanKeuangan(
   let pengeluaranSudahDibayar = 0;
   let pengeluaranBelumDibayar = 0;
 
+  const unpaidTxKeys = new Set<string>();
   const kategoriAgg = new Map<string, { nominal: number; count: number }>();
   const barisDetail: BarisDetailKeuangan[] = [];
 
   const linkedBookingKeys = new Set<string>();
   for (const tx of sources.sewa) {
+    if (tx.statusOperasional === "batal") continue;
     if (tx.bookingId) linkedBookingKeys.add(tx.bookingId.toLowerCase());
     if (tx.bookingKode) linkedBookingKeys.add(tx.bookingKode.toLowerCase());
   }
 
   // 1. Transaksi Penyewaan & Biaya Tambahan Pengembalian
   for (const tx of sources.sewa) {
-    const tanggalIso = (tx.tglMulai || tx.waktuDibuat || "").slice(0, 10);
-    if (!matchesPeriode(tanggalIso, periode)) continue;
+    if (tx.statusOperasional === "batal") continue;
+
+    const txTanggalIso = (tx.tglMulai || tx.waktuDibuat || "").slice(0, 10);
+    const txInPeriode = matchesPeriode(txTanggalIso, periode);
 
     const sumItems = Array.isArray(tx.items)
       ? tx.items.reduce((acc, it) => acc + (Number(it.subtotal) || 0), 0)
       : 0;
     const tambahan = Number(tx.biayaTambahan) || 0;
     const tagihanPokok =
-      sumItems > 0 ? sumItems : Math.max(0, (Number(tx.totalTagihan) || 0) - tambahan);
+      typeof tx.totalSewa === "number"
+        ? tx.totalSewa
+        : Number(tx.totalTagihan) > 0
+          ? Math.max(0, (Number(tx.totalTagihan) || 0) - tambahan)
+          : Math.max(0, sumItems - (Number(tx.diskon) || 0));
 
     const isLunas = tx.status === "lunas" || tx.statusPembayaran === "lunas";
-    const belum = isLunas ? 0 : Math.min(tagihanPokok, Math.max(0, Number(tx.sisaTagihan) || 0));
-    const diterima = Math.max(0, tagihanPokok - belum);
+    const totalTagihanAll = tagihanPokok + tambahan;
+    const totalDibayarAll =
+      typeof tx.totalDibayar === "number"
+        ? tx.totalDibayar
+        : isLunas
+          ? totalTagihanAll
+          : Math.max(0, totalTagihanAll - Math.max(0, Number(tx.sisaTagihan) || 0));
 
-    tagihanSewa += tagihanPokok;
-    diterimaSewaJual += diterima;
-    belumDiterima += belum;
-    if (belum > 0) jumlahBelumLunas += 1;
+    // 1A. Sewa Pokok (Tagihan pada periode mulai sewa & pembayaran sesuai waktu pembayaran aktual)
+    if (tx.pembayaranList && tx.pembayaranList.length > 0) {
+      const sewaPays = tx.pembayaranList.filter(
+        (p) => p.jenis === "dp" || p.jenis === "pelunasan"
+      );
+      const totalPokokPaidAll = sewaPays.reduce((s, p) => s + (Number(p.nominal) || 0), 0);
+      const belumPokok = isLunas ? 0 : Math.max(0, tagihanPokok - totalPokokPaidAll);
+      const sewaPaysInPeriode = sewaPays.filter((p) => matchesPeriode(p.tanggalIso, periode));
+      const diterimaPokokPeriode = Math.min(
+        tagihanPokok,
+        sewaPaysInPeriode.reduce((s, p) => s + (Number(p.nominal) || 0), 0)
+      );
 
-    barisDetail.push({
-      id: `det-sewa-${tx.id}`,
-      tanggalIso,
-      tanggalDisplay: formatTanggalSingkat(tanggalIso),
-      kode: tx.kode,
-      href: "/owner/transaksi/sewa",
-      jenis: "sewa",
-      keterangan: tx.pelanggan?.nama || "Pelanggan Sewa",
-      subKeterangan: tx.barangDiPelanggan || tx.periodeDisplay,
-      tagihan: tagihanPokok,
-      diterima,
-      keluar: 0,
-    });
+      if (txInPeriode) {
+        tagihanSewa += tagihanPokok;
+        belumDiterima += belumPokok;
+        if (belumPokok > 0) unpaidTxKeys.add(`sewa-${tx.id}`);
+        diterimaSewaJual += diterimaPokokPeriode;
 
-    if (tambahan > 0) {
-      const ketRaw = tx.biayaTambahanKet || "Denda keterlambatan";
-      const ketLower = ketRaw.toLowerCase();
-      if (ketLower.includes("hilang")) {
-        biayaKehilangan += tambahan;
-      } else if (ketLower.includes("rusak")) {
-        biayaKerusakan += tambahan;
-      } else {
-        dendaKeterlambatan += tambahan;
+        barisDetail.push({
+          id: `det-sewa-${tx.id}`,
+          tanggalIso: txTanggalIso,
+          tanggalDisplay: formatTanggalSingkat(txTanggalIso),
+          kode: tx.kode,
+          href: "/owner/transaksi/sewa",
+          jenis: "sewa",
+          keterangan: tx.pelanggan?.nama || "Pelanggan Sewa",
+          subKeterangan: tx.barangDiPelanggan || tx.periodeDisplay,
+          tagihan: tagihanPokok,
+          diterima: diterimaPokokPeriode,
+          keluar: 0,
+        });
+      } else if (diterimaPokokPeriode > 0) {
+        const payTanggalIso =
+          sewaPaysInPeriode[sewaPaysInPeriode.length - 1]?.tanggalIso || txTanggalIso;
+        diterimaSewaJual += diterimaPokokPeriode;
+
+        barisDetail.push({
+          id: `det-sewa-pay-${tx.id}`,
+          tanggalIso: payTanggalIso,
+          tanggalDisplay: formatTanggalSingkat(payTanggalIso),
+          kode: tx.kode,
+          href: "/owner/transaksi/sewa",
+          jenis: "sewa",
+          keterangan: tx.pelanggan?.nama || "Pelanggan Sewa",
+          subKeterangan: "Pembayaran sewa (DP / Pelunasan)",
+          tagihan: 0,
+          diterima: diterimaPokokPeriode,
+          keluar: 0,
+        });
       }
+    } else if (txInPeriode) {
+      const diterimaPokok = isLunas
+        ? tagihanPokok
+        : Math.min(tagihanPokok, totalDibayarAll);
+      const belumPokok = isLunas ? 0 : Math.max(0, tagihanPokok - diterimaPokok);
 
-      const tglTambahan = (tx.tglSelesai || tanggalIso).slice(0, 10);
+      tagihanSewa += tagihanPokok;
+      diterimaSewaJual += diterimaPokok;
+      belumDiterima += belumPokok;
+      if (belumPokok > 0) unpaidTxKeys.add(`sewa-${tx.id}`);
+
       barisDetail.push({
-        id: `det-tmb-${tx.id}`,
-        tanggalIso: tglTambahan,
-        tanggalDisplay: formatTanggalSingkat(tglTambahan),
+        id: `det-sewa-${tx.id}`,
+        tanggalIso: txTanggalIso,
+        tanggalDisplay: formatTanggalSingkat(txTanggalIso),
         kode: tx.kode,
-        href: "/owner/pengembalian",
-        jenis: "tambahan",
-        keterangan: ketRaw.replace(/^\(|\)$/g, ""),
-        subKeterangan: tx.pelanggan?.nama,
-        tagihan: tambahan,
-        diterima: tambahan,
+        href: "/owner/transaksi/sewa",
+        jenis: "sewa",
+        keterangan: tx.pelanggan?.nama || "Pelanggan Sewa",
+        subKeterangan: tx.barangDiPelanggan || tx.periodeDisplay,
+        tagihan: tagihanPokok,
+        diterima: diterimaPokok,
         keluar: 0,
       });
     }
+
+    // 1B. Biaya Tambahan (Denda/Kerusakan/Kehilangan) berdasarkan tanggal aktual & status pembayaran
+    if (tx.biayaTambahanList && tx.biayaTambahanList.length > 0) {
+      const biayaPays = (tx.pembayaranList || []).filter((p) => p.jenis === "biaya_tambahan");
+      let remainingPaidPool = biayaPays.reduce((s, p) => s + (Number(p.nominal) || 0), 0);
+      if (remainingPaidPool === 0 && isLunas) {
+        remainingPaidPool = Math.max(0, totalDibayarAll - tagihanPokok);
+      }
+      const biayaPayDate = biayaPays[biayaPays.length - 1]?.tanggalIso;
+
+      for (const bt of tx.biayaTambahanList) {
+        const nominalBt = Number(bt.nominal) || 0;
+        const diterimaBt = Math.min(nominalBt, remainingPaidPool);
+        remainingPaidPool = Math.max(0, remainingPaidPool - diterimaBt);
+        const belumBt = Math.max(0, nominalBt - diterimaBt);
+        const eventDateIso = diterimaBt > 0 && biayaPayDate ? biayaPayDate : bt.tanggalIso;
+
+        if (!matchesPeriode(eventDateIso, periode)) continue;
+
+        if (diterimaBt > 0) {
+          if (bt.jenis === "kehilangan") {
+            biayaKehilangan += diterimaBt;
+          } else if (bt.jenis === "kerusakan") {
+            biayaKerusakan += diterimaBt;
+          } else {
+            dendaKeterlambatan += diterimaBt;
+          }
+        }
+        if (belumBt > 0) {
+          belumDiterima += belumBt;
+          unpaidTxKeys.add(`sewa-${tx.id}`);
+        }
+
+        const custNama = tx.pelanggan?.nama || "Pelanggan Sewa";
+        barisDetail.push({
+          id: `det-tmb-${tx.id}-${bt.id}`,
+          tanggalIso: eventDateIso,
+          tanggalDisplay: formatTanggalSingkat(eventDateIso),
+          kode: tx.kode,
+          href: "/owner/pengembalian",
+          jenis: "tambahan",
+          keterangan: (bt.alasan || "Biaya tambahan").replace(/^\(|\)$/g, ""),
+          subKeterangan:
+            belumBt > 0
+              ? `${custNama} · ${diterimaBt > 0 ? "Sebagian dibayar" : "Belum dibayar"}`
+              : custNama,
+          tagihan: nominalBt,
+          diterima: diterimaBt,
+          keluar: 0,
+        });
+      }
+    } else if (tambahan > 0) {
+      const tglTambahan = (tx.tglSelesai || txTanggalIso).slice(0, 10);
+      if (matchesPeriode(tglTambahan, periode)) {
+        const diterimaBt = isLunas
+          ? tambahan
+          : Math.max(0, Math.min(tambahan, totalDibayarAll - tagihanPokok));
+        const belumBt = Math.max(0, tambahan - diterimaBt);
+
+        if (diterimaBt > 0) {
+          const ketRaw = tx.biayaTambahanKet || "Denda keterlambatan";
+          const ketLower = ketRaw.toLowerCase();
+          if (ketLower.includes("hilang")) {
+            biayaKehilangan += diterimaBt;
+          } else if (ketLower.includes("rusak")) {
+            biayaKerusakan += diterimaBt;
+          } else {
+            dendaKeterlambatan += diterimaBt;
+          }
+        }
+        if (belumBt > 0) {
+          belumDiterima += belumBt;
+          unpaidTxKeys.add(`sewa-${tx.id}`);
+        }
+
+        const ketClean = (tx.biayaTambahanKet || "Denda keterlambatan").replace(/^\(|\)$/g, "");
+        const custNama = tx.pelanggan?.nama || "Pelanggan Sewa";
+        barisDetail.push({
+          id: `det-tmb-${tx.id}`,
+          tanggalIso: tglTambahan,
+          tanggalDisplay: formatTanggalSingkat(tglTambahan),
+          kode: tx.kode,
+          href: "/owner/pengembalian",
+          jenis: "tambahan",
+          keterangan: ketClean,
+          subKeterangan: belumBt > 0 ? `${custNama} · Belum dibayar` : custNama,
+          tagihan: tambahan,
+          diterima: diterimaBt,
+          keluar: 0,
+        });
+      }
+    }
   }
 
-  // 2. Booking (DP hangus pada booking dibatalkan & DP booking Selesai yg belum masuk sewa)
+  // 2. Booking (DP hangus pada booking dibatalkan/hangus & DP booking Selesai/Draft dp_sebagian yg belum masuk sewa)
   for (const bk of sources.bookings) {
-    const tanggalIso = (bk.tanggalBooking || bk.tanggalPengambilan || "").slice(0, 10);
-    if (!matchesPeriode(tanggalIso, periode)) continue;
+    if (bk.status === "dibatalkan" || bk.status === "hangus") {
+      const cancelDateIso =
+        bk.waktuPembatalanIso ||
+        parseDateToIso(bk.waktuPembatalan) ||
+        (bk.tanggalBooking || bk.tanggalPengambilan || "").slice(0, 10);
+      const paidHangus =
+        Number(bk.dpDibayar) || (bk.dpStatus === "hangus" ? Number(bk.dpNominal) || 0 : 0);
 
-    if (bk.status === "dibatalkan") {
-      if (bk.dpStatus === "hangus" && bk.dpNominal > 0) {
-        dpHangus += bk.dpNominal;
+      if (bk.dpStatus === "hangus" && paidHangus > 0 && matchesPeriode(cancelDateIso, periode)) {
+        dpHangus += paidHangus;
         barisDetail.push({
           id: `det-bkh-${bk.id}`,
-          tanggalIso,
-          tanggalDisplay: formatTanggalSingkat(tanggalIso),
+          tanggalIso: cancelDateIso,
+          tanggalDisplay: formatTanggalSingkat(cancelDateIso),
           kode: bk.kode,
           href: "/owner/booking",
           jenis: "tambahan",
           keterangan: "DP hangus (booking batal)",
           subKeterangan: bk.pelanggan?.nama,
-          tagihan: bk.dpNominal,
-          diterima: bk.dpNominal,
+          tagihan: paidHangus,
+          diterima: paidHangus,
           keluar: 0,
         });
       }
       continue;
     }
 
-    if (bk.status === "selesai") {
+    if (bk.status === "selesai" || bk.status === "draft") {
       const alreadyLinked =
         linkedBookingKeys.has(bk.id.toLowerCase()) ||
         linkedBookingKeys.has(bk.kode.toLowerCase());
       if (alreadyLinked) continue;
 
-      if (bk.dpStatus === "lunas" && bk.dpNominal > 0) {
-        const tagihan = Number(bk.totalBiaya) || 0;
-        const diterima = Math.min(tagihan, Number(bk.dpNominal) || 0);
-        const belum = Math.max(0, tagihan - diterima);
+      const paidDpTotal =
+        bk.dpPembayaranList && bk.dpPembayaranList.length > 0
+          ? bk.dpPembayaranList.reduce((s, p) => s + (Number(p.nominal) || 0), 0)
+          : Number(
+              bk.dpDibayar ??
+                (bk.dpStatus === "lunas" || bk.dpStatus === "sebagian" ? bk.dpNominal : 0)
+            ) || 0;
 
-        tagihanSewa += tagihan;
-        diterimaSewaJual += diterima;
-        belumDiterima += belum;
-        if (belum > 0) jumlahBelumLunas += 1;
+      const bookingDateIso = (bk.tanggalBooking || bk.tanggalPengambilan || "").slice(0, 10);
+      const bookingInPeriode = matchesPeriode(bookingDateIso, periode);
+
+      let dpInPeriode = 0;
+      let dpDateIso = bookingDateIso;
+      if (bk.dpPembayaranList && bk.dpPembayaranList.length > 0) {
+        const matchingDp = bk.dpPembayaranList.filter((p) =>
+          matchesPeriode(p.tanggalIso, periode)
+        );
+        dpInPeriode = matchingDp.reduce((s, p) => s + (Number(p.nominal) || 0), 0);
+        if (matchingDp.length > 0) {
+          dpDateIso = matchingDp[matchingDp.length - 1].tanggalIso;
+        }
+      } else if (bookingInPeriode && paidDpTotal > 0) {
+        dpInPeriode = paidDpTotal;
+      }
+
+      if (paidDpTotal <= 0 && (bk.status !== "selesai" || !bookingInPeriode)) continue;
+
+      if (bk.status === "selesai") {
+        const tagihan = Number(bk.totalBiaya) || 0;
+        const diterimaTotal = Math.min(tagihan, paidDpTotal);
+        const belum = Math.max(0, tagihan - diterimaTotal);
+
+        if (!bookingInPeriode && dpInPeriode <= 0) continue;
+
+        if (bookingInPeriode) {
+          tagihanSewa += tagihan;
+          belumDiterima += belum;
+          if (belum > 0) unpaidTxKeys.add(`bk-${bk.id}`);
+        }
+        const diterimaRow = Math.min(tagihan, dpInPeriode);
+        diterimaSewaJual += diterimaRow;
 
         barisDetail.push({
           id: `det-bk-${bk.id}`,
-          tanggalIso,
-          tanggalDisplay: formatTanggalSingkat(tanggalIso),
+          tanggalIso: dpDateIso || bookingDateIso,
+          tanggalDisplay: formatTanggalSingkat(dpDateIso || bookingDateIso),
           kode: bk.kode,
           href: "/owner/booking",
           jenis: "sewa",
           keterangan: bk.pelanggan?.nama || "Booking Pelanggan",
-          subKeterangan: "DP booking diterima (menunggu pengambilan)",
-          tagihan,
-          diterima,
+          subKeterangan:
+            bk.dpStatus === "sebagian"
+              ? "DP sebagian diterima (menunggu pengambilan)"
+              : "DP booking diterima (menunggu pengambilan)",
+          tagihan: bookingInPeriode ? tagihan : 0,
+          diterima: diterimaRow,
+          keluar: 0,
+        });
+      } else if (dpInPeriode > 0) {
+        // Booking draft dengan status dp_sebagian yang sudah menerima uang DP
+        diterimaSewaJual += dpInPeriode;
+        barisDetail.push({
+          id: `det-bk-${bk.id}`,
+          tanggalIso: dpDateIso || bookingDateIso,
+          tanggalDisplay: formatTanggalSingkat(dpDateIso || bookingDateIso),
+          kode: bk.kode,
+          href: "/owner/booking",
+          jenis: "sewa",
+          keterangan: bk.pelanggan?.nama || "Booking Draft",
+          subKeterangan: "DP sebagian diterima (booking draft)",
+          tagihan: 0,
+          diterima: dpInPeriode,
           keluar: 0,
         });
       }
     }
   }
 
-  // 3. Transaksi Penjualan
+  // 3. Transaksi Penjualan (bedakan lunas vs belum_lunas/belum_dibayar)
   for (const tx of sources.jual) {
     if (tx.status === "dibatalkan") continue;
-    const tanggalIso = (tx.waktu || "").slice(0, 10);
-    if (!matchesPeriode(tanggalIso, periode)) continue;
+    const txTanggalIso = (tx.waktu || "").slice(0, 10);
+    const txInPeriode = matchesPeriode(txTanggalIso, periode);
 
     const total = Number(tx.total) || 0;
-    tagihanJual += total;
-    diterimaSewaJual += total;
+    const isJualLunas = tx.status === "selesai" || tx.statusPembayaran === "lunas";
+    const paidTotal = isJualLunas
+      ? total
+      : Math.min(
+          total,
+          Math.max(
+            0,
+            Number(
+              tx.totalDibayar ?? (tx.statusPembayaran === "belum_dibayar" ? 0 : tx.nominalBayar)
+            ) || 0
+          )
+        );
+    const belum = Math.max(0, total - paidTotal);
 
-    barisDetail.push({
-      id: `det-jual-${tx.id}`,
-      tanggalIso,
-      tanggalDisplay: formatTanggalSingkat(tanggalIso),
-      kode: tx.kode,
-      href: "/owner/transaksi/jual",
-      jenis: "jual",
-      keterangan: tx.pelanggan?.nama || "Pelanggan Walk-in",
-      subKeterangan: tx.barangRingkasan,
-      tagihan: total,
-      diterima: total,
-      keluar: 0,
-    });
+    let diterimaPeriode = 0;
+    let payDateIso = txTanggalIso;
+    if (tx.pembayaranList && tx.pembayaranList.length > 0) {
+      const matchingPay = tx.pembayaranList.filter((p) =>
+        matchesPeriode(p.tanggalIso, periode)
+      );
+      diterimaPeriode = Math.min(
+        total,
+        matchingPay.reduce((s, p) => s + (Number(p.nominal) || 0), 0)
+      );
+      if (matchingPay.length > 0) {
+        payDateIso = matchingPay[matchingPay.length - 1].tanggalIso;
+      }
+    } else if (txInPeriode) {
+      diterimaPeriode = paidTotal;
+    }
+
+    if (txInPeriode) {
+      tagihanJual += total;
+      belumDiterima += belum;
+      if (belum > 0) unpaidTxKeys.add(`jual-${tx.id}`);
+      diterimaSewaJual += diterimaPeriode;
+
+      barisDetail.push({
+        id: `det-jual-${tx.id}`,
+        tanggalIso: txTanggalIso,
+        tanggalDisplay: formatTanggalSingkat(txTanggalIso),
+        kode: tx.kode,
+        href: "/owner/transaksi/jual",
+        jenis: "jual",
+        keterangan: tx.pelanggan?.nama || "Pelanggan Walk-in",
+        subKeterangan:
+          belum > 0 ? `${tx.barangRingkasan} · Belum lunas` : tx.barangRingkasan,
+        tagihan: total,
+        diterima: diterimaPeriode,
+        keluar: 0,
+      });
+    } else if (diterimaPeriode > 0) {
+      diterimaSewaJual += diterimaPeriode;
+      barisDetail.push({
+        id: `det-jual-pay-${tx.id}`,
+        tanggalIso: payDateIso,
+        tanggalDisplay: formatTanggalSingkat(payDateIso),
+        kode: tx.kode,
+        href: "/owner/transaksi/jual",
+        jenis: "jual",
+        keterangan: tx.pelanggan?.nama || "Pelanggan Walk-in",
+        subKeterangan: "Pelunasan penjualan",
+        tagihan: 0,
+        diterima: diterimaPeriode,
+        keluar: 0,
+      });
+    }
   }
 
   // 4. Pengeluaran Operasional
@@ -533,7 +848,7 @@ export function buildLaporanKeuangan(
     tagihanJual,
     totalTagihan,
     belumDiterima,
-    jumlahBelumLunas,
+    jumlahBelumLunas: unpaidTxKeys.size,
     diterimaSewaJual,
     dendaKeterlambatan,
     biayaKerusakan,
