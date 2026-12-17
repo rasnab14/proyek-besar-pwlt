@@ -127,10 +127,14 @@ function DirectRentalFormInner() {
     window.addEventListener("summit_pelanggan_updated", syncCustomers);
     window.addEventListener("summit_barang_updated", syncCatalog);
     window.addEventListener("summit_paket_updated", syncCatalog);
+    window.addEventListener("summit_bookings_updated", syncCatalog);
+    window.addEventListener("summit_transaksi_updated", syncCatalog);
     return () => {
       window.removeEventListener("summit_pelanggan_updated", syncCustomers);
       window.removeEventListener("summit_barang_updated", syncCatalog);
       window.removeEventListener("summit_paket_updated", syncCatalog);
+      window.removeEventListener("summit_bookings_updated", syncCatalog);
+      window.removeEventListener("summit_transaksi_updated", syncCatalog);
     };
   }, [editId]);
 
@@ -289,8 +293,10 @@ function DirectRentalFormInner() {
 
   // Poin 3: Tanpa DP, default uang diterima otomatis sama dengan total sewa (Lunas 100%)
   useEffect(() => {
-    setNominalDiterima(totalBiaya);
-  }, [totalBiaya]);
+    if (!isEditMode) {
+      setNominalDiterima(totalBiaya);
+    }
+  }, [totalBiaya, isEditMode]);
 
   const kembalian = Math.max(0, nominalDiterima - totalBiaya);
   const sisaTagihan = Math.max(0, totalBiaya - nominalDiterima);
@@ -469,6 +475,7 @@ function DirectRentalFormInner() {
         items: mappedItems,
         jaminanFisik: jaminanFisik.trim(),
         metodePembayaran,
+        nominalDibayar: nominalDiterima,
       });
 
       setSuccessTx(created);
@@ -1007,16 +1014,42 @@ function DirectRentalFormInner() {
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between" }}>
                   <span style={{ color: "#64748B" }}>Status Pembayaran</span>
-                  <span className="tx-dot-badge lunas" style={{ fontWeight: 700 }}>
-                    <span className="tx-dot green"></span>
-                    Lunas ({(successTx.metodePelunasan || "TUNAI").toUpperCase()})
+                  <span
+                    className={`tx-dot-badge ${
+                      successTx.status === "lunas" || successTx.statusPembayaran === "lunas"
+                        ? "lunas"
+                        : "belum_lunas"
+                    }`}
+                    style={{ fontWeight: 700 }}
+                  >
+                    <span
+                      className={`tx-dot ${
+                        successTx.status === "lunas" || successTx.statusPembayaran === "lunas"
+                          ? "green"
+                          : "amber"
+                      }`}
+                    ></span>
+                    {successTx.status === "lunas" || successTx.statusPembayaran === "lunas"
+                      ? `Lunas${successTx.metodePelunasan ? ` (${successTx.metodePelunasan.toUpperCase()})` : ""}`
+                      : `Belum Lunas (Sisa ${formatRupiah(successTx.sisaTagihan)})`}
                   </span>
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between" }}>
                   <span style={{ color: "#64748B" }}>Status Pengambilan</span>
-                  <span className="tx-dot-badge diambil" style={{ fontWeight: 700 }}>
-                    <span className="tx-dot green"></span>
-                    Sudah diambil
+                  <span
+                    className={`tx-dot-badge ${
+                      successTx.statusPengambilan === "sudah_diambil" ? "diambil" : "menunggu"
+                    }`}
+                    style={{ fontWeight: 700 }}
+                  >
+                    <span
+                      className={`tx-dot ${
+                        successTx.statusPengambilan === "sudah_diambil" ? "green" : "amber"
+                      }`}
+                    ></span>
+                    {successTx.statusPengambilan === "sudah_diambil"
+                      ? "Sudah diambil"
+                      : "Belum diambil"}
                   </span>
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between" }}>
@@ -1064,11 +1097,23 @@ function DirectRentalFormInner() {
                   <button
                     type="button"
                     onClick={handleResetForm}
-                    className="tx-btn-primary"
+                    className="tx-btn-secondary"
                     style={{ justifyContent: "center", padding: "10px" }}
                   >
                     + Transaksi Baru
                   </button>
+                  {successTx.statusPengambilan === "sudah_diambil" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        router.push(`/admin/pengembalian?trx=${encodeURIComponent(successTx.kode)}`)
+                      }
+                      className="tx-btn-primary"
+                      style={{ gridColumn: "1 / -1", justifyContent: "center", padding: "10px" }}
+                    >
+                      Lanjut ke Menu Pengembalian →
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

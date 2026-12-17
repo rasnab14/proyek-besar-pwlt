@@ -1,6 +1,6 @@
 // src/features/laporan/penyewaanEngine.ts
 import { hitungMasaSewa } from "@/features/pengembalian/pengembalianStore";
-import { formatTanggalSingkat, KeuanganSources } from "./keuanganEngine";
+import { formatTanggalSingkat, KeuanganSources, parseDateToIso } from "./keuanganEngine";
 import {
   BarisBookingDibatalkan,
   BarisLaporanPenyewaan,
@@ -45,6 +45,8 @@ export function buildLaporanPenyewaan(
   const barisTransaksi: BarisLaporanPenyewaan[] = [];
 
   for (const tx of sources.sewa) {
+    if (tx.statusOperasional === "batal") continue;
+
     const tanggalMulaiIso = (tx.tglMulai || tx.waktuDibuat || "").slice(0, 10);
     if (!matchesPeriode(tanggalMulaiIso, periode)) continue;
 
@@ -53,7 +55,11 @@ export function buildLaporanPenyewaan(
       : 0;
     const tambahan = Number(tx.biayaTambahan) || 0;
     const nilaiSewa =
-      sumItems > 0 ? sumItems : Math.max(0, (Number(tx.totalTagihan) || 0) - tambahan);
+      typeof tx.totalSewa === "number"
+        ? tx.totalSewa
+        : Number(tx.totalTagihan) > 0
+          ? Math.max(0, (Number(tx.totalTagihan) || 0) - tambahan)
+          : Math.max(0, sumItems - (Number(tx.diskon) || 0));
 
     const isLunas = tx.status === "lunas" || tx.statusPembayaran === "lunas";
     const sisaTagihan = isLunas
@@ -68,10 +74,10 @@ export function buildLaporanPenyewaan(
       statusBayar = "belum_dibayar";
     }
 
-    let hariTerlambat = 0;
+    let hariTerlambat = Number(tx.terlambatHari) || 0;
     if (tx.statusPengambilan === "sudah_diambil" && tx.statusPengembalian !== "seluruhnya") {
       const masa = hitungMasaSewa(tx.tglSelesai, tx.statusPengembalian);
-      hariTerlambat = Math.max(Number(tx.terlambatHari) || 0, masa.hariTerlambat);
+      hariTerlambat = Math.max(hariTerlambat, masa.hariTerlambat);
     }
 
     const itemsNama = (tx.items || []).map((it) => it.nama);
@@ -195,7 +201,10 @@ export function buildLaporanPenyewaan(
 
   for (const bk of sources.bookings) {
     if (bk.status !== "dibatalkan") continue;
-    const tglIso = (bk.tanggalBooking || bk.tanggalPengambilan || "").slice(0, 10);
+    const tglIso =
+      bk.waktuPembatalanIso ||
+      parseDateToIso(bk.waktuPembatalan) ||
+      (bk.tanggalBooking || bk.tanggalPengambilan || "").slice(0, 10);
     if (!matchesPeriode(tglIso, periode)) continue;
 
     if (q) {
@@ -207,7 +216,7 @@ export function buildLaporanPenyewaan(
       if (!matchKode && !matchPel && !matchItem) continue;
     }
 
-    const dpHangus = bk.dpStatus === "hangus" ? Number(bk.dpNominal) || 0 : 0;
+    const dpHangus = bk.dpStatus === "hangus" ? Number(bk.dpDibayar ?? bk.dpNominal) || 0 : 0;
     totalDpHangusBatal += dpHangus;
 
     bookingDibatalkan.push({

@@ -233,6 +233,7 @@ export interface BarisDetailStokBarang {
   satuan: "unit" | "pcs";
   statusRingkas: string;
   kondisiUtama: KondisiStokLaporan;
+  kondisiCounts?: RingkasanKondisiStok;
 }
 
 export interface RingkasanLaporanStok {

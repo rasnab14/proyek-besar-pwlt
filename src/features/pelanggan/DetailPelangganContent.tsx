@@ -15,9 +15,10 @@ import {
 interface DetailPelangganContentProps {
   id: string;
   role: "admin" | "owner";
+  backHref?: string;
 }
 
-export function DetailPelangganContent({ id, role }: DetailPelangganContentProps) {
+export function DetailPelangganContent({ id, role, backHref }: DetailPelangganContentProps) {
   const pelangganList = useSyncExternalStore(
     subscribePelanggan,
     getPelangganSnapshot,
@@ -26,7 +27,7 @@ export function DetailPelangganContent({ id, role }: DetailPelangganContentProps
   const [filterType, setFilterType] = useState<"semua" | "sewa" | "jual">("semua");
   const [selectedTrx, setSelectedTrx] = useState<RiwayatTransaksiPelanggan | null>(null);
 
-  const basePath = role === "owner" ? "/owner/pelanggan" : "/admin/pelanggan";
+  const basePath = backHref || (role === "owner" ? "/owner/pelanggan" : "/admin/pelanggan");
 
   const decodedId = decodeURIComponent(id);
 
@@ -62,7 +63,7 @@ export function DetailPelangganContent({ id, role }: DetailPelangganContentProps
               Pelanggan dengan identifikasi <strong>{decodedId}</strong> tidak terdaftar di sistem.
             </p>
             <Link href={basePath} className="tx-btn-primary" style={{ textDecoration: "none" }}>
-              ← Kembali ke Data Pelanggan
+              ← {backHref ? "Kembali" : "Kembali ke Data Pelanggan"}
             </Link>
           </div>
         </div>
@@ -106,7 +107,7 @@ export function DetailPelangganContent({ id, role }: DetailPelangganContentProps
                 gap: "6px",
               }}
             >
-              ← Kembali ke Data Pelanggan
+              ← {backHref ? "Kembali" : "Kembali ke Data Pelanggan"}
             </Link>
           </div>
         </div>

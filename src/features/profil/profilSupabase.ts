@@ -1,5 +1,5 @@
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/browser";
-import { uploadImageDataUrlIfNeeded } from "@/features/barang/barangSupabase";
+import { uploadImageDataUrlWithStatus } from "@/features/barang/barangSupabase";
 import type { AvatarColor, ProfilAkunRecord, ProfilRole } from "./types";
 
 interface DbPenggunaProfilRow {
@@ -8,6 +8,7 @@ interface DbPenggunaProfilRow {
   nama_lengkap: string;
   username: string;
   email: string | null;
+  telepon: string | null;
   peran: "owner" | "admin";
   terakhir_login: string | null;
   dibuat_pada: string;
@@ -44,7 +45,7 @@ export async function fetchCurrentProfilFromSupabase(): Promise<{
   let row: DbPenggunaProfilRow | null = null;
   const { data: byUuid } = await client
     .from("pengguna")
-    .select("id, auth_user_id, nama_lengkap, username, email, peran, terakhir_login, dibuat_pada, diubah_pada")
+    .select("id, auth_user_id, nama_lengkap, username, email, telepon, peran, terakhir_login, dibuat_pada, diubah_pada")
     .eq("auth_user_id", user.id)
     .maybeSingle<DbPenggunaProfilRow>();
   if (byUuid) {
@@ -52,7 +53,7 @@ export async function fetchCurrentProfilFromSupabase(): Promise<{
   } else if (user.email) {
     const { data: byEmail } = await client
       .from("pengguna")
-      .select("id, auth_user_id, nama_lengkap, username, email, peran, terakhir_login, dibuat_pada, diubah_pada")
+      .select("id, auth_user_id, nama_lengkap, username, email, telepon, peran, terakhir_login, dibuat_pada, diubah_pada")
       .eq("email", user.email)
       .maybeSingle<DbPenggunaProfilRow>();
     if (byEmail) row = byEmail;
@@ -71,7 +72,7 @@ export async function fetchCurrentProfilFromSupabase(): Promise<{
       namaLengkap: row.nama_lengkap,
       username: row.username,
       email: row.email || user.email || "",
-      telepon: String(meta.telepon || ""),
+      telepon: row.telepon || String(meta.telepon || ""),
       bio: String(
         meta.bio ||
           (role === "owner"
@@ -79,7 +80,12 @@ export async function fetchCurrentProfilFromSupabase(): Promise<{
             : "Petugas operasional kasir & pemeriksaan unit sewa (08.00 – 21.00 WIB).")
       ),
       cabang: String(meta.cabang || "19 Summit Adventure — Pusat"),
-      fotoDataUrl: typeof meta.avatar_url === "string" && meta.avatar_url ? meta.avatar_url : undefined,
+      fotoDataUrl:
+        typeof meta.avatar_url === "string" &&
+        meta.avatar_url &&
+        !meta.avatar_url.startsWith("data:")
+          ? meta.avatar_url
+          : undefined,
       avatarColor,
       terakhirDiubah: formatWaktuProfil(row.diubah_pada, "Belum ada perubahan"),
       terakhirUbahPassword: String(meta.terakhir_ubah_password || "Tersinkronisasi"),
@@ -100,15 +106,43 @@ export async function syncSaveProfilToSupabase(
   } = await client.auth.getUser();
   if (!user) return;
 
+  let targetPenggunaId: number | null = null;
+  const { data: byUuid } = await client
+    .from("pengguna")
+    .select("id")
+    .eq("auth_user_id", user.id)
+    .maybeSingle<{ id: number }>();
+  if (byUuid) {
+    targetPenggunaId = Number(byUuid.id);
+  } else if (user.email) {
+    const { data: byEmail } = await client
+      .from("pengguna")
+      .select("id")
+      .eq("email", user.email)
+      .maybeSingle<{ id: number }>();
+    if (byEmail) targetPenggunaId = Number(byEmail.id);
+  }
+
+  if (!targetPenggunaId) {
+    throw new Error("Data akun pengguna tidak ditemukan di database.");
+  }
+
   let uploadedAvatarUrl = patch.fotoDataUrl;
   if (patch.fotoDataUrl && patch.fotoDataUrl.startsWith("data:image/")) {
-    uploadedAvatarUrl =
-      (await uploadImageDataUrlIfNeeded(
-        client,
-        "avatar" as "barang",
-        `user-${user.id}`,
-        patch.fotoDataUrl
-      )) || patch.fotoDataUrl;
+    const uploadRes = await uploadImageDataUrlWithStatus(
+      client,
+      "avatar",
+      `user-${user.id}`,
+      patch.fotoDataUrl
+    );
+    if (!uploadRes.ok || !uploadRes.url) {
+      throw new Error(
+        !uploadRes.ok
+          ? uploadRes.error
+          : "Gagal mengunggah foto profil ke penyimpanan. Pastikan ukuran file maksimal 2 MB."
+      );
+    }
+    uploadedAvatarUrl = uploadRes.url;
   }
 
   const nowIso = new Date().toISOString();
@@ -118,14 +152,28 @@ export async function syncSaveProfilToSupabase(
   if (patch.namaLengkap !== undefined) updateDb.nama_lengkap = patch.namaLengkap.trim();
   if (patch.username !== undefined) updateDb.username = patch.username.trim().toLowerCase();
   if (patch.email !== undefined) updateDb.email = patch.email.trim() || null;
+  if (patch.telepon !== undefined) updateDb.telepon = patch.telepon.trim() || null;
 
-  const query = client.from("pengguna").update(updateDb);
-  const { error: dbErr } = await query.eq("auth_user_id", user.id);
+  const { data: updatedRow, error: dbErr } = await client
+    .from("pengguna")
+    .update(updateDb)
+    .eq("id", targetPenggunaId)
+    .select("id")
+    .maybeSingle<{ id: number }>();
+
   if (dbErr) {
     throw new Error(`Gagal memperbarui data pengguna: ${dbErr.message}`);
   }
+  if (!updatedRow) {
+    throw new Error("Data profil pengguna gagal diperbarui (akses atau baris tidak ditemukan).");
+  }
+
+  const nextEmailClean = patch.email?.trim().toLowerCase();
+  const shouldUpdateAuthEmail =
+    Boolean(nextEmailClean) && nextEmailClean !== (user.email || "").toLowerCase();
 
   const { error: metaErr } = await client.auth.updateUser({
+    ...(shouldUpdateAuthEmail ? { email: nextEmailClean } : {}),
     data: {
       nama_lengkap: patch.namaLengkap?.trim(),
       username: patch.username?.trim().toLowerCase(),
@@ -133,10 +181,13 @@ export async function syncSaveProfilToSupabase(
       bio: patch.bio?.trim() || "",
       cabang: patch.cabang?.trim() || "19 Summit Adventure — Pusat",
       avatar_color: patch.avatarColor || "night",
-      avatar_url: uploadedAvatarUrl || "",
+      avatar_url:
+        uploadedAvatarUrl && !uploadedAvatarUrl.startsWith("data:")
+          ? uploadedAvatarUrl
+          : "",
     },
   });
   if (metaErr) {
-    console.warn("[profilSupabase] Gagal memperbarui metadata auth:", metaErr.message);
+    throw new Error(`Profil tersimpan ke DB, namun gagal menyinkronkan ke Auth: ${metaErr.message}`);
   }
 }

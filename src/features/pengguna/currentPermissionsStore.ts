@@ -1,7 +1,7 @@
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/browser";
 import { NAV, type NavItem, type NavSubItem, type Role } from "@/lib/nav-config";
 import { DEFAULT_MATRIKS_ADMIN, MATRIKS_AKSES_ROWS } from "./mockData";
-import { ensureMatriksAksesHydrated, getStoredMatriksAkses } from "./hakAksesStore";
+import { getMatriksAksesSnapshot, getStoredMatriksAkses } from "./hakAksesStore";
 import type { IzinKhususKode, MatriksAksesAdminMap } from "./types";
 
 export interface CurrentStaffPermissions {
@@ -31,6 +31,8 @@ const EVENT_PERMISSIONS = "summit_current_permissions_updated";
 
 let cachedPermissions: CurrentStaffPermissions = DEFAULT_PERMISSIONS;
 let permissionsHydrationPromise: Promise<void> | null = null;
+let lastPermissionsHydratedAt = 0;
+let sourceListenersBound = false;
 
 function sanitizeMatriks(
   input: Partial<MatriksAksesAdminMap> | null | undefined
@@ -46,8 +48,36 @@ function sanitizeMatriks(
   return result;
 }
 
+function bindPermissionSourceListeners(): void {
+  if (typeof window === "undefined" || sourceListenersBound) return;
+  sourceListenersBound = true;
+
+  window.addEventListener("summit_matriks_updated", () => {
+    cachedPermissions = {
+      ...cachedPermissions,
+      matriks: sanitizeMatriks(getMatriksAksesSnapshot()),
+    };
+    window.dispatchEvent(new Event(EVENT_PERMISSIONS));
+  });
+
+  window.addEventListener("summit_pengguna_updated", () => {
+    void ensureCurrentPermissionsHydrated(true);
+  });
+
+  window.addEventListener("storage", (e: StorageEvent) => {
+    if (
+      e.key === null ||
+      e.key === "summit_matriks_hak_akses" ||
+      e.key === "summit_data_pengguna"
+    ) {
+      void ensureCurrentPermissionsHydrated(true);
+    }
+  });
+}
+
 export async function ensureCurrentPermissionsHydrated(force = false): Promise<void> {
   if (typeof window === "undefined") return;
+  bindPermissionSourceListeners();
 
   if (!isSupabaseConfigured()) {
     cachedPermissions = {
@@ -60,26 +90,27 @@ export async function ensureCurrentPermissionsHydrated(force = false): Promise<v
     return;
   }
 
-  if (cachedPermissions.hydrated && !force) return;
-  if (permissionsHydrationPromise && !force) return permissionsHydrationPromise;
+  if (permissionsHydrationPromise) return permissionsHydrationPromise;
+  if (cachedPermissions.hydrated && (!force || Date.now() - lastPermissionsHydratedAt < 2500)) {
+    return;
+  }
 
   permissionsHydrationPromise = (async () => {
     try {
-      await ensureMatriksAksesHydrated(force);
       const client = createClient();
       if (!client) return;
 
-      const [{ data: userData }, { data: pengRow }] = await Promise.all([
-        client.auth.getUser(),
-        client
-          .from("pengaturan")
-          .select("nilai")
-          .eq("kunci", "matriks_hak_akses")
-          .maybeSingle<{ nilai: Partial<MatriksAksesAdminMap> }>(),
-      ]);
-
-      const matriks = sanitizeMatriks(pengRow?.nilai || getStoredMatriksAkses());
+      const { data: userData } = await client.auth.getUser();
       const user = userData?.user;
+      if (!user) return;
+
+      const { data: pengRow } = await client
+        .from("pengaturan")
+        .select("nilai")
+        .eq("kunci", "matriks_hak_akses")
+        .maybeSingle<{ nilai: Partial<MatriksAksesAdminMap> }>();
+
+      const matriks = sanitizeMatriks(pengRow?.nilai || DEFAULT_MATRIKS_ADMIN);
       let role: Role = "admin";
       let izinKhusus: IzinKhususKode[] = [];
 
@@ -125,6 +156,7 @@ export async function ensureCurrentPermissionsHydrated(force = false): Promise<v
         izinKhusus,
         hydrated: true,
       };
+      lastPermissionsHydratedAt = Date.now();
       window.dispatchEvent(new Event(EVENT_PERMISSIONS));
     } catch (err) {
       console.error("[currentPermissionsStore] Gagal memuat hak akses:", err);
@@ -138,21 +170,13 @@ export async function ensureCurrentPermissionsHydrated(force = false): Promise<v
 
 export function subscribeCurrentPermissions(callback: () => void): () => void {
   if (typeof window === "undefined") return () => {};
+  bindPermissionSourceListeners();
   if (!cachedPermissions.hydrated) {
     void ensureCurrentPermissionsHydrated();
   }
-  const onSourceUpdated = () => {
-    void ensureCurrentPermissionsHydrated(true);
-  };
   window.addEventListener(EVENT_PERMISSIONS, callback);
-  window.addEventListener("summit_matriks_updated", onSourceUpdated);
-  window.addEventListener("summit_pengguna_updated", onSourceUpdated);
-  window.addEventListener("storage", onSourceUpdated);
   return () => {
     window.removeEventListener(EVENT_PERMISSIONS, callback);
-    window.removeEventListener("summit_matriks_updated", onSourceUpdated);
-    window.removeEventListener("summit_pengguna_updated", onSourceUpdated);
-    window.removeEventListener("storage", onSourceUpdated);
   };
 }
 

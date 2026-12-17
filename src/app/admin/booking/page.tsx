@@ -11,6 +11,7 @@ import {
   ensureBookingHydrated,
   getStoredBookings,
   saveOrUpdateBooking,
+  saveOrUpdateBookingAsync,
   cancelBookingAsync,
   deleteBookingAsync,
   BookingPageHeader,
@@ -23,6 +24,7 @@ import {
   BookingCancellationDialog,
 } from "@/features/booking";
 import {
+  createTransaksiFromBookingAsync,
   ensureSewaHydrated,
   getStoredTransaksiSewa,
   deleteTransaksiSewaAsync,
@@ -152,12 +154,28 @@ export default function AdminBookingPage() {
     router.push(`/admin/booking/baru?id=${booking.id}`);
   };
 
-  const handleConfirmDraft = (booking: BookingRecord) => {
+  const handleConfirmDraft = async (booking: BookingRecord) => {
+    const dpMasuk =
+      booking.dpDibayar !== undefined
+        ? booking.dpDibayar
+        : booking.dpStatus === "lunas"
+          ? booking.dpNominal
+          : 0;
+    const targetDp = booking.dpDisepakati ?? booking.dpNominal ?? 0;
+    const nextDpStatus =
+      booking.dpStatus === "tidak_perlu" && dpMasuk === 0
+        ? "tidak_perlu"
+        : targetDp > 0 && dpMasuk >= targetDp
+          ? "lunas"
+          : dpMasuk > 0
+            ? "sebagian"
+            : "belum";
+
     const updated: BookingRecord = {
       ...booking,
       status: "selesai",
-      dpStatus: "lunas",
-      dpMetode: booking.dpMetode || "qris",
+      dpStatus: nextDpStatus,
+      dpMetode: booking.dpMetode || "tunai",
       riwayat: [
         {
           waktu: "Hari Ini, Baru Saja",
@@ -169,10 +187,29 @@ export default function AdminBookingPage() {
       ],
     };
 
-    saveOrUpdateBooking(updated);
-    setBookings((prev) => prev.map((b) => (b.id === booking.id ? updated : b)));
-    setIsDetailOpen(false);
-    showToast(`Booking ${booking.kode} berhasil disepakati dan berstatus Selesai!`, "success");
+    try {
+      const saved = await saveOrUpdateBookingAsync(updated, dpMasuk);
+      const existingLinkedTx = getStoredTransaksiSewa().find(
+        (t) =>
+          (t.bookingId && t.bookingId.toLowerCase() === saved.id.toLowerCase()) ||
+          (t.bookingKode && t.bookingKode.toLowerCase() === saved.kode.toLowerCase())
+      );
+      if (!existingLinkedTx) {
+        await createTransaksiFromBookingAsync(
+          saved,
+          "",
+          saved.dpMetode || "tunai",
+          saved.dibuatOleh || "Admin Toko",
+          false
+        );
+      }
+      setBookings(getStoredBookings());
+      setSelectedBooking(saved);
+      setIsDetailOpen(false);
+      showToast(`Booking ${saved.kode} berhasil disepakati dan otomatis masuk ke Transaksi Penyewaan!`, "success");
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Gagal menyepakati draft booking.", "danger");
+    }
   };
 
   const handleStartCancel = (booking: BookingRecord) => {

@@ -254,9 +254,11 @@ export function BookingDetailModal({
                 <span style={{ color: "var(--n600)" }}>
                   Uang Muka (DP {booking.dpPersen}%):
                 </span>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", justifyContent: "flex-end" }}>
                   <span style={{ fontWeight: 600, color: "var(--acc-t)" }}>
-                    {formatRupiah(booking.dpNominal)}
+                    {booking.dpStatus === "sebagian" && booking.dpDibayar !== undefined
+                      ? `${formatRupiah(booking.dpDibayar)} / ${formatRupiah(booking.dpDisepakati ?? booking.dpNominal)}`
+                      : formatRupiah(booking.dpNominal)}
                   </span>
                   {booking.dpMetode && (
                     <span

@@ -30,7 +30,7 @@ export interface VariasiBarang {
   batasStokMin?: number; // untuk barang jual
   satuan?: string; // e.g. "pcs", "unit", "kaleng"
   sku?: string; // e.g. "GAS-01"
-  [key: string]: any;
+  [key: string]: unknown;
 }
 
 export interface BarangRecord {
@@ -40,6 +40,7 @@ export interface BarangRecord {
   kategori: string; // e.g. "Pakaian", "Tenda", "Tas", "Alat masak", "Tidur", "Penerangan"
   jenis: JenisBarang; // "sewa" | "jual"
   informasiSpesifikasi?: string; // e.g. "Waterproof, bahan ripstop"
+  customSpecs?: string[]; // Spesifikasi tambahan (bawaan = false, maks 3)
   deskripsi: string;
   foto?: string;
   sku?: string;

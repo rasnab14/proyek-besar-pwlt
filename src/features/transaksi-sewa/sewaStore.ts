@@ -14,6 +14,7 @@ import {
   ensureBookingHydrated,
   getStoredBookings,
   saveOrUpdateBooking,
+  saveOrUpdateBookingAsync,
 } from "@/features/booking/bookingStore";
 import {
   fetchAllTransaksiSewaFromSupabase,
@@ -259,8 +260,14 @@ export async function updateExistingTransaksiSewaAsync(
       originBooking.tanggalPengembalian = tx.tglSelesai;
       originBooking.tanggalSelesaiSewa = tx.tglSelesai;
       originBooking.totalBiaya = tx.totalTagihan;
-      originBooking.sisaPelunasan = Math.max(0, tx.totalTagihan - originBooking.dpNominal);
-      saveOrUpdateBooking(originBooking);
+      const paidDp =
+        originBooking.dpDibayar !== undefined
+          ? originBooking.dpDibayar
+          : originBooking.dpStatus === "lunas"
+            ? originBooking.dpNominal
+            : 0;
+      originBooking.sisaPelunasan = Math.max(0, tx.totalTagihan - paidDp);
+      await saveOrUpdateBookingAsync(originBooking);
     }
   }
   await ensureSewaHydrated(true);
@@ -353,7 +360,20 @@ export function generateNextTransaksiKode(): string {
   return `TS-${String(maxNum + 1).padStart(4, "0")}`;
 }
 
-export function createTransaksiFromBooking(
+function resolveActualBookingDpPaid(booking: BookingRecord): number {
+  if (typeof booking.dpDibayar === "number") {
+    return Math.max(0, booking.dpDibayar);
+  }
+  if (booking.dpStatus === "lunas") {
+    return Math.max(0, booking.dpNominal || 0);
+  }
+  if (typeof booking.sisaPelunasan === "number" && booking.totalBiaya > 0) {
+    return Math.max(0, booking.totalBiaya - booking.sisaPelunasan);
+  }
+  return 0;
+}
+
+function buildTransaksiFromBookingRecord(
   booking: BookingRecord,
   jaminanFisik: string = "",
   metodePelunasan: MetodePembayaran = "tunai",
@@ -368,10 +388,11 @@ export function createTransaksiFromBooking(
     .map((it) => `${it.nama} ×${it.jumlah}`)
     .join(", ");
 
-  const sisa = sudahDiambil ? 0 : Math.max(0, booking.totalBiaya - booking.dpNominal);
+  const actualDp = resolveActualBookingDpPaid(booking);
+  const sisa = sudahDiambil ? 0 : Math.max(0, booking.totalBiaya - actualDp);
   const statusSewa = sisa === 0 ? "lunas" : "belum_lunas";
 
-  const newTx: TransaksiSewaRecord = {
+  return {
     id: nextKode.toLowerCase(),
     kode: nextKode,
     bookingId: booking.id,
@@ -399,7 +420,7 @@ export function createTransaksiFromBooking(
     })),
     barangDiPelanggan: barangSummary,
     totalTagihan: booking.totalBiaya,
-    dpNominal: booking.dpNominal,
+    dpNominal: actualDp,
     sisaTagihan: sisa,
     statusPengambilan: sudahDiambil ? "sudah_diambil" : "belum_diambil",
     status: statusSewa,
@@ -420,16 +441,34 @@ export function createTransaksiFromBooking(
           ? `Serah Terima & Pelunasan dari Booking ${booking.kode}`
           : `Konversi Transaksi dari Booking ${booking.kode} (Menunggu Serah Terima)`,
         catatan: sudahDiambil
-          ? `Sisa tagihan Rp ${(booking.totalBiaya - booking.dpNominal).toLocaleString("id-ID")} dilunasi via ${metodePelunasan.toUpperCase()}. Jaminan: ${jaminanFisik}`
-          : `Transaksi dibuat dari booking, sisa tagihan Rp ${sisa.toLocaleString("id-ID")} menunggu pelunasan saat serah terima.`,
+          ? `Sisa tagihan Rp ${Math.max(0, booking.totalBiaya - actualDp).toLocaleString("id-ID")} dilunasi via ${metodePelunasan.toUpperCase()}. Jaminan: ${jaminanFisik}`
+          : `Transaksi dibuat dari booking, DP tercatat Rp ${actualDp.toLocaleString("id-ID")}, sisa tagihan Rp ${sisa.toLocaleString("id-ID")} menunggu pelunasan saat serah terima.`,
       },
     ],
   };
+}
+
+export function createTransaksiFromBooking(
+  booking: BookingRecord,
+  jaminanFisik: string = "",
+  metodePelunasan: MetodePembayaran = "tunai",
+  adminName: string = "Admin Toko",
+  sudahDiambil: boolean = true
+): TransaksiSewaRecord {
+  const newTx = buildTransaksiFromBookingRecord(
+    booking,
+    jaminanFisik,
+    metodePelunasan,
+    adminName,
+    sudahDiambil
+  );
+  const nowStr = newTx.waktuDibuat || new Date().toISOString().replace("T", " ").substring(0, 16);
+  const actualDp = newTx.dpNominal;
 
   saveOrUpdateTransaksiSewa(newTx);
 
   if (isSupabaseConfigured()) {
-    const pelunasan = sudahDiambil ? Math.max(0, booking.totalBiaya - booking.dpNominal) : 0;
+    const pelunasan = sudahDiambil ? Math.max(0, booking.totalBiaya - actualDp) : 0;
     void syncCreateTransaksiSewaToSupabase(newTx, pelunasan)
       .then(() => Promise.all([ensureSewaHydrated(true), ensureBookingHydrated(true), ensureBarangHydrated(true)]))
       .catch((err) => {
@@ -440,7 +479,7 @@ export function createTransaksiFromBooking(
       {
         waktu: nowStr,
         user: adminName,
-        aksi: `Dikonversi ke Transaksi Penyewaan ${nextKode}`,
+        aksi: `Dikonversi ke Transaksi Penyewaan ${newTx.kode}`,
         catatan: sudahDiambil
           ? "Barang fisik diserahkan dan sisa tagihan dilunasi"
           : "Transaksi penyewaan telah dibuat, menunggu serah terima barang fisik",
@@ -465,6 +504,27 @@ export async function createTransaksiFromBookingAsync(
   sudahDiambil: boolean = true
 ): Promise<TransaksiSewaRecord> {
   if (!isSupabaseConfigured()) {
+    const existingOffline = getStoredTransaksiSewa().find(
+      (t) =>
+        (t.bookingId && t.bookingId.toLowerCase() === booking.id.toLowerCase()) ||
+        (t.bookingKode && t.bookingKode.toLowerCase() === booking.kode.toLowerCase())
+    );
+    if (existingOffline) {
+      if (sudahDiambil && existingOffline.statusPengambilan === "belum_diambil") {
+        const updatedOffline: TransaksiSewaRecord = {
+          ...existingOffline,
+          statusPengambilan: "sudah_diambil",
+          status: "lunas",
+          statusPembayaran: "lunas",
+          sisaTagihan: 0,
+          jaminanFisik,
+          metodePelunasan,
+        };
+        saveOrUpdateTransaksiSewa(updatedOffline);
+        return updatedOffline;
+      }
+      return existingOffline;
+    }
     return createTransaksiFromBooking(
       booking,
       jaminanFisik,
@@ -474,18 +534,103 @@ export async function createTransaksiFromBookingAsync(
     );
   }
 
-  const draftTx = createTransaksiFromBooking(
+  const existing = getStoredTransaksiSewa().find(
+    (t) =>
+      (t.bookingId && t.bookingId.toLowerCase() === booking.id.toLowerCase()) ||
+      (t.bookingKode && t.bookingKode.toLowerCase() === booking.kode.toLowerCase())
+  );
+  if (existing) {
+    if (sudahDiambil && existing.statusPengambilan === "belum_diambil") {
+      return handoverTransaksiSewaAsync(
+        {
+          ...existing,
+          jaminanFisik,
+          metodePelunasan,
+        },
+        Math.max(0, existing.sisaTagihan)
+      );
+    }
+    return existing;
+  }
+
+  const draftTx = buildTransaksiFromBookingRecord(
     booking,
     jaminanFisik,
     metodePelunasan,
     adminName,
     sudahDiambil
   );
-  // createTransaksiFromBooking memicu background, kita ganti dengan sync langsung yg ter-await:
-  const pelunasan = sudahDiambil ? Math.max(0, booking.totalBiaya - booking.dpNominal) : 0;
+  const pelunasan = sudahDiambil
+    ? Math.max(0, booking.totalBiaya - draftTx.dpNominal)
+    : 0;
   const saved = await syncCreateTransaksiSewaToSupabase(draftTx, pelunasan);
-  await Promise.all([ensureSewaHydrated(true), ensureBookingHydrated(true), ensureBarangHydrated(true)]);
+  await Promise.all([
+    ensureSewaHydrated(true),
+    ensureBookingHydrated(true),
+    ensureBarangHydrated(true),
+  ]);
   return getTransaksiByIdOrKode(saved.id) || saved;
+}
+
+let pendingBookingSyncPromise: Promise<number> | null = null;
+const syncedBookingIdsInSession = new Set<string>();
+
+/**
+ * Menjamin seluruh booking berstatus "selesai" otomatis memiliki baris transaksi penyewaan
+ * berstatus "belum_diambil" agar langsung tampil di menu Transaksi Penyewaan & siap dilunasi.
+ */
+export async function syncPendingBookingsToSewaAsync(): Promise<number> {
+  if (typeof window === "undefined") return 0;
+  if (pendingBookingSyncPromise) return pendingBookingSyncPromise;
+
+  pendingBookingSyncPromise = (async () => {
+    try {
+      if (isSupabaseConfigured()) {
+        await Promise.all([ensureBookingHydrated(), ensureSewaHydrated()]);
+      }
+      const allBookings = getStoredBookings();
+      const existingTx = getStoredTransaksiSewa();
+
+      const linkedBookingKeys = new Set<string>();
+      existingTx.forEach((t) => {
+        if (t.bookingId) linkedBookingKeys.add(t.bookingId.toLowerCase());
+        if (t.bookingKode) linkedBookingKeys.add(t.bookingKode.toLowerCase());
+      });
+
+      const missing = allBookings.filter(
+        (b) =>
+          b.status === "selesai" &&
+          !linkedBookingKeys.has(b.id.toLowerCase()) &&
+          !linkedBookingKeys.has(b.kode.toLowerCase()) &&
+          !syncedBookingIdsInSession.has(b.id.toLowerCase())
+      );
+
+      if (missing.length === 0) return 0;
+
+      let count = 0;
+      for (const b of missing) {
+        syncedBookingIdsInSession.add(b.id.toLowerCase());
+        try {
+          await createTransaksiFromBookingAsync(
+            b,
+            "",
+            b.dpMetode || "tunai",
+            b.dibuatOleh || "Admin Toko",
+            false
+          );
+          count += 1;
+        } catch (err) {
+          syncedBookingIdsInSession.delete(b.id.toLowerCase());
+          console.warn(`[sewaStore] Gagal auto-sinkron booking ${b.kode} ke transaksi sewa:`, err);
+        }
+      }
+      return count;
+    } finally {
+      pendingBookingSyncPromise = null;
+    }
+  })();
+
+  return pendingBookingSyncPromise;
 }
 
 export function createTransaksiLangsung(data: {
@@ -574,6 +719,7 @@ export async function createTransaksiLangsungAsync(data: {
   metodePembayaran?: MetodePembayaran;
   adminName?: string;
   statusPengambilan?: "belum_diambil" | "sudah_diambil";
+  nominalDibayar?: number;
 }): Promise<TransaksiSewaRecord> {
   if (!isSupabaseConfigured()) {
     return createTransaksiLangsung(data);
@@ -586,6 +732,13 @@ export async function createTransaksiLangsungAsync(data: {
   const tglSelesai = endDate.toISOString().substring(0, 10);
   const total = data.items.reduce((acc, it) => acc + it.subtotal, 0);
   const isSudahDiambil = data.statusPengambilan !== "belum_diambil";
+  const bayarSekarang =
+    data.nominalDibayar !== undefined
+      ? Math.max(0, Math.min(total, Math.round(data.nominalDibayar)))
+      : isSudahDiambil
+        ? total
+        : 0;
+  const isLunas = bayarSekarang >= total;
 
   const draftTx: TransaksiSewaRecord = {
     id: `temp-${Date.now()}`,
@@ -601,22 +754,22 @@ export async function createTransaksiLangsungAsync(data: {
     barangDiPelanggan: data.items.map((it) => `${it.nama} ×${it.jumlah}`).join(", "),
     totalTagihan: total,
     dpNominal: 0,
-    sisaTagihan: isSudahDiambil ? 0 : total,
+    sisaTagihan: Math.max(0, total - bayarSekarang),
     statusPengambilan: isSudahDiambil ? "sudah_diambil" : "belum_diambil",
-    status: isSudahDiambil ? "lunas" : "belum_lunas",
-    statusPembayaran: isSudahDiambil ? "lunas" : "belum_lunas",
+    status: isLunas ? "lunas" : "belum_lunas",
+    statusPembayaran: isLunas ? "lunas" : "belum_lunas",
     statusPengembalian: "belum_dikembalikan",
     tglKembaliDisplay: `${formatShortDate(tglSelesai)} (s.d. 21.00)`,
     tglDiambilDisplay: isSudahDiambil ? formatShortDate(data.tglMulai) : "-",
     jaminanFisik: data.jaminanFisik,
-    metodePelunasan: isSudahDiambil ? data.metodePembayaran : undefined,
+    metodePelunasan: bayarSekarang > 0 ? data.metodePembayaran : undefined,
     waktuPengambilanAktual: isSudahDiambil ? nowStr : undefined,
     dibuatOleh: data.adminName || "Admin Toko",
     waktuDibuat: nowStr,
     riwayat: [],
   };
 
-  const saved = await syncCreateTransaksiSewaToSupabase(draftTx, isSudahDiambil ? total : 0);
+  const saved = await syncCreateTransaksiSewaToSupabase(draftTx, bayarSekarang);
   await Promise.all([ensureSewaHydrated(true), ensureBarangHydrated(true)]);
   return getTransaksiByIdOrKode(saved.id) || saved;
 }

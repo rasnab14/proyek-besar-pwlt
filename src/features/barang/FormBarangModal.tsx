@@ -3,7 +3,7 @@
 
 import React, { useState, useEffect } from "react";
 import { BarangRecord, JenisBarang, VariasiBarang } from "./types";
-import { saveOrUpdateBarang } from "./barangStore";
+import { saveOrUpdateBarangAsync } from "./barangStore";
 
 interface FormBarangModalProps {
   isOpen: boolean;
@@ -40,20 +40,28 @@ export function FormBarangModal({
   // List Variasi
   const [variasiList, setVariasiList] = useState<VariasiBarang[]>([]);
   const [errorMsg, setErrorMsg] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     if (editingBarang) {
       setJenis(editingBarang.jenis);
-      setFoto(editingBarang.foto || (editingBarang.jenis === "sewa" ? "🧥" : null));
+      setFoto(
+        editingBarang.foto &&
+          (editingBarang.foto.startsWith("http") ||
+            editingBarang.foto.startsWith("data:") ||
+            editingBarang.foto.startsWith("/"))
+          ? editingBarang.foto
+          : null
+      );
       setNama(editingBarang.nama);
       setKode(editingBarang.kode);
       setKategori(editingBarang.kategori);
-      setInfoSpesifikasi(editingBarang.informasiSpesifikasi || "Waterproof, bahan ripstop");
+      setInfoSpesifikasi(editingBarang.informasiSpesifikasi || "");
       setDeskripsi(editingBarang.deskripsi);
       setVariasiList(editingBarang.variasi || []);
     } else {
       setJenis("sewa");
-      setFoto("🧥");
+      setFoto(null);
       setNama("Jaket Gunung");
       setKode("JKT");
       setKategori(kategoriOptions[0] || "Pakaian");
@@ -118,7 +126,7 @@ export function FormBarangModal({
         },
       ]);
     } else {
-      setFoto("🧥");
+      setFoto(null);
       setNama("Jaket Gunung");
       setKode("JKT");
       setKategori("Pakaian");
@@ -217,8 +225,9 @@ export function FormBarangModal({
   const maxPrice = prices.length ? Math.max(...prices) : 0;
   const nextUnitStart = String(totalUnit + 1).padStart(3, "0");
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     if (!kode.trim() || !nama.trim()) {
       setErrorMsg("Nama produk dan kode produk wajib diisi.");
       return;
@@ -236,24 +245,35 @@ export function FormBarangModal({
         ? `${variasiList.length} variasi · ukuran S–XXL, 2 merek`
         : `${variasiList.length} variasi · satu baris kuantitas`;
 
-    saveOrUpdateBarang({
-      id: editingBarang ? editingBarang.id : `brg-${Date.now()}`,
-      kode: kode.trim().toUpperCase(),
-      nama: nama.trim(),
-      kategori,
-      jenis,
-      informasiSpesifikasi: infoSpesifikasi,
-      deskripsi: deskripsi.trim() || "-",
-      foto: foto || undefined,
-      rentangHargaDisplay: priceDisplay,
-      totalStokDisplay: `${totalUnit} ${jenis === "sewa" ? "unit" : "pcs"}`,
-      ringkasanVariasi: ringkasan,
-      variasi: variasiList,
-      terkaitTransaksi: editingBarang ? editingBarang.terkaitTransaksi : false,
-    });
+    setErrorMsg("");
+    setIsSaving(true);
+    try {
+      const res = await saveOrUpdateBarangAsync({
+        id: editingBarang ? editingBarang.id : `brg-${Date.now()}`,
+        kode: kode.trim().toUpperCase(),
+        nama: nama.trim(),
+        kategori,
+        jenis,
+        informasiSpesifikasi: infoSpesifikasi,
+        deskripsi: deskripsi.trim() || "-",
+        foto: foto || undefined,
+        rentangHargaDisplay: priceDisplay,
+        totalStokDisplay: `${totalUnit} ${jenis === "sewa" ? "unit" : "pcs"}`,
+        ringkasanVariasi: ringkasan,
+        variasi: variasiList,
+        terkaitTransaksi: editingBarang ? editingBarang.terkaitTransaksi : false,
+      });
 
-    onSuccess();
-    onClose();
+      if (!res.ok) {
+        setErrorMsg(res.error || "Gagal menyimpan data barang ke database.");
+        return;
+      }
+
+      onSuccess();
+      onClose();
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -901,10 +921,11 @@ export function FormBarangModal({
             </button>
             <button
               type="submit"
+              disabled={isSaving}
               className="tx-btn-primary"
               style={{ padding: "8px 22px", fontSize: "13px" }}
             >
-              Simpan barang
+              {isSaving ? "Menyimpan..." : "Simpan barang"}
             </button>
           </div>
         </form>

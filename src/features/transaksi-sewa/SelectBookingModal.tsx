@@ -5,7 +5,12 @@ import React, { useState, useEffect } from "react";
 import { getStoredBookings } from "@/features/booking/bookingStore";
 import { BookingRecord } from "@/features/booking/types";
 import { MetodePembayaran, TransaksiSewaRecord } from "./types";
-import { createTransaksiFromBookingAsync, ensureSewaHydrated, getStoredTransaksiSewa } from "./sewaStore";
+import {
+  createTransaksiFromBookingAsync,
+  ensureSewaHydrated,
+  getStoredTransaksiSewa,
+  handoverTransaksiSewaAsync,
+} from "./sewaStore";
 import { ensureBookingHydrated } from "@/features/booking/bookingStore";
 
 interface SelectBookingModalProps {
@@ -27,9 +32,12 @@ export function SelectBookingModal({ isOpen, onClose, onSuccess }: SelectBooking
       const syncAvailable = () => {
         const allBookings = getStoredBookings();
         const existingTx = getStoredTransaksiSewa();
-        const convertedBookingIds = new Set(
+        const takenBookingIds = new Set(
           existingTx
-            .filter((t) => t.bookingId || t.bookingKode)
+            .filter(
+              (t) =>
+                (t.bookingId || t.bookingKode) && t.statusPengambilan === "sudah_diambil"
+            )
             .flatMap((t) => [t.bookingId, t.bookingKode].filter(Boolean) as string[])
             .map((id) => id.toLowerCase())
         );
@@ -37,8 +45,8 @@ export function SelectBookingModal({ isOpen, onClose, onSuccess }: SelectBooking
         const readyBookings = allBookings.filter(
           (b) =>
             b.status === "selesai" &&
-            !convertedBookingIds.has(b.id.toLowerCase()) &&
-            !convertedBookingIds.has(b.kode.toLowerCase())
+            !takenBookingIds.has(b.id.toLowerCase()) &&
+            !takenBookingIds.has(b.kode.toLowerCase())
         );
 
         setAvailableBookings(readyBookings);
@@ -62,6 +70,16 @@ export function SelectBookingModal({ isOpen, onClose, onSuccess }: SelectBooking
   if (!isOpen) return null;
 
   const selectedBooking = availableBookings.find((b) => b.id === selectedBookingId);
+  const selectedDpPaid = selectedBooking
+    ? typeof selectedBooking.dpDibayar === "number"
+      ? selectedBooking.dpDibayar
+      : selectedBooking.dpStatus === "lunas"
+        ? selectedBooking.dpNominal
+        : Math.max(0, selectedBooking.totalBiaya - selectedBooking.sisaPelunasan)
+    : 0;
+  const selectedSisaPelunasan = selectedBooking
+    ? Math.max(0, selectedBooking.totalBiaya - selectedDpPaid)
+    : 0;
   const formatRupiah = (val: number) => `Rp ${val.toLocaleString("id-ID")}`;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -76,13 +94,36 @@ export function SelectBookingModal({ isOpen, onClose, onSuccess }: SelectBooking
     }
 
     try {
-      const newTx = await createTransaksiFromBookingAsync(
-        selectedBooking,
-        jaminanFisik.trim(),
-        metodePelunasan,
-        "Admin Toko",
-        langsungSerahTerima
+      const existingPendingTx = getStoredTransaksiSewa().find(
+        (t) =>
+          t.statusPengambilan === "belum_diambil" &&
+          ((t.bookingId && t.bookingId.toLowerCase() === selectedBooking.id.toLowerCase()) ||
+            (t.bookingKode && t.bookingKode.toLowerCase() === selectedBooking.kode.toLowerCase()))
       );
+
+      let newTx: TransaksiSewaRecord;
+      if (existingPendingTx) {
+        if (langsungSerahTerima) {
+          newTx = await handoverTransaksiSewaAsync(
+            {
+              ...existingPendingTx,
+              jaminanFisik: jaminanFisik.trim(),
+              metodePelunasan,
+            },
+            selectedSisaPelunasan
+          );
+        } else {
+          newTx = existingPendingTx;
+        }
+      } else {
+        newTx = await createTransaksiFromBookingAsync(
+          selectedBooking,
+          jaminanFisik.trim(),
+          metodePelunasan,
+          "Admin Toko",
+          langsungSerahTerima
+        );
+      }
       onSuccess(newTx);
       onClose();
     } catch (err: unknown) {
@@ -99,6 +140,24 @@ export function SelectBookingModal({ isOpen, onClose, onSuccess }: SelectBooking
             ✕
           </button>
         </div>
+
+        {errorMsg && (
+          <div
+            role="alert"
+            style={{
+              margin: "12px 22px 0",
+              color: "#991B1B",
+              fontSize: "13px",
+              fontWeight: 600,
+              background: "#FEF2F2",
+              border: "1px solid #FECACA",
+              padding: "10px 14px",
+              borderRadius: "8px",
+            }}
+          >
+            ⚠ {errorMsg}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit}>
           <div className="tx-modal-body">
@@ -181,16 +240,25 @@ export function SelectBookingModal({ isOpen, onClose, onSuccess }: SelectBooking
                         borderTop: "1px solid #E2E8F0",
                         paddingTop: "10px",
                         fontSize: "13px",
+                        flexWrap: "wrap",
+                        gap: "8px",
                       }}
                     >
                       <div>
                         <span style={{ color: "#64748B" }}>DP yang Dibayar: </span>
-                        <strong style={{ color: "#0284C7" }}>{formatRupiah(selectedBooking.dpNominal)}</strong>
+                        <strong style={{ color: selectedDpPaid > 0 ? "#0284C7" : "#64748B" }}>
+                          {formatRupiah(selectedDpPaid)}
+                        </strong>
+                        {selectedDpPaid === 0 && selectedBooking.dpNominal > 0 && (
+                          <span style={{ marginLeft: "6px", fontSize: "11px", color: "#B45309", background: "#FEF3C7", padding: "1px 6px", borderRadius: "4px", fontWeight: 600 }}>
+                            Belum dibayar (disepakati {formatRupiah(selectedBooking.dpNominal)})
+                          </span>
+                        )}
                       </div>
                       <div>
                         <span style={{ color: "#64748B" }}>Sisa Tagihan Pelunasan: </span>
                         <strong style={{ color: "#D97706", fontSize: "15px" }}>
-                          {formatRupiah(selectedBooking.sisaPelunasan)}
+                          {formatRupiah(selectedSisaPelunasan)}
                         </strong>
                       </div>
                     </div>
@@ -270,12 +338,6 @@ export function SelectBookingModal({ isOpen, onClose, onSuccess }: SelectBooking
                       </div>
                     </div>
                   </>
-                )}
-
-                {errorMsg && (
-                  <div style={{ color: "#DC2626", fontSize: "13px", background: "#FEF2F2", padding: "8px 12px", borderRadius: "6px" }}>
-                    {errorMsg}
-                  </div>
                 )}
               </>
             )}

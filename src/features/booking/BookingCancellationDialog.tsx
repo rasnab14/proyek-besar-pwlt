@@ -66,11 +66,16 @@ export function BookingCancellationDialog({
               <span>⚠️</span> PERINGATAN REGULASI &amp; KEBIJAKAN DP HANGUS (§E.19)
             </div>
             <div style={{ fontSize: "12.5px" }}>
-              {booking.dpNominal > 0 && booking.dpStatus === "lunas" ? (
+              {(booking.dpDibayar ?? (booking.dpStatus === "lunas" ? booking.dpNominal : 0)) > 0 ? (
                 <>
                   Pelanggan telah membayar uang muka (DP) sebesar{" "}
-                  <strong>{formatRupiah(booking.dpNominal)}</strong>. Sesuai regulasi Summit Adventure,
-                  DP tersebut dicatat sebagai <strong>dana yang tidak dikembalikan (hangus)</strong>.
+                  <strong>
+                    {formatRupiah(
+                      booking.dpDibayar ?? (booking.dpStatus === "lunas" ? booking.dpNominal : 0)
+                    )}
+                  </strong>
+                  . Sesuai regulasi Summit Adventure, DP tersebut dicatat sebagai{" "}
+                  <strong>dana yang tidak dikembalikan (hangus)</strong>.
                 </>
               ) : (
                 <>Booking ini belum memiliki pembayaran DP yang terverifikasi.</>

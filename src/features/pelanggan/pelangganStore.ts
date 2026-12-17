@@ -4,14 +4,18 @@ import { PelangganRecord } from "./types";
 import { INITIAL_PELANGGAN } from "./mockData";
 import {
   fetchAllPelangganFromSupabase,
+  syncDeletePelangganInSupabase,
   syncUpsertPelangganToSupabase,
 } from "./pelangganSupabase";
+import { isNumericDbId } from "@/features/barang/barangSupabase";
 
 const KEY_PELANGGAN = "summit_data_pelanggan";
 const KEY_PELANGGAN_HYDRATED = "summit_pelanggan_supabase_hydrated";
+const EMPTY_PELANGGAN: PelangganRecord[] = [];
+const isRemoteMode = () => isSupabaseConfigured();
 
 let cachedRaw: string | null | undefined = undefined;
-let cachedList: PelangganRecord[] = INITIAL_PELANGGAN;
+let cachedList: PelangganRecord[] = isRemoteMode() ? EMPTY_PELANGGAN : INITIAL_PELANGGAN;
 
 let memoryHydrated = false;
 let inFlightHydration: Promise<boolean> | null = null;
@@ -85,7 +89,9 @@ export function subscribePelanggan(callback: () => void): () => void {
 }
 
 export function getPelangganSnapshot(): PelangganRecord[] {
-  if (typeof window === "undefined") return INITIAL_PELANGGAN;
+  if (typeof window === "undefined") {
+    return isRemoteMode() ? EMPTY_PELANGGAN : INITIAL_PELANGGAN;
+  }
   try {
     const raw = localStorage.getItem(KEY_PELANGGAN);
     if (cachedRaw !== undefined && raw === cachedRaw) {
@@ -101,26 +107,30 @@ export function getPelangganSnapshot(): PelangganRecord[] {
 }
 
 export function getPelangganServerSnapshot(): PelangganRecord[] {
-  return INITIAL_PELANGGAN;
+  return isRemoteMode() ? EMPTY_PELANGGAN : INITIAL_PELANGGAN;
 }
 
 export function getStoredPelanggan(): PelangganRecord[] {
-  if (typeof window === "undefined") return INITIAL_PELANGGAN;
+  if (typeof window === "undefined") {
+    return isRemoteMode() ? EMPTY_PELANGGAN : INITIAL_PELANGGAN;
+  }
   if (!memoryHydrated && isSupabaseConfigured()) {
     void ensurePelangganHydrated();
   }
   try {
     const raw = localStorage.getItem(KEY_PELANGGAN);
     if (!raw) {
-      if (hasPelangganHydrated()) return [];
+      if (isSupabaseConfigured()) return EMPTY_PELANGGAN;
       localStorage.setItem(KEY_PELANGGAN, JSON.stringify(INITIAL_PELANGGAN));
       return INITIAL_PELANGGAN;
     }
     const parsed: PelangganRecord[] = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return INITIAL_PELANGGAN;
+    if (!Array.isArray(parsed)) {
+      return isSupabaseConfigured() ? EMPTY_PELANGGAN : INITIAL_PELANGGAN;
+    }
 
-    // Jika sudah terhidrasi dari Supabase, jangan campur mock data
-    if (hasPelangganHydrated()) {
+    // Jika mode Supabase aktif (terhubung DB), jangan campur mock data
+    if (isSupabaseConfigured() || hasPelangganHydrated()) {
       return parsed;
     }
 
@@ -199,7 +209,7 @@ export function getStoredPelanggan(): PelangganRecord[] {
     }
     return parsed;
   } catch {
-    return INITIAL_PELANGGAN;
+    return isSupabaseConfigured() ? EMPTY_PELANGGAN : INITIAL_PELANGGAN;
   }
 }
 
@@ -322,6 +332,96 @@ export function upsertPelangganFromQuickAdd(input: {
   return newRecord;
 }
 
+export async function saveOrUpdatePelangganAsync(
+  item: PelangganRecord
+): Promise<{ ok: true; record: PelangganRecord } | { ok: false; error: string }> {
+  const current = getStoredPelanggan();
+  const idx = current.findIndex((p) => p.id === item.id || p.kode === item.kode);
+  let recordToSync: PelangganRecord;
+
+  if (idx >= 0) {
+    recordToSync = { ...current[idx], ...item };
+  } else {
+    const maxNum = current.reduce((max, p) => {
+      const m = p.kode?.match(/PLG?-(\d+)/i);
+      const n = m ? parseInt(m[1], 10) : 0;
+      return n > max ? n : max;
+    }, current.length);
+    const nextNum = maxNum + 1;
+    recordToSync = {
+      ...item,
+      id: item.id || `plg-${Date.now()}`,
+      kode: item.kode || `PL-${String(nextNum).padStart(4, "0")}`,
+      transaksiSewa: item.transaksiSewa ?? 0,
+      transaksiJual: item.transaksiJual ?? 0,
+      dibuatPada: item.dibuatPada || new Date().toISOString().split("T")[0],
+    };
+  }
+
+  if (isSupabaseConfigured()) {
+    const res = await syncUpsertPelangganToSupabase(recordToSync);
+    if (!res.ok) {
+      return { ok: false, error: res.error };
+    }
+    recordToSync = { ...recordToSync, id: res.id, kode: res.kode };
+    await ensurePelangganHydrated(true);
+    return { ok: true, record: recordToSync };
+  }
+
+  const updated =
+    idx >= 0
+      ? current.map((p, i) => (i === idx ? recordToSync : p))
+      : [recordToSync, ...current];
+  localStorage.setItem(KEY_PELANGGAN, JSON.stringify(updated));
+  cachedRaw = localStorage.getItem(KEY_PELANGGAN);
+  cachedList = updated;
+  notifyPelangganUpdated();
+  return { ok: true, record: recordToSync };
+}
+
+export async function upsertPelangganFromQuickAddAsync(input: {
+  nama: string;
+  telepon: string;
+  alamat?: string;
+}): Promise<{ ok: true; record: PelangganRecord } | { ok: false; error: string }> {
+  const namaClean = input.nama.trim();
+  const teleponClean = input.telepon.trim();
+  const alamatClean = input.alamat?.trim();
+  const normalizePhone = (v: string) => v.replace(/\D/g, "");
+  const phoneKey = normalizePhone(teleponClean);
+
+  const current = getStoredPelanggan();
+  const existing = current.find(
+    (p) =>
+      (phoneKey && normalizePhone(p.telepon) === phoneKey) ||
+      (p.nama.trim().toLowerCase() === namaClean.toLowerCase() &&
+        p.telepon.trim() === teleponClean)
+  );
+
+  if (existing) {
+    const nextAlamat =
+      alamatClean && (!existing.alamat || existing.alamat === "-" || existing.alamat === "—")
+        ? alamatClean
+        : existing.alamat;
+    if (nextAlamat !== existing.alamat) {
+      return saveOrUpdatePelangganAsync({ ...existing, alamat: nextAlamat });
+    }
+    return { ok: true, record: existing };
+  }
+
+  return saveOrUpdatePelangganAsync({
+    id: `plg-${Date.now()}`,
+    kode: "",
+    nama: namaClean,
+    telepon: teleponClean,
+    alamat: alamatClean || "—",
+    transaksiSewa: 0,
+    transaksiJual: 0,
+    dibuatPada: new Date().toISOString().split("T")[0],
+    riwayatTransaksi: [],
+  });
+}
+
 export function deletePelanggan(id: string): PelangganRecord[] {
   const current = getStoredPelanggan();
   const updated = current.filter((p) => p.id !== id && p.kode !== id);
@@ -329,5 +429,32 @@ export function deletePelanggan(id: string): PelangganRecord[] {
   cachedRaw = localStorage.getItem(KEY_PELANGGAN);
   cachedList = updated;
   notifyPelangganUpdated();
+  if (isSupabaseConfigured() && isNumericDbId(id)) {
+    void syncDeletePelangganInSupabase(id).then((res) => {
+      if (res.ok) void ensurePelangganHydrated(true);
+      else console.warn("Gagal menghapus pelanggan di Supabase:", res.error);
+    });
+  }
   return updated;
+}
+
+export async function deletePelangganAsync(
+  id: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (isSupabaseConfigured() && isNumericDbId(id)) {
+    const res = await syncDeletePelangganInSupabase(id);
+    if (!res.ok) {
+      return { ok: false, error: res.error };
+    }
+    await ensurePelangganHydrated(true);
+    return { ok: true };
+  }
+
+  const current = getStoredPelanggan();
+  const updated = current.filter((p) => p.id !== id && p.kode !== id);
+  localStorage.setItem(KEY_PELANGGAN, JSON.stringify(updated));
+  cachedRaw = localStorage.getItem(KEY_PELANGGAN);
+  cachedList = updated;
+  notifyPelangganUpdated();
+  return { ok: true };
 }

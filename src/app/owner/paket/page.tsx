@@ -9,7 +9,7 @@ import {
   PaketRecord,
   ensureBarangHydrated,
   getStoredPaket,
-  toggleStatusPaket,
+  toggleStatusPaketAsync,
   FormPaketModal,
 } from "@/features/barang";
 
@@ -52,10 +52,14 @@ export default function OwnerPaketPage() {
     setIsModalOpen(true);
   };
 
-  const handleToggleStatus = (item: PaketRecord) => {
-    toggleStatusPaket(item.id);
+  const handleToggleStatus = async (item: PaketRecord) => {
+    const res = await toggleStatusPaketAsync(item.id);
+    if (!res.ok) {
+      showToast(res.error || "Gagal mengubah status paket.");
+      return;
+    }
     showToast(
-      `Paket '${item.nama}' berhasil di${item.status === "aktif" ? "nonaktifkan" : "aktifkan"}.`
+      `Paket '${item.nama}' berhasil di${res.nextAktif ? "aktifkan" : "nonaktifkan"}.`
     );
   };
 

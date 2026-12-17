@@ -19,15 +19,25 @@ export function JualDeleteModal({
   onClose,
   onSuccess,
 }: JualDeleteModalProps) {
+  const [isDeleting, setIsDeleting] = React.useState(false);
+  const [deleteError, setDeleteError] = React.useState("");
+
   if (!isOpen || !record) return null;
 
   const handleDelete = async () => {
+    if (isDeleting) return;
+    setDeleteError("");
+    setIsDeleting(true);
     try {
       await deleteTransaksiJualAsync(record.id);
       onSuccess();
       onClose();
     } catch (err) {
-      console.error("Gagal menghapus transaksi penjualan:", err);
+      setDeleteError(
+        err instanceof Error ? err.message : "Gagal menghapus transaksi penjualan."
+      );
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -109,12 +119,31 @@ export function JualDeleteModal({
             </div>
           </div>
 
+          {deleteError && (
+            <div
+              role="alert"
+              style={{
+                background: "#FEF2F2",
+                border: "1px solid #FECACA",
+                color: "#B91C1C",
+                borderRadius: "8px",
+                padding: "10px 12px",
+                marginTop: "12px",
+                fontSize: "12px",
+                fontWeight: 500,
+              }}
+            >
+              {deleteError}
+            </div>
+          )}
+
           <div className="tx-modal-grid-2" style={{ gap: "10px", marginTop: "18px" }}>
             <button type="button" className="tx-btn-secondary" onClick={onClose} style={{ justifyContent: "center" }}>
               Batal
             </button>
             <button
               type="button"
+              disabled={isDeleting}
               onClick={handleDelete}
               style={{
                 background: "#DC2626",
@@ -124,10 +153,11 @@ export function JualDeleteModal({
                 padding: "10px",
                 fontWeight: 700,
                 fontSize: "13px",
-                cursor: "pointer",
+                cursor: isDeleting ? "not-allowed" : "pointer",
+                opacity: isDeleting ? 0.7 : 1,
               }}
             >
-              Ya, Hapus
+              {isDeleting ? "Menghapus..." : "Ya, Hapus"}
             </button>
           </div>
         </div>

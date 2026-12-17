@@ -2,12 +2,12 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
-  deleteKategoriSafe,
+  deleteKategoriSafeAsync,
   getBarangServerSnapshot,
   getBarangSnapshot,
   getKategoriServerSnapshot,
   getKategoriSnapshot,
-  restoreKategori,
+  restoreKategoriAsync,
   subscribeBarang,
 } from "./barangStore";
 import { FormKategoriModal } from "./FormKategoriModal";
@@ -56,12 +56,23 @@ function DeleteKategoriModal({
   }, [onClose]);
 
   const isBlocked = linkedCount > 0;
+  const [delError, setDelError] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
-  const handleConfirmDelete = () => {
-    const res = deleteKategoriSafe(item.id, role);
-    if (res.ok) {
+  const handleConfirmDelete = async () => {
+    if (isDeleting) return;
+    setDelError(null);
+    setIsDeleting(true);
+    try {
+      const res = await deleteKategoriSafeAsync(item.id, role);
+      if (!res.ok) {
+        setDelError(res.error || "Gagal menghapus kategori.");
+        return;
+      }
       onDeleted(res.deleted);
       onClose();
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -87,6 +98,7 @@ function DeleteKategoriModal({
         </div>
 
         <div className="kat-modal-body">
+          {delError && <div className="kat-alert-er">{delError}</div>}
           {isBlocked ? (
             <div className="kat-alert-wn">
               Kategori <strong>{item.nama}</strong> saat ini masih dipakai oleh{" "}
@@ -112,8 +124,8 @@ function DeleteKategoriModal({
               <button type="button" className="btn" onClick={onClose}>
                 Batal
               </button>
-              <button type="button" className="btn dng" onClick={handleConfirmDelete}>
-                Ya, hapus
+              <button type="button" className="btn dng" disabled={isDeleting} onClick={handleConfirmDelete}>
+                {isDeleting ? "Menghapus..." : "Ya, hapus"}
               </button>
             </>
           )}
@@ -177,11 +189,18 @@ export function KategoriPageContent({ role }: KategoriPageContentProps) {
     setIsFormOpen(true);
   };
 
-  const handleUndoDelete = () => {
+  const handleUndoDelete = async () => {
     if (!feedback?.undoItem) return;
-    restoreKategori(feedback.undoItem, role);
+    const itemToRestore = feedback.undoItem;
+    const res = await restoreKategoriAsync(itemToRestore, role);
+    if (!res.ok) {
+      setFeedback({
+        message: res.error || `Gagal mengembalikan kategori "${itemToRestore.nama}".`,
+      });
+      return;
+    }
     setFeedback({
-      message: `Kategori "${feedback.undoItem.nama}" berhasil dikembalikan.`,
+      message: `Kategori "${itemToRestore.nama}" berhasil dikembalikan.`,
     });
   };
 

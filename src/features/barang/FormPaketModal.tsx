@@ -3,7 +3,7 @@
 
 import React, { useState, useEffect } from "react";
 import { PaketRecord } from "./types";
-import { saveOrUpdatePaket, getStoredPaket } from "./barangStore";
+import { saveOrUpdatePaketAsync, getStoredPaket } from "./barangStore";
 
 interface FormPaketModalProps {
   isOpen: boolean;
@@ -25,6 +25,7 @@ export function FormPaketModal({
   const [barangPenyusunStr, setBarangPenyusunStr] = useState("");
   const [status, setStatus] = useState<"aktif" | "nonaktif">("aktif");
   const [errorMsg, setErrorMsg] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     if (editingPaket) {
@@ -56,8 +57,9 @@ export function FormPaketModal({
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     if (!nama.trim()) {
       setErrorMsg("Nama paket penyewaan wajib diisi.");
       return;
@@ -67,23 +69,54 @@ export function FormPaketModal({
       return;
     }
 
-    const items = barangPenyusunStr
+    const rawItems = barangPenyusunStr
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
-
-    saveOrUpdatePaket({
-      id: editingPaket ? editingPaket.id : `pkt-${Date.now()}`,
-      kode: kode || `PKT-00${Math.floor(Math.random() * 90 + 10)}`,
-      nama: nama.trim(),
-      deskripsi: deskripsi.trim() || "-",
-      hargaPerHari,
-      status,
-      barangPenyusun: items.length > 0 ? items : ["Tenda Dome 2P ×1", "Sleeping Bag ×1"],
+    const displayItems = rawItems.length > 0 ? rawItems : ["Tenda Dome 2P ×1", "Sleeping Bag ×1"];
+    const itemsInput = displayItems.map((entry, idx) => {
+      const m = entry.match(/^(.*?)\s*[×x*]\s*(\d+)\s*$/i);
+      const parsedName = (m ? m[1] : entry).trim();
+      const parsedQty = Math.max(1, parseInt(m ? m[2] : "1", 10) || 1);
+      const orig = editingPaket?.items?.[idx];
+      const matchesOrig =
+        orig &&
+        parsedName.toLowerCase().startsWith(orig.namaBarang.trim().toLowerCase());
+      return {
+        barangId: matchesOrig ? orig.barangId : undefined,
+        variasiId: matchesOrig ? orig.variasiId : undefined,
+        nama: parsedName,
+        qty: parsedQty,
+      };
     });
 
-    onSuccess();
-    onClose();
+    setErrorMsg("");
+    setIsSaving(true);
+    try {
+      const res = await saveOrUpdatePaketAsync(
+        {
+          id: editingPaket ? editingPaket.id : `pkt-${Date.now()}`,
+          kode: kode || `PKT-00${Math.floor(Math.random() * 90 + 10)}`,
+          nama: nama.trim(),
+          deskripsi: deskripsi.trim() || "-",
+          hargaPerHari,
+          status,
+          barangPenyusun: displayItems,
+          foto: editingPaket?.foto,
+        },
+        itemsInput
+      );
+
+      if (!res.ok) {
+        setErrorMsg(res.error || "Gagal menyimpan paket ke database.");
+        return;
+      }
+
+      onSuccess();
+      onClose();
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -204,8 +237,8 @@ export function FormPaketModal({
             <button type="button" className="tx-btn-secondary" onClick={onClose}>
               Batal
             </button>
-            <button type="submit" className="tx-btn-primary">
-              Simpan Paket
+            <button type="submit" disabled={isSaving} className="tx-btn-primary">
+              {isSaving ? "Menyimpan..." : "Simpan Paket"}
             </button>
           </div>
         </form>

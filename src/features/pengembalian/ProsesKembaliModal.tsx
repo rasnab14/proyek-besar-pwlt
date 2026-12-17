@@ -2,7 +2,12 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { TransaksiSewaRecord, StatusPengembalian } from "@/features/transaksi-sewa/types";
+import {
+  MetodePembayaran,
+  TransaksiSewaRecord,
+  StatusPengembalian,
+} from "@/features/transaksi-sewa/types";
+import type { KondisiKembaliDb, KondisiSetelahDb } from "@/features/transaksi-sewa/rentalSupabase";
 import "@/features/transaksi-sewa/transaksi.css";
 import { selesaikanPengembalianAsync, hitungMasaSewa } from "./pengembalianStore";
 import "./pengembalian.css";
@@ -32,8 +37,17 @@ export function ProsesKembaliModal({
       : ""
   );
   const [kembalikanJaminan, setKembalikanJaminan] = useState<boolean>(true);
+  const [biayaDibayarSekarang, setBiayaDibayarSekarang] = useState<boolean>(true);
+  const [metodeBiaya, setMetodeBiaya] = useState<MetodePembayaran>("tunai");
+  const [kondisiUnit, setKondisiUnit] = useState<KondisiKembaliDb>("baik");
+  const [kondisiSetelah, setKondisiSetelah] = useState<KondisiSetelahDb>("tersedia");
+  const pendingUnits = (record?.assignedUnits || []).filter((u) => !u.waktuKembali);
+  const [selectedSewaUnitIds, setSelectedSewaUnitIds] = useState<string[]>(() =>
+    pendingUnits.slice(0, Math.max(1, Math.floor(pendingUnits.length / 2))).map((u) => u.sewaUnitId)
+  );
   const [catatan, setCatatan] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -55,20 +69,51 @@ export function ProsesKembaliModal({
     setKembalikanJaminan(nextStatus === "seluruhnya");
   };
 
+  const handleChangeKondisiUnit = (nextKondisi: KondisiKembaliDb) => {
+    setKondisiUnit(nextKondisi);
+    if (nextKondisi === "perlu_cuci") setKondisiSetelah("dicuci");
+    else if (nextKondisi === "perlu_persiapan") setKondisiSetelah("persiapan");
+    else if (nextKondisi === "rusak" || nextKondisi === "hilang" || nextKondisi === "tidak_lengkap")
+      setKondisiSetelah("rusak");
+    else setKondisiSetelah("tersedia");
+  };
+
+  const toggleUnitReturn = (sewaUnitId: string) => {
+    setSelectedSewaUnitIds((prev) =>
+      prev.includes(sewaUnitId) ? prev.filter((id) => id !== sewaUnitId) : [...prev, sewaUnitId]
+    );
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg(null);
+    if (statusKembali === "sebagian" && pendingUnits.length > 0 && selectedSewaUnitIds.length === 0) {
+      setErrorMsg("Pilih minimal 1 unit yang dikembalikan pada tahap ini.");
+      return;
+    }
     setIsSubmitting(true);
     try {
       await selesaikanPengembalianAsync(record.id, {
         statusPengembalian: statusKembali,
         biayaTambahan: dendaNominal,
         biayaTambahanKet: dendaKet,
+        biayaTambahanDibayar: biayaDibayarSekarang,
+        metodeBiayaTambahan: metodeBiaya,
+        kondisiUnit,
+        kondisiSetelah,
+        returnedSewaUnitIds:
+          statusKembali === "sebagian"
+            ? selectedSewaUnitIds.map((id) => Number(id)).filter((n) => Number.isFinite(n) && n > 0)
+            : undefined,
         catatan,
         kembalikanJaminan,
       });
       onSuccess();
       onClose();
     } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Gagal memproses pengembalian ke database.";
+      setErrorMsg(message);
       console.error("Gagal memproses pengembalian:", err);
     } finally {
       setIsSubmitting(false);
@@ -103,6 +148,23 @@ export function ProsesKembaliModal({
         </div>
 
         <form onSubmit={handleSubmit} className="ret-modal-form">
+          {errorMsg && (
+            <div
+              role="alert"
+              style={{
+                margin: "12px 20px 0",
+                padding: "10px 14px",
+                borderRadius: "8px",
+                background: "#FEF2F2",
+                border: "1px solid #FECACA",
+                color: "#B91C1C",
+                fontSize: "13px",
+                fontWeight: 500,
+              }}
+            >
+              {errorMsg}
+            </div>
+          )}
           <div className="tx-modal-body">
             {isLanjutan && (
               <div className="ret-partial-banner">
@@ -196,6 +258,82 @@ export function ProsesKembaliModal({
               </div>
             </div>
 
+            {statusKembali === "sebagian" && pendingUnits.length > 0 && (
+              <div className="ret-field">
+                <label className="ret-label">Pilih Unit yang Dikembalikan Sekarang</label>
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "6px",
+                    maxHeight: "140px",
+                    overflowY: "auto",
+                    padding: "10px",
+                    borderRadius: "8px",
+                    border: "1px solid #E2E8F0",
+                    background: "#F8FAFC",
+                  }}
+                >
+                  {pendingUnits.map((u) => (
+                    <label
+                      key={u.sewaUnitId}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "8px",
+                        fontSize: "12.5px",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedSewaUnitIds.includes(u.sewaUnitId)}
+                        onChange={() => toggleUnitReturn(u.sewaUnitId)}
+                      />
+                      <span className="tx-mono" style={{ fontWeight: 700 }}>
+                        {u.kodeUnit}
+                      </span>
+                      <span style={{ color: "#475569" }}>— {u.namaBarang}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Kondisi Fisik Unit Saat Kembali */}
+            <div className="ret-field">
+              <label className="ret-label">Kondisi Fisik Unit Kembali</label>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+                <div>
+                  <select
+                    className="tx-input"
+                    value={kondisiUnit}
+                    onChange={(e) => handleChangeKondisiUnit(e.target.value as KondisiKembaliDb)}
+                  >
+                    <option value="baik">Baik &amp; Lengkap</option>
+                    <option value="perlu_cuci">Perlu Cuci</option>
+                    <option value="perlu_persiapan">Perlu Persiapan</option>
+                    <option value="rusak">Rusak</option>
+                    <option value="tidak_lengkap">Tidak Lengkap</option>
+                    <option value="hilang">Hilang</option>
+                  </select>
+                </div>
+                <div>
+                  <select
+                    className="tx-input"
+                    value={kondisiSetelah}
+                    onChange={(e) => setKondisiSetelah(e.target.value as KondisiSetelahDb)}
+                  >
+                    <option value="tersedia">Status Unit: Tersedia</option>
+                    <option value="dicuci">Status Unit: Dicuci</option>
+                    <option value="persiapan">Status Unit: Persiapan</option>
+                    <option value="perawatan">Status Unit: Perawatan</option>
+                    <option value="rusak">Status Unit: Rusak</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
             {/* Biaya Tambahan / Denda */}
             <div className="ret-field">
               <label className="ret-label">Biaya Tambahan / Denda (Jika Ada)</label>
@@ -214,13 +352,58 @@ export function ProsesKembaliModal({
                 Masukkan nominal secara manual sesuai ketentuan toko (isi 0 jika tidak ada denda).
               </p>
               {dendaNominal > 0 && (
-                <input
-                  type="text"
-                  className="tx-input"
-                  value={dendaKet}
-                  onChange={(e) => setDendaKet(e.target.value)}
-                  placeholder="Alasan biaya tambahan (keterlambatan / kerusakan / kehilangan)..."
-                />
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "6px" }}>
+                  <input
+                    type="text"
+                    className="tx-input"
+                    value={dendaKet}
+                    onChange={(e) => setDendaKet(e.target.value)}
+                    placeholder="Alasan biaya tambahan (keterlambatan / kerusakan / kehilangan)..."
+                  />
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "10px",
+                      flexWrap: "wrap",
+                      padding: "8px 10px",
+                      borderRadius: "8px",
+                      background: "#F8FAFC",
+                      border: "1px solid #E2E8F0",
+                    }}
+                  >
+                    <label
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "8px",
+                        fontSize: "12.5px",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={biayaDibayarSekarang}
+                        onChange={(e) => setBiayaDibayarSekarang(e.target.checked)}
+                      />
+                      <span>Sudah dibayar pelanggan sekarang</span>
+                    </label>
+                    {biayaDibayarSekarang && (
+                      <select
+                        className="tx-select"
+                        style={{ padding: "5px 10px", fontSize: "12.5px" }}
+                        value={metodeBiaya}
+                        onChange={(e) => setMetodeBiaya(e.target.value as MetodePembayaran)}
+                      >
+                        <option value="tunai">Tunai</option>
+                        <option value="qris">QRIS</option>
+                        <option value="transfer">Transfer Bank</option>
+                      </select>
+                    )}
+                  </div>
+                </div>
               )}
             </div>
 

@@ -53,10 +53,9 @@ export async function ensureMatriksAksesHydrated(force = false): Promise<boolean
   matriksHydrationPromise = (async () => {
     try {
       const remote = await fetchMatriksAksesFromSupabase();
+      if (!remote) return false;
       matriksHydrated = true;
-      if (remote) {
-        commitMatriks(sanitizeMatriks(remote));
-      }
+      commitMatriks(sanitizeMatriks(remote));
       return true;
     } catch (err) {
       console.error("[hakAksesStore] Gagal memuat matriks hak akses dari Supabase:", err);

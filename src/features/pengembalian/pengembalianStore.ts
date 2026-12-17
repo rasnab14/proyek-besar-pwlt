@@ -7,17 +7,42 @@ import {
   getStoredTransaksiSewa,
   saveOrUpdateTransaksiSewa,
 } from "@/features/transaksi-sewa/sewaStore";
-import { syncSelesaikanPengembalianToSupabase } from "@/features/transaksi-sewa/rentalSupabase";
+import {
+  KondisiKembaliDb,
+  KondisiSetelahDb,
+  syncSelesaikanPengembalianToSupabase,
+} from "@/features/transaksi-sewa/rentalSupabase";
+import type { MetodePembayaran } from "@/features/transaksi-sewa/types";
 import { StatusMasaSewa } from "./types";
+
+function getJakartaNowParts(): { isoDate: string; hour: number; minute: number } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(new Date());
+
+  const getVal = (type: string) => parts.find((p) => p.type === type)?.value || "00";
+  return {
+    isoDate: `${getVal("year")}-${getVal("month")}-${getVal("day")}`,
+    hour: Number(getVal("hour")) || 0,
+    minute: Number(getVal("minute")) || 0,
+  };
+}
 
 /**
  * Menghitung sisa hari dan status masa sewa secara real-time
- * Berdasarkan tanggal selesai sewa (jam batas 21.00 WIB)
+ * Berdasarkan tanggal selesai sewa & batas jam 21.00 WIB (Asia/Jakarta)
  */
 export function hitungMasaSewa(tglSelesai: string, statusPengembalian: StatusPengembalian): {
   statusMasaSewa: StatusMasaSewa;
   sisaHari: number;
   hariTerlambat: number;
+  terlambatMenit: number;
   badgeLabel: string;
   badgeClass: string;
 } {
@@ -26,47 +51,65 @@ export function hitungMasaSewa(tglSelesai: string, statusPengembalian: StatusPen
       statusMasaSewa: "selesai",
       sisaHari: 0,
       hariTerlambat: 0,
+      terlambatMenit: 0,
       badgeLabel: "Selesai (Sudah Kembali)",
       badgeClass: "tx-dot-green",
     };
   }
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const nowWib = getJakartaNowParts();
+  const [ty, tm, td] = nowWib.isoDate.split("-").map(Number);
+  const todayUtc = Date.UTC(ty, (tm || 1) - 1, td || 1);
 
-  const [y, m, d] = tglSelesai.split("-").map(Number);
-  const targetDate = new Date(y, m - 1, d);
-  targetDate.setHours(0, 0, 0, 0);
+  const [y, m, d] = (tglSelesai || nowWib.isoDate).slice(0, 10).split("-").map(Number);
+  const targetUtc = Date.UTC(y || ty, (m || tm || 1) - 1, d || td || 1);
 
-  const diffTime = targetDate.getTime() - today.getTime();
-  const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
+  const diffDays = Math.round((targetUtc - todayUtc) / (1000 * 60 * 60 * 24));
+  const minutesPastCutoff = (nowWib.hour - 21) * 60 + nowWib.minute;
 
   if (diffDays < 0) {
     const terlambat = Math.abs(diffDays);
+    const totalMenit = Math.max(1, terlambat * 24 * 60 + Math.max(0, minutesPastCutoff));
     return {
       statusMasaSewa: "terlambat",
-      sisaHari: 0,
+      sisaHari: diffDays,
       hariTerlambat: terlambat,
+      terlambatMenit: totalMenit,
       badgeLabel: `Terlambat ${terlambat} Hari`,
       badgeClass: "tx-dot-red",
     };
-  } else if (diffDays <= 1) {
+  }
+
+  if (diffDays === 0 && minutesPastCutoff > 0) {
+    return {
+      statusMasaSewa: "terlambat",
+      sisaHari: -1,
+      hariTerlambat: 1,
+      terlambatMenit: minutesPastCutoff,
+      badgeLabel: "Lewat Batas 21.00 WIB",
+      badgeClass: "tx-dot-red",
+    };
+  }
+
+  if (diffDays <= 1) {
     return {
       statusMasaSewa: "mendekati_tempo",
       sisaHari: diffDays,
       hariTerlambat: 0,
+      terlambatMenit: 0,
       badgeLabel: diffDays === 0 ? "Jatuh Tempo Hari Ini" : "Mendekati Jatuh Tempo (H-1)",
       badgeClass: "tx-dot-amber",
     };
-  } else {
-    return {
-      statusMasaSewa: "sedang_disewa",
-      sisaHari: diffDays,
-      hariTerlambat: 0,
-      badgeLabel: `Masa Sewa Sisa ${diffDays} Hari`,
-      badgeClass: "tx-dot-blue",
-    };
   }
+
+  return {
+    statusMasaSewa: "sedang_disewa",
+    sisaHari: diffDays,
+    hariTerlambat: 0,
+    terlambatMenit: 0,
+    badgeLabel: `Masa Sewa Sisa ${diffDays} Hari`,
+    badgeClass: "tx-dot-blue",
+  };
 }
 
 /**
@@ -121,6 +164,11 @@ export async function selesaikanPengembalianAsync(
     statusPengembalian: StatusPengembalian;
     biayaTambahan?: number;
     biayaTambahanKet?: string;
+    biayaTambahanDibayar?: boolean;
+    metodeBiayaTambahan?: MetodePembayaran;
+    kondisiUnit?: KondisiKembaliDb;
+    kondisiSetelah?: KondisiSetelahDb;
+    returnedSewaUnitIds?: number[];
     catatan?: string;
     kembalikanJaminan: boolean;
   }
@@ -131,7 +179,7 @@ export async function selesaikanPengembalianAsync(
   const all = getStoredTransaksiSewa();
   const tx = all.find((t) => t.id === trxId || t.kode.toLowerCase() === trxId.toLowerCase());
   const tracking = tx ? hitungMasaSewa(tx.tglSelesai, tx.statusPengembalian) : null;
-  const terlambatMenit = tracking ? tracking.hariTerlambat * 24 * 60 : 0;
+  const terlambatMenit = tracking ? tracking.terlambatMenit : 0;
 
   await syncSelesaikanPengembalianToSupabase(tx?.id || trxId, {
     ...data,

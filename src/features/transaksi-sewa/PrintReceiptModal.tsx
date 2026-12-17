@@ -8,9 +8,15 @@ interface PrintReceiptModalProps {
   record: TransaksiSewaRecord | null;
   isOpen: boolean;
   onClose: () => void;
+  onGoToPengembalian?: (record: TransaksiSewaRecord) => void;
 }
 
-export function PrintReceiptModal({ record, isOpen, onClose }: PrintReceiptModalProps) {
+export function PrintReceiptModal({
+  record,
+  isOpen,
+  onClose,
+  onGoToPengembalian,
+}: PrintReceiptModalProps) {
   const [paperSize, setPaperSize] = useState<"58mm" | "80mm" | "A4">("80mm");
   const [showKasir, setShowKasir] = useState<boolean>(true);
   const [showPembayaran, setShowPembayaran] = useState<boolean>(true);
@@ -174,13 +180,50 @@ export function PrintReceiptModal({ record, isOpen, onClose }: PrintReceiptModal
           </div>
         </div>
 
+        {record.statusPengambilan === "sudah_diambil" && onGoToPengembalian && (
+          <div
+            style={{
+              margin: "0 20px 12px",
+              padding: "10px 14px",
+              borderRadius: "10px",
+              background: "#ECFDF5",
+              border: "1px solid #A7F3D0",
+              color: "#065F46",
+              fontSize: "12.5px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "10px",
+              flexWrap: "wrap",
+            }}
+          >
+            <span>
+              <strong>Status Sewa Aktif:</strong> Transaksi{" "}
+              <span className="tx-mono">{record.kode}</span> sudah diserahterimakan &amp; masuk ke
+              antrean <strong>Menu Pengembalian</strong>.
+            </span>
+          </div>
+        )}
+
         <div className="tx-modal-footer">
           <button type="button" className="tx-btn-secondary" onClick={handleDownload}>
             Unduh TXT / PDF
           </button>
-          <button type="button" className="tx-btn-primary" onClick={handlePrint}>
+          <button type="button" className="tx-btn-secondary" onClick={handlePrint}>
             Cetak Sekarang
           </button>
+          {record.statusPengambilan === "sudah_diambil" && onGoToPengembalian ? (
+            <button
+              type="button"
+              className="tx-btn-primary"
+              onClick={() => {
+                onClose();
+                onGoToPengembalian(record);
+              }}
+            >
+              Ke Menu Pengembalian →
+            </button>
+          ) : null}
         </div>
       </div>
     </div>

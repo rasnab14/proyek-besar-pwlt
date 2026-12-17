@@ -130,6 +130,9 @@ export async function fetchAllRiwayatFromSupabase(): Promise<RiwayatAktivitasRec
   const client = createClient();
   if (!client) return null;
 
+  const { data: authData } = await client.auth.getUser();
+  if (!authData?.user) return null;
+
   const [riwayatRes, userRes, stokRes, kondisiRes] = await Promise.all([
     client
       .from("riwayat_aktivitas")
@@ -137,7 +140,7 @@ export async function fetchAllRiwayatFromSupabase(): Promise<RiwayatAktivitasRec
       .order("waktu", { ascending: false })
       .order("id", { ascending: false })
       .limit(200),
-    client.from("pengguna").select("id, nama_lengkap, peran"),
+    client.rpc("get_staff_directory"),
     client
       .from("riwayat_stok")
       .select("id, variasi_id, jenis, jumlah, alasan, keterangan, pengguna_id, waktu, variasi_barang(kode_variasi, spesifikasi, barang(nama))")
@@ -309,16 +312,32 @@ export async function syncAppendRiwayatToSupabase(
   const dbJenis = entry.jenis === "pembatalan" ? "batal" : entry.jenis;
   const needsAlasan = dbJenis === "hapus" || dbJenis === "batal";
 
+  const dataSebelum: Record<string, unknown> = {};
+  const dataSesudah: Record<string, unknown> = {
+    kode: entry.dataTerkaitKode,
+    keterangan: entry.keterangan,
+  };
+  let hasSebelum = false;
+  if (Array.isArray(entry.perubahan)) {
+    for (const ch of entry.perubahan) {
+      if (!ch.field) continue;
+      if (ch.sebelum !== undefined && ch.sebelum !== "—") {
+        dataSebelum[ch.field] = ch.sebelum;
+        hasSebelum = true;
+      }
+      if (ch.sesudah !== undefined && ch.sesudah !== "—") {
+        dataSesudah[ch.field] = ch.sesudah;
+      }
+    }
+  }
+
   const { error } = await client.from("riwayat_aktivitas").insert({
     pengguna_id: actor.id,
     jenis: dbJenis,
     entitas: entry.entitas,
     entitas_id: entry.dataTerkaitKode !== "—" ? entry.dataTerkaitKode : null,
-    data_sebelum: null,
-    data_sesudah: {
-      kode: entry.dataTerkaitKode,
-      keterangan: entry.keterangan,
-    },
+    data_sebelum: hasSebelum ? dataSebelum : null,
+    data_sesudah: dataSesudah,
     alasan: needsAlasan ? entry.alasan || entry.keterangan || "Dicatat oleh staf" : entry.alasan || null,
   });
 

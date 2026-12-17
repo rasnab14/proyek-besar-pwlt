@@ -2,6 +2,7 @@
 "use client";
 
 import React from "react";
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
 import { TransaksiSewaRecord } from "./types";
 
 interface SewaSummaryCardsProps {
@@ -10,28 +11,36 @@ interface SewaSummaryCardsProps {
 }
 
 export function SewaSummaryCards({ role, records }: SewaSummaryCardsProps) {
-  // Hitung metrik dinamis
-  const sedangDisewa = records.filter(
-    (r) => r.statusPengambilan === "sudah_diambil"
-  ).length || 3;
+  const useDemoFallback = !isSupabaseConfigured() && records.length === 0;
 
-  const belumDiambil = records.filter(
-    (r) => r.statusPengambilan === "belum_diambil"
-  ).length || 2;
+  // Hitung metrik dinamis
+  const sedangDisewa = useDemoFallback
+    ? 3
+    : records.filter((r) => r.statusPengambilan === "sudah_diambil").length;
+
+  const belumDiambil = useDemoFallback
+    ? 2
+    : records.filter((r) => r.statusPengambilan === "belum_diambil").length;
 
   const belumLunasList = records.filter(
     (r) => r.sisaTagihan > 0 || r.status !== "lunas"
   );
-  const belumLunasCount = belumLunasList.length || 3;
-  const totalSisaTagihan = belumLunasList.reduce((acc, r) => acc + r.sisaTagihan, 0) || 1085000;
+  const belumLunasCount = useDemoFallback ? 3 : belumLunasList.length;
+  const totalSisaTagihan = useDemoFallback
+    ? 1085000
+    : belumLunasList.reduce((acc, r) => acc + r.sisaTagihan, 0);
 
-  const sudahLunasCount = records.filter(
-    (r) => r.status === "lunas" || r.sisaTagihan === 0
-  ).length || 6;
+  const sudahLunasCount = useDemoFallback
+    ? 6
+    : records.filter((r) => r.status === "lunas" || r.sisaTagihan === 0).length;
 
-  const menungguPengembalian = records.filter(
-    (r) => r.statusPengambilan === "sudah_diambil" && r.statusPengembalian === "belum_dikembalikan"
-  ).length || 6;
+  const menungguPengembalian = useDemoFallback
+    ? 6
+    : records.filter(
+        (r) =>
+          r.statusPengambilan === "sudah_diambil" &&
+          r.statusPengembalian === "belum_dikembalikan"
+      ).length;
 
   // Format IDR singkat
   const formatSisa = `Rp ${totalSisaTagihan.toLocaleString("id-ID")}`;

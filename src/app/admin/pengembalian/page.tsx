@@ -1,8 +1,9 @@
 // app/admin/pengembalian/page.tsx
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { Suspense, useState, useEffect, useMemo } from "react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import "@/features/transaksi-sewa/transaksi.css";
 import {
   TransaksiSewaRecord,
@@ -17,9 +18,12 @@ import {
   hitungMasaSewa,
 } from "@/features/pengembalian";
 
-export default function AdminPengembalianPage() {
+function AdminPengembalianContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const trxParam = searchParams.get("trx") || "";
   const [records, setRecords] = useState<TransaksiSewaRecord[]>([]);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(() => trxParam);
   const [filterStatus, setFilterStatus] = useState<"semua" | "aktif" | "terlambat" | "selesai">("semua");
 
   // Modals
@@ -180,6 +184,41 @@ export default function AdminPengembalianPage() {
           </div>
         </div>
 
+        {trxParam && searchQuery === trxParam && (
+          <div
+            style={{
+              marginBottom: "14px",
+              padding: "10px 14px",
+              borderRadius: "10px",
+              background: "#EFF6FF",
+              border: "1px solid #BFDBFE",
+              color: "#1E40AF",
+              fontSize: "13px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+              flexWrap: "wrap",
+            }}
+          >
+            <span>
+              Menampilkan transaksi <strong className="tx-mono">{trxParam}</strong> yang siap
+              dipantau &amp; diproses pengembaliannya.
+            </span>
+            <button
+              type="button"
+              className="tx-btn-secondary"
+              style={{ padding: "5px 10px", fontSize: "12px" }}
+              onClick={() => {
+                setSearchQuery("");
+                router.replace("/admin/pengembalian");
+              }}
+            >
+              Tampilkan Semua
+            </button>
+          </div>
+        )}
+
         {/* Filter Bar */}
         <div className="tx-filter-bar">
           <div className="tx-search-wrap">
@@ -200,7 +239,9 @@ export default function AdminPengembalianPage() {
             <select
               className="tx-select"
               value={filterStatus}
-              onChange={(e) => setFilterStatus(e.target.value as any)}
+              onChange={(e) =>
+                setFilterStatus(e.target.value as "semua" | "aktif" | "terlambat" | "selesai")
+              }
             >
               <option value="semua">Semua Status</option>
               <option value="aktif">Belum Selesai (Aktif)</option>
@@ -253,5 +294,13 @@ export default function AdminPengembalianPage() {
         onClose={() => setIsReceiptOpen(false)}
       />
     </div>
+  );
+}
+
+export default function AdminPengembalianPage() {
+  return (
+    <Suspense fallback={<div className="tx-page" style={{ padding: "24px" }}>Memuat data pengembalian...</div>}>
+      <AdminPengembalianContent />
+    </Suspense>
   );
 }

@@ -27,6 +27,12 @@ export function BookingStatusBadge({ status, className = "" }: BookingStatusBadg
           Dibatalkan
         </span>
       );
+    case "hangus":
+      return (
+        <span className={`b er ${className}`} title="Booking hangus / tidak diambil sesuai jadwal">
+          Hangus
+        </span>
+      );
     default:
       return <span className={`b nu ${className}`}>{status}</span>;
   }
@@ -43,6 +49,16 @@ export function DPStatusBadge({ status }: DPStatusBadgeProps) {
       return (
         <span className="dp-status-tag lunas">
           ● DP Diterima
+        </span>
+      );
+    case "sebagian":
+      return (
+        <span
+          className="dp-status-tag"
+          style={{ background: "#FEF3C7", color: "#92400E" }}
+          title="Sebagian uang muka DP sudah dibayarkan"
+        >
+          ◐ DP Sebagian
         </span>
       );
     case "belum":

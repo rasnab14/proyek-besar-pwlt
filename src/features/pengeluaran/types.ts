@@ -29,5 +29,7 @@ export interface PengeluaranRecord {
   jatuhTempo?: string; // YYYY-MM-DD (opsional saat belum_dibayar)
   catatan?: string;
   lampiranNama?: string;
+  lampiranPath?: string;
+  lampiranSignedUrl?: string;
   riwayat: RiwayatPerubahanPengeluaran[];
 }

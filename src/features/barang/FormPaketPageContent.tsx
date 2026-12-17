@@ -68,19 +68,25 @@ export function FormPaketPageContent({ role }: FormPaketPageContentProps) {
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
-    const syncCatalogAndEdit = () => {
+    let initializedPaket = false;
+
+    const refreshCatalog = () => {
       const rawBarang = getStoredBarang().filter((b) => b.jenis === "sewa");
       setAllSewaBarang(rawBarang);
-
       const kats = getStoredKategori().map((k) => k.nama);
       setKategoriList(kats);
+    };
 
-      if (editId) {
+    const syncCatalogAndEdit = () => {
+      refreshCatalog();
+
+      if (editId && !initializedPaket) {
         const allPaket = getStoredPaket();
         const target = allPaket.find(
           (p) => p.id === editId || p.kode.toLowerCase() === editId.toLowerCase()
         );
         if (target) {
+          initializedPaket = true;
           setIsEditMode(true);
           setKode(target.kode);
           setNama(target.nama);
@@ -130,25 +136,33 @@ export function FormPaketPageContent({ role }: FormPaketPageContentProps) {
     const loadedEdit = syncCatalogAndEdit();
     void ensureBarangHydrated();
     const onStoreUpdate = () => {
-      syncCatalogAndEdit();
+      if (editId && !initializedPaket) {
+        syncCatalogAndEdit();
+      } else {
+        refreshCatalog();
+      }
     };
     window.addEventListener("summit_barang_updated", onStoreUpdate);
 
-    if (!editId || !loadedEdit) {
-      const allExisting = getStoredPaket();
-      const highestNum = allExisting.reduce((max, p) => {
-        const match = p.kode.match(/PKT-(\d+)/i);
-        if (match) {
-          const num = parseInt(match[1], 10);
-          return Math.max(max, num);
-        }
-        return max;
+    let defaultKodeTimer: number | undefined;
+    if (!editId && !loadedEdit) {
+      defaultKodeTimer = window.setTimeout(() => {
+        const allExisting = getStoredPaket();
+        const highestNum = allExisting.reduce((max, p) => {
+          const match = p.kode.match(/PKT-(\d+)/i);
+          if (match) {
+            const num = parseInt(match[1], 10);
+            return Math.max(max, num);
+          }
+          return max;
+        }, 0);
+        const nextKode = `PKT-${String(highestNum + 1).padStart(3, "0")}`;
+        setKode(nextKode);
       }, 0);
-      const nextKode = `PKT-${String(highestNum + 1).padStart(3, "0")}`;
-      setKode(nextKode);
     }
 
     return () => {
+      if (defaultKodeTimer) window.clearTimeout(defaultKodeTimer);
       window.removeEventListener("summit_barang_updated", onStoreUpdate);
     };
   }, [editId]);
@@ -161,8 +175,8 @@ export function FormPaketPageContent({ role }: FormPaketPageContentProps) {
       alert("Harap pilih file gambar (JPG, PNG, atau WebP).");
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      alert("Ukuran file gambar maksimal 5 MB.");
+    if (file.size > 2 * 1024 * 1024) {
+      alert("Ukuran file gambar maksimal 2 MB.");
       return;
     }
     const reader = new FileReader();

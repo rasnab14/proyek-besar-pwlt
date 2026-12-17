@@ -28,13 +28,15 @@ export function HandoverModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    if (record) {
+    if (!record) return;
+    const timer = window.setTimeout(() => {
       setJaminanFisik(record.jaminanFisik || `KTP Asli an. ${record.pelanggan.nama}`);
       setMetodePelunasan(record.metodePelunasan || "tunai");
       setNominalDiterima(record.sisaTagihan || 0);
       setIsConfirmOpen(false);
       setErrorMsg(null);
-    }
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [record]);
 
   if (!isOpen || !record) return null;
@@ -151,14 +153,26 @@ export function HandoverModal({
             </button>
           </div>
 
+          {errorMsg && (
+            <div
+              role="alert"
+              style={{
+                margin: "12px 24px 0",
+                background: "#FEF2F2",
+                border: "1px solid #FECACA",
+                color: "#991B1B",
+                padding: "10px 14px",
+                borderRadius: "8px",
+                fontSize: "12.5px",
+                fontWeight: 600,
+              }}
+            >
+              ⚠ {errorMsg}
+            </div>
+          )}
+
           {/* Body */}
           <div style={{ padding: "18px 24px", display: "flex", flexDirection: "column", gap: "16px", maxHeight: "75vh", overflowY: "auto" }}>
-            {errorMsg && (
-              <div style={{ background: "#FEF2F2", border: "1px solid #FECACA", color: "#991B1B", padding: "8px 12px", borderRadius: "6px", fontSize: "12.5px" }}>
-                {errorMsg}
-              </div>
-            )}
-
             {/* Info Periode & Barang */}
             <div style={{ background: "#F8FAFC", padding: "12px 14px", borderRadius: "8px", border: "1px solid #E2E8F0", fontSize: "12.5px" }}>
               <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px" }}>

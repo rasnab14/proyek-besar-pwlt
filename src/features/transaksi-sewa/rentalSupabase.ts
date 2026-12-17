@@ -4,13 +4,19 @@ import { isNumericDbId } from "@/features/barang/barangSupabase";
 import { resolveCurrentStaffActor } from "@/features/pengeluaran/pengeluaranSupabase";
 import type {
   BookingItem,
+  BookingPembayaranEntry,
   BookingRecord,
+  BookingStatus,
   DPMethod,
   DPStatus,
 } from "@/features/booking/types";
 import type {
   MetodePembayaran,
+  SewaAssignedUnit,
+  SewaAuditLog,
+  SewaBiayaTambahanEntry,
   SewaItem,
+  SewaPembayaranEntry,
   StatusPengembalian,
   TransaksiSewaRecord,
 } from "./types";
@@ -32,7 +38,7 @@ interface DbBookingRow {
   id: number;
   kode: string;
   pelanggan_id: number;
-  status: "draft" | "selesai" | "dibatalkan";
+  status: BookingStatus;
   tgl_booking: string;
   tgl_mulai: string;
   durasi_hari: number;
@@ -232,24 +238,35 @@ async function resolveOrCreatePelangganId(
 ): Promise<number> {
   const phoneClean = (pelanggan.telepon || "").trim();
   const namaClean = (pelanggan.nama || "").trim() || "Pelanggan";
+  const normalizeDigits = (val: string) => val.replace(/\D/g, "");
+  const phoneDigits = normalizeDigits(phoneClean);
 
   if (phoneClean && phoneClean !== "-") {
-    const { data: byPhone } = await client
+    const { data: byPhone, error: phoneErr } = await client
       .from("pelanggan")
       .select("id")
       .eq("telepon", phoneClean)
-      .is("dihapus_pada", null)
       .maybeSingle<{ id: number }>();
-    if (byPhone) return Number(byPhone.id);
+    if (!phoneErr && byPhone) return Number(byPhone.id);
+
+    if (phoneDigits.length >= 6) {
+      const { data: allPhones } = await client
+        .from("pelanggan")
+        .select("id, telepon")
+        .limit(500);
+      const matched = (allPhones || []).find(
+        (row) => normalizeDigits(String(row.telepon || "")) === phoneDigits
+      );
+      if (matched) return Number(matched.id);
+    }
   }
 
-  const { data: byName } = await client
+  const { data: byName, error: nameErr } = await client
     .from("pelanggan")
     .select("id")
     .ilike("nama", namaClean)
-    .is("dihapus_pada", null)
     .maybeSingle<{ id: number }>();
-  if (byName) return Number(byName.id);
+  if (!nameErr && byName) return Number(byName.id);
 
   const safePhone = phoneClean && phoneClean !== "-" ? phoneClean : `0800${Date.now().toString().slice(-8)}`;
   const { data: created, error } = await client
@@ -261,6 +278,15 @@ async function resolveOrCreatePelangganId(
     })
     .select("id")
     .single<{ id: number }>();
+
+  if (error && error.code === "23505") {
+    const { data: retryByPhone } = await client
+      .from("pelanggan")
+      .select("id")
+      .eq("telepon", safePhone)
+      .maybeSingle<{ id: number }>();
+    if (retryByPhone) return Number(retryByPhone.id);
+  }
 
   if (error || !created) {
     throw new Error(`Gagal menyimpan data pelanggan: ${error?.message || "Unknown error"}`);
@@ -373,6 +399,9 @@ export async function fetchAllBookingsFromSupabase(): Promise<BookingRecord[] | 
   const client = createClient();
   if (!client) return null;
 
+  const { data: authData } = await client.auth.getUser();
+  if (!authData?.user) return null;
+
   const [bookRes, itemRes, payRes, pelRes, userRes, varRes, barRes, katRes] =
     await Promise.all([
       client
@@ -387,7 +416,7 @@ export async function fetchAllBookingsFromSupabase(): Promise<BookingRecord[] | 
         .not("booking_id", "is", null)
         .order("id", { ascending: false }),
       client.from("pelanggan").select("id, nama, telepon, alamat"),
-      client.from("pengguna").select("id, nama_lengkap, peran"),
+      client.rpc("get_staff_directory"),
       client.from("variasi_barang").select("id, barang_id"),
       client.from("barang").select("id, kategori_id"),
       client.from("kategori_barang").select("id, nama"),
@@ -453,10 +482,13 @@ export async function fetchAllBookingsFromSupabase(): Promise<BookingRecord[] | 
     itemsByBooking.set(bId, list);
   });
 
-  const payByBooking = new Map<number, DbPembayaranRow>();
+  const paysByBooking = new Map<number, DbPembayaranRow[]>();
   pays.forEach((p) => {
-    if (p.booking_id && !payByBooking.has(Number(p.booking_id))) {
-      payByBooking.set(Number(p.booking_id), p);
+    if (p.booking_id) {
+      const bId = Number(p.booking_id);
+      const list = paysByBooking.get(bId) || [];
+      list.push(p);
+      paysByBooking.set(bId, list);
     }
   });
 
@@ -466,23 +498,52 @@ export async function fetchAllBookingsFromSupabase(): Promise<BookingRecord[] | 
     const idNum = Number(r.id);
     const pel = pelMap.get(Number(r.pelanggan_id));
     const bItems = itemsByBooking.get(idNum) || [];
-    const dpPay = payByBooking.get(idNum);
+    const bookingPays = paysByBooking.get(idNum) || [];
+    const dpPay = bookingPays[0];
+    const dpPembayaranList: BookingPembayaranEntry[] = [...bookingPays]
+      .sort((a, b) => a.waktu.localeCompare(b.waktu))
+      .map((p) => ({
+        id: String(p.id),
+        nominal: Number(p.nominal) || 0,
+        metode: p.metode as DPMethod,
+        tanggalIso: toJakartaDateString(p.waktu),
+        waktuIso: p.waktu,
+      }));
     const tglMulai = toJakartaDateString(r.tgl_mulai);
     const tglSelesai = toJakartaDateString(r.tgl_selesai);
     const totalBiaya = Number(r.total_sewa) || 0;
+    const diskon = Number(r.diskon) || 0;
     const dpDibayar = Number(r.dp_dibayar) || 0;
     const dpDisepakati = Number(r.dp_disepakati_nominal) || Number(r.dp_wajib_nominal) || dpDibayar;
 
     let dpStatus: DPStatus = "belum";
-    if (r.dp_hangus || r.status === "dibatalkan") {
-      dpStatus = dpDibayar > 0 || r.dp_hangus ? "hangus" : r.dp_diwajibkan ? "belum" : "tidak_perlu";
-    } else if (!r.dp_diwajibkan && dpDisepakati === 0) {
+    if (r.dp_hangus || r.status === "dibatalkan" || r.status === "hangus") {
+      dpStatus =
+        dpDibayar > 0 || r.dp_hangus
+          ? "hangus"
+          : r.dp_diwajibkan
+            ? "belum"
+            : "tidak_perlu";
+    } else if (!r.dp_diwajibkan && dpDisepakati === 0 && dpDibayar === 0) {
       dpStatus = "tidak_perlu";
-    } else if (r.status_pembayaran === "dp_lunas" || r.status_pembayaran === "lunas" || (dpDisepakati > 0 && dpDibayar >= dpDisepakati)) {
+    } else if (
+      r.status_pembayaran === "dp_lunas" ||
+      r.status_pembayaran === "lunas" ||
+      (dpDisepakati > 0 && dpDibayar >= dpDisepakati)
+    ) {
       dpStatus = "lunas";
+    } else if (r.status_pembayaran === "dp_sebagian" || dpDibayar > 0) {
+      dpStatus = "sebagian";
     }
 
-    const dpNominalShown = dpDibayar > 0 ? dpDibayar : dpDisepakati;
+    const dpNominalShown =
+      dpStatus === "hangus"
+        ? Number(r.dp_hangus_nominal) || dpDibayar
+        : dpStatus === "lunas" && dpDibayar > 0
+          ? dpDibayar
+          : dpDisepakati > 0
+            ? dpDisepakati
+            : dpDibayar;
     const dpPersen = totalBiaya > 0 ? Math.round((dpNominalShown / totalBiaya) * 100) : 0;
 
     const riwayat = [
@@ -494,7 +555,9 @@ export async function fetchAllBookingsFromSupabase(): Promise<BookingRecord[] | 
             ? "Draft Booking Dibuat"
             : r.status === "dibatalkan"
               ? "Booking Dibatalkan"
-              : "Booking Disepakati (Selesai)",
+              : r.status === "hangus"
+                ? "Booking Hangus"
+                : "Booking Disepakati (Selesai)",
         catatan: r.catatan || undefined,
       },
     ];
@@ -528,10 +591,14 @@ export async function fetchAllBookingsFromSupabase(): Promise<BookingRecord[] | 
       tanggalPengembalian: tglSelesai,
       jamPengembalian: "20:00 WIB",
       totalBiaya,
+      diskon,
       dpPersen,
       dpNominal: dpNominalShown,
+      dpDibayar,
+      dpDisepakati,
       dpStatus,
       dpMetode: dpPay?.metode as DPMethod | undefined,
+      dpPembayaranList: dpPembayaranList.length > 0 ? dpPembayaranList : undefined,
       sisaPelunasan: Math.max(0, totalBiaya - dpDibayar),
       status: r.status,
       catatan: r.catatan || undefined,
@@ -540,6 +607,7 @@ export async function fetchAllBookingsFromSupabase(): Promise<BookingRecord[] | 
       riwayat,
       alasanPembatalan: r.alasan_batal || undefined,
       waktuPembatalan: r.dibatalkan_pada ? formatDateTimeDisplay(r.dibatalkan_pada) : undefined,
+      waktuPembatalanIso: r.dibatalkan_pada ? toJakartaDateString(r.dibatalkan_pada) : undefined,
       userPembatalan: r.dibatalkan_oleh ? userMap.get(Number(r.dibatalkan_oleh)) : undefined,
       isTodayPickup: r.status === "selesai" && tglMulai === todayWib,
     };
@@ -551,23 +619,47 @@ export async function fetchAllTransaksiSewaFromSupabase(): Promise<TransaksiSewa
   const client = createClient();
   if (!client) return null;
 
-  const [sewaRes, itemRes, payRes, biayaRes, pelRes, userRes, bookRes, varRes, barRes, katRes] =
-    await Promise.all([
-      client.from("transaksi_sewa").select("*").order("id", { ascending: false }),
-      client.from("transaksi_sewa_item").select("*").order("id", { ascending: true }),
-      client
-        .from("pembayaran")
-        .select("id, jenis, metode, nominal, waktu, booking_id, sewa_id")
-        .not("sewa_id", "is", null)
-        .order("id", { ascending: false }),
-      client.from("biaya_tambahan").select("*").order("id", { ascending: true }),
-      client.from("pelanggan").select("id, nama, telepon, alamat"),
-      client.from("pengguna").select("id, nama_lengkap, peran"),
-      client.from("booking").select("id, kode"),
-      client.from("variasi_barang").select("id, barang_id"),
-      client.from("barang").select("id, kategori_id"),
-      client.from("kategori_barang").select("id, nama"),
-    ]);
+  const { data: authData } = await client.auth.getUser();
+  if (!authData?.user) return null;
+
+  const [
+    sewaRes,
+    itemRes,
+    payRes,
+    biayaRes,
+    kembaliRes,
+    sewaUnitRes,
+    pelRes,
+    userRes,
+    bookRes,
+    varRes,
+    barRes,
+    katRes,
+  ] = await Promise.all([
+    client.from("transaksi_sewa").select("*").order("id", { ascending: false }),
+    client.from("transaksi_sewa_item").select("*").order("id", { ascending: true }),
+    client
+      .from("pembayaran")
+      .select("id, jenis, metode, nominal, waktu, booking_id, sewa_id")
+      .or("sewa_id.not.is.null,booking_id.not.is.null")
+      .order("id", { ascending: false }),
+    client.from("biaya_tambahan").select("*").order("id", { ascending: true }),
+    client
+      .from("pengembalian")
+      .select("id, sewa_id, waktu, terlambat_menit, catatan, dicatat_oleh")
+      .order("id", { ascending: false }),
+    client
+      .from("transaksi_sewa_unit")
+      .select("id, sewa_item_id, unit_id, batal, waktu_kembali, kondisi_kembali, unit_barang(kode_unit)")
+      .eq("batal", false)
+      .order("id", { ascending: true }),
+    client.from("pelanggan").select("id, nama, telepon, alamat"),
+    client.rpc("get_staff_directory"),
+    client.from("booking").select("id, kode, dp_dibayar"),
+    client.from("variasi_barang").select("id, barang_id"),
+    client.from("barang").select("id, kategori_id"),
+    client.from("kategori_barang").select("id, nama"),
+  ]);
 
   if (sewaRes.error) {
     throw new Error(`Gagal memuat transaksi penyewaan: ${sewaRes.error.message}`);
@@ -575,14 +667,40 @@ export async function fetchAllTransaksiSewaFromSupabase(): Promise<TransaksiSewa
   if (itemRes.error) {
     throw new Error(`Gagal memuat item penyewaan: ${itemRes.error.message}`);
   }
+  if (payRes.error) {
+    console.warn("[rentalSupabase] Gagal memuat pembayaran sewa:", payRes.error.message);
+  }
+  if (biayaRes.error) {
+    console.warn("[rentalSupabase] Gagal memuat biaya tambahan:", biayaRes.error.message);
+  }
+  if (kembaliRes.error) {
+    console.warn("[rentalSupabase] Gagal memuat data pengembalian:", kembaliRes.error.message);
+  }
 
   const rows = (sewaRes.data || []) as DbTransaksiSewaRow[];
   const items = (itemRes.data || []) as DbTransaksiSewaItemRow[];
   const pays = (payRes.data || []) as DbPembayaranRow[];
   const biayas = (biayaRes.data || []) as DbBiayaTambahanRow[];
+  const kembalis = (kembaliRes.data || []) as Array<{
+    id: number;
+    sewa_id: number;
+    waktu: string;
+    terlambat_menit: number;
+    catatan: string | null;
+    dicatat_oleh: number | null;
+  }>;
+  const sewaUnitsRaw = (sewaUnitRes.data || []) as Array<{
+    id: number;
+    sewa_item_id: number;
+    unit_id: number;
+    batal: boolean;
+    waktu_kembali: string | null;
+    kondisi_kembali: string | null;
+    unit_barang: { kode_unit: string } | Array<{ kode_unit: string }> | null;
+  }>;
   const pels = (pelRes.data || []) as DbPelangganRow[];
   const users = (userRes.data || []) as DbPenggunaRow[];
-  const books = (bookRes.data || []) as Array<{ id: number; kode: string }>;
+  const books = (bookRes.data || []) as Array<{ id: number; kode: string; dp_dibayar?: number }>;
   const vars = (varRes.data || []) as DbVariasiSimple[];
   const bars = (barRes.data || []) as DbBarangSimple[];
   const kats = (katRes.data || []) as DbKategoriSimple[];
@@ -594,7 +712,11 @@ export async function fetchAllTransaksiSewaFromSupabase(): Promise<TransaksiSewa
   users.forEach((u) => userMap.set(Number(u.id), u.nama_lengkap));
 
   const bookCodeMap = new Map<number, string>();
-  books.forEach((b) => bookCodeMap.set(Number(b.id), b.kode));
+  const bookDpMap = new Map<number, number>();
+  books.forEach((b) => {
+    bookCodeMap.set(Number(b.id), b.kode);
+    bookDpMap.set(Number(b.id), Number(b.dp_dibayar) || 0);
+  });
 
   const katMap = new Map<number, string>();
   kats.forEach((k) => katMap.set(Number(k.id), k.nama));
@@ -635,12 +757,19 @@ export async function fetchAllTransaksiSewaFromSupabase(): Promise<TransaksiSewa
   });
 
   const paysBySewa = new Map<number, DbPembayaranRow[]>();
+  const unlinkedBookingPays = new Map<number, DbPembayaranRow[]>();
   pays.forEach((p) => {
-    if (!p.sewa_id) return;
-    const sId = Number(p.sewa_id);
-    const list = paysBySewa.get(sId) || [];
-    list.push(p);
-    paysBySewa.set(sId, list);
+    if (p.sewa_id) {
+      const sId = Number(p.sewa_id);
+      const list = paysBySewa.get(sId) || [];
+      list.push(p);
+      paysBySewa.set(sId, list);
+    } else if (p.booking_id) {
+      const bId = Number(p.booking_id);
+      const list = unlinkedBookingPays.get(bId) || [];
+      list.push(p);
+      unlinkedBookingPays.set(bId, list);
+    }
   });
 
   const biayaBySewa = new Map<number, DbBiayaTambahanRow[]>();
@@ -651,25 +780,79 @@ export async function fetchAllTransaksiSewaFromSupabase(): Promise<TransaksiSewa
     biayaBySewa.set(sId, list);
   });
 
+  const itemMetaById = new Map<number, { sewaId: number; nama: string }>();
+  items.forEach((it) => {
+    itemMetaById.set(Number(it.id), {
+      sewaId: Number(it.sewa_id),
+      nama: it.nama_snapshot,
+    });
+  });
+
+  const assignedUnitsBySewa = new Map<number, SewaAssignedUnit[]>();
+  sewaUnitsRaw.forEach((su) => {
+    const meta = itemMetaById.get(Number(su.sewa_item_id));
+    if (!meta) return;
+    const ubObj = Array.isArray(su.unit_barang) ? su.unit_barang[0] : su.unit_barang;
+    const list = assignedUnitsBySewa.get(meta.sewaId) || [];
+    list.push({
+      sewaUnitId: String(su.id),
+      unitId: String(su.unit_id),
+      kodeUnit: ubObj?.kode_unit || `UNIT-${su.unit_id}`,
+      namaBarang: meta.nama,
+      waktuKembali: su.waktu_kembali,
+      kondisiKembali: su.kondisi_kembali,
+    });
+    assignedUnitsBySewa.set(meta.sewaId, list);
+  });
+
+  const kembaliBySewa = new Map<number, typeof kembalis>();
+  kembalis.forEach((km) => {
+    const sId = Number(km.sewa_id);
+    const list = kembaliBySewa.get(sId) || [];
+    list.push(km);
+    kembaliBySewa.set(sId, list);
+  });
+
   return rows.map((r) => {
     const sId = Number(r.id);
     const pel = pelMap.get(Number(r.pelanggan_id));
     const sItems = itemsBySewa.get(sId) || [];
-    const sPays = paysBySewa.get(sId) || [];
+    const directPays = paysBySewa.get(sId) || [];
+    const extraBookingPays = r.booking_id ? unlinkedBookingPays.get(Number(r.booking_id)) || [] : [];
+    const seenPayIds = new Set<number>();
+    const sPays: DbPembayaranRow[] = [];
+    for (const p of [...directPays, ...extraBookingPays]) {
+      const pid = Number(p.id);
+      if (seenPayIds.has(pid)) continue;
+      seenPayIds.add(pid);
+      sPays.push(p);
+    }
     const sBiayas = biayaBySewa.get(sId) || [];
+    const sKembalis = kembaliBySewa.get(sId) || [];
+    const sAssignedUnits = assignedUnitsBySewa.get(sId) || [];
     const bKode = r.booking_id ? bookCodeMap.get(Number(r.booking_id)) : undefined;
+    const bDpDibayar = r.booking_id ? bookDpMap.get(Number(r.booking_id)) || 0 : 0;
+
+    const maxTerlambatMenit = sKembalis.reduce(
+      (max, km) => Math.max(max, Number(km.terlambat_menit) || 0),
+      0
+    );
+    const terlambatHari =
+      maxTerlambatMenit > 0 ? Math.max(1, Math.ceil(maxTerlambatMenit / (24 * 60))) : undefined;
 
     const tglMulai = toJakartaDateString(r.tgl_mulai);
     const tglSelesai = toJakartaDateString(r.tgl_selesai);
     const totalSewa = Number(r.total_sewa) || 0;
     const totalBiayaTambahan = Number(r.total_biaya_tambahan) || 0;
     const totalTagihan = totalSewa + totalBiayaTambahan;
-    const totalDibayar = Number(r.total_dibayar) || 0;
-    const sisaTagihan = Math.max(0, totalTagihan - totalDibayar);
 
-    const dpNominal = sPays
+    const dpFromPays = sPays
       .filter((p) => p.jenis === "dp")
       .reduce((sum, p) => sum + Number(p.nominal || 0), 0);
+    const dpNominal = dpFromPays > 0 ? dpFromPays : bDpDibayar;
+
+    const totalDibayar = Math.max(Number(r.total_dibayar) || 0, dpNominal);
+    const sisaTagihan = Math.max(0, totalTagihan - totalDibayar);
     const pelunasanPay = sPays.find((p) => p.jenis === "pelunasan") || sPays[0];
 
     const barangSummary =
@@ -677,8 +860,63 @@ export async function fetchAllTransaksiSewaFromSupabase(): Promise<TransaksiSewa
         ? sItems.map((it) => `${it.nama} ×${it.jumlah}`).join(", ")
         : "-";
 
-    const statusBayar = r.status_pembayaran === "lunas" ? "lunas" : "belum_lunas";
+    const statusBayar = sisaTagihan === 0 || r.status_pembayaran === "lunas" ? "lunas" : "belum_lunas";
     const biayaKet = sBiayas.length > 0 ? sBiayas.map((b) => b.alasan).join("; ") : undefined;
+
+    const creatorName =
+      (r.dibuat_oleh ? userMap.get(Number(r.dibuat_oleh)) : undefined) || "Admin Toko";
+    const riwayat: SewaAuditLog[] = [
+      {
+        waktu: formatDateTimeDisplay(r.dibuat_pada),
+        user: creatorName,
+        aksi: r.booking_id
+          ? `Transaksi dari Booking ${bKode || r.booking_id}`
+          : "Transaksi Sewa Langsung Dibuat",
+        catatan: r.catatan || undefined,
+      },
+    ];
+    if (r.waktu_pengambilan) {
+      riwayat.unshift({
+        waktu: formatDateTimeDisplay(r.waktu_pengambilan),
+        user: creatorName,
+        aksi: "Serah Terima & Pengambilan Barang",
+        catatan: r.jaminan_jenis ? `Jaminan: ${r.jaminan_jenis}` : undefined,
+      });
+    }
+    sKembalis.forEach((km) => {
+      riwayat.unshift({
+        waktu: formatDateTimeDisplay(km.waktu),
+        user: (km.dicatat_oleh ? userMap.get(Number(km.dicatat_oleh)) : undefined) || "Admin Toko",
+        aksi:
+          r.status_pengembalian === "seluruhnya"
+            ? "Pengembalian Barang Selesai"
+            : "Pengembalian Barang Sebagian",
+        catatan: km.catatan || undefined,
+      });
+    });
+
+    const pembayaranList: SewaPembayaranEntry[] = [...sPays]
+      .filter((p) => p.jenis !== "penjualan")
+      .sort((a, b) => a.waktu.localeCompare(b.waktu))
+      .map((p) => ({
+        id: String(p.id),
+        jenis: p.jenis as "dp" | "pelunasan" | "biaya_tambahan",
+        metode: p.metode,
+        nominal: Number(p.nominal) || 0,
+        tanggalIso: toJakartaDateString(p.waktu),
+        waktuIso: p.waktu,
+      }));
+
+    const biayaTambahanList: SewaBiayaTambahanEntry[] = [...sBiayas]
+      .sort((a, b) => a.waktu.localeCompare(b.waktu))
+      .map((b) => ({
+        id: String(b.id),
+        jenis: b.jenis,
+        nominal: Number(b.nominal) || 0,
+        alasan: b.alasan,
+        tanggalIso: toJakartaDateString(b.waktu),
+        waktuIso: b.waktu,
+      }));
 
     return {
       id: String(sId),
@@ -699,15 +937,22 @@ export async function fetchAllTransaksiSewaFromSupabase(): Promise<TransaksiSewa
       durasiHari: Number(r.durasi_hari) || 1,
       periodeDisplay: `${formatDateShortId(tglMulai)} - ${formatDateShortId(tglSelesai)}`,
       items: sItems,
+      assignedUnits: sAssignedUnits.length > 0 ? sAssignedUnits : undefined,
       barangDiPelanggan: barangSummary,
+      diskon: Number(r.diskon) || 0,
+      totalSewa,
       totalTagihan,
       dpNominal,
+      totalDibayar,
       sisaTagihan,
+      pembayaranList: pembayaranList.length > 0 ? pembayaranList : undefined,
+      biayaTambahanList: biayaTambahanList.length > 0 ? biayaTambahanList : undefined,
       statusPengambilan: r.status_pengambilan,
       status: statusBayar,
       statusPembayaran: statusBayar,
       statusOperasional: r.status,
       statusPengembalian: r.status_pengembalian,
+      terlambatHari,
       tglKembaliDisplay: `${formatDateShortId(tglSelesai)} (s.d. 21.00)`,
       tglDiambilDisplay: r.waktu_pengambilan
         ? formatDateShortId(toJakartaDateString(r.waktu_pengambilan))
@@ -718,18 +963,9 @@ export async function fetchAllTransaksiSewaFromSupabase(): Promise<TransaksiSewa
       statusJaminan: r.jaminan_dikembalikan_pada ? "dikembalikan" : "disimpan",
       metodePelunasan: pelunasanPay?.metode,
       waktuPengambilanAktual: formatIsoToShortSqlTime(r.waktu_pengambilan),
-      dibuatOleh: (r.dibuat_oleh ? userMap.get(Number(r.dibuat_oleh)) : undefined) || "Admin Toko",
+      dibuatOleh: creatorName,
       waktuDibuat: formatIsoToShortSqlTime(r.dibuat_pada) || formatDateTimeDisplay(r.dibuat_pada),
-      riwayat: [
-        {
-          waktu: formatDateTimeDisplay(r.dibuat_pada),
-          user: (r.dibuat_oleh ? userMap.get(Number(r.dibuat_oleh)) : undefined) || "Admin Toko",
-          aksi: r.booking_id
-            ? `Transaksi dari Booking ${bKode || r.booking_id}`
-            : "Transaksi Sewa Langsung Dibuat",
-          catatan: r.catatan || undefined,
-        },
-      ],
+      riwayat,
     };
   });
 }
@@ -758,6 +994,7 @@ export async function syncSaveBookingToSupabase(
     (booking.items || []).map((it) => resolveBookingOrSewaItemInsert(client, it, booking.durasiHari))
   );
 
+  const targetDpNominal = Math.max(0, Math.round(booking.dpDisepakati ?? booking.dpNominal ?? 0));
   const isExisting = isNumericDbId(booking.id);
   const bookingPayload = {
     pelanggan_id: pelangganId,
@@ -768,9 +1005,9 @@ export async function syncSaveBookingToSupabase(
     tgl_selesai: tglSelesaiIso,
     diskon: 0,
     total_sewa: Math.max(0, Math.round(booking.totalBiaya)),
-    dp_diwajibkan: booking.dpStatus !== "tidak_perlu" && booking.dpNominal > 0,
-    dp_wajib_nominal: Math.max(0, Math.round(booking.dpNominal || 0)),
-    dp_disepakati_nominal: Math.max(0, Math.round(booking.dpNominal || 0)),
+    dp_diwajibkan: booking.dpStatus !== "tidak_perlu" && targetDpNominal > 0,
+    dp_wajib_nominal: booking.dpStatus !== "tidak_perlu" ? targetDpNominal : 0,
+    dp_disepakati_nominal: targetDpNominal,
     catatan: booking.catatan?.trim() || null,
     diubah_pada: new Date().toISOString(),
   };
@@ -807,42 +1044,62 @@ export async function syncSaveBookingToSupabase(
     savedKode = data.kode;
   }
 
-  if (resolvedItems.length > 0) {
-    const { error: itemErr } = await client
-      .from("booking_item")
-      .insert(resolvedItems.map((it) => ({ booking_id: bookingDbId, ...it })));
-    if (itemErr) {
-      throw new Error(`Gagal menyimpan rincian item booking: ${itemErr.message}`);
+  try {
+    if (resolvedItems.length > 0) {
+      const { error: itemErr } = await client
+        .from("booking_item")
+        .insert(resolvedItems.map((it) => ({ booking_id: bookingDbId, ...it })));
+      if (itemErr) {
+        throw new Error(`Gagal menyimpan rincian item booking: ${itemErr.message}`);
+      }
     }
-  }
 
-  // Kelola pembayaran DP jika dibayar
-  const paidDpAmount =
-    dpDiterimaSekarang !== undefined
+    // Kelola pembayaran DP: hanya timpa jika caller secara eksplisit mengirim dpDiterimaSekarang
+    const hasExplicitDpAmount = dpDiterimaSekarang !== undefined;
+    const paidDpAmount = hasExplicitDpAmount
       ? Math.max(0, Math.round(dpDiterimaSekarang))
-      : booking.dpStatus === "lunas"
-        ? Math.max(0, Math.round(booking.dpNominal || 0))
-        : 0;
+      : !isExisting && booking.dpStatus === "lunas"
+        ? targetDpNominal
+        : !isExisting && booking.dpDibayar !== undefined
+          ? Math.max(0, Math.round(booking.dpDibayar))
+          : null;
 
-  await client
-    .from("pembayaran")
-    .delete()
-    .eq("booking_id", bookingDbId)
-    .eq("jenis", "dp")
-    .is("sewa_id", null);
-
-  if (paidDpAmount > 0) {
-    const { error: payErr } = await client.from("pembayaran").insert({
-      jenis: "dp",
-      metode: booking.dpMetode || "tunai",
-      nominal: paidDpAmount,
-      booking_id: bookingDbId,
-      keterangan: `DP booking ${savedKode}`,
-      dicatat_oleh: actor.id,
-    });
-    if (payErr) {
-      throw new Error(`Gagal mencatat DP booking: ${payErr.message}`);
+    if (isExisting && (hasExplicitDpAmount || booking.dpStatus === "belum")) {
+      await client
+        .from("pembayaran")
+        .delete()
+        .eq("booking_id", bookingDbId)
+        .eq("jenis", "dp");
     }
+
+    if (paidDpAmount !== null && paidDpAmount > 0) {
+      const { data: linkedSewa } = isExisting
+        ? await client
+            .from("transaksi_sewa")
+            .select("id")
+            .eq("booking_id", bookingDbId)
+            .maybeSingle<{ id: number }>()
+        : { data: null };
+
+      const { error: payErr } = await client.from("pembayaran").insert({
+        jenis: "dp",
+        metode: booking.dpMetode || "tunai",
+        nominal: paidDpAmount,
+        booking_id: bookingDbId,
+        sewa_id: linkedSewa?.id || null,
+        keterangan: `DP booking ${savedKode}`,
+        dicatat_oleh: actor.id,
+      });
+      if (payErr) {
+        throw new Error(`Gagal mencatat DP booking: ${payErr.message}`);
+      }
+    }
+  } catch (err) {
+    if (!isExisting) {
+      await client.from("pembayaran").delete().eq("booking_id", bookingDbId).is("sewa_id", null);
+      await client.from("booking").delete().eq("id", bookingDbId);
+    }
+    throw err;
   }
 
   return {
@@ -887,17 +1144,100 @@ export async function syncCancelBookingInSupabase(
   }
 }
 
-export async function syncDeleteBookingInSupabase(bookingId: string): Promise<void> {
+export async function syncDeleteBookingInSupabase(
+  bookingId: string,
+  alasan: string = "Dihapus oleh Admin"
+): Promise<void> {
   if (!isNumericDbId(bookingId) || !isSupabaseConfigured()) return;
   const client = createClient();
   if (!client) return;
 
   const bId = Number(bookingId);
+  const { data: bookingRow, error: fetchErr } = await client
+    .from("booking")
+    .select("id, status, kode")
+    .eq("id", bId)
+    .maybeSingle<{ id: number; status: BookingStatus; kode: string }>();
+
+  if (fetchErr) {
+    throw new Error(`Gagal memeriksa data booking: ${fetchErr.message}`);
+  }
+  if (!bookingRow) return;
+
+  // Draft memakai soft-delete sesuai constraint DB ck_booking_hapus
+  if (bookingRow.status === "draft") {
+    const { error: softErr } = await client
+      .from("booking")
+      .update({
+        dihapus_pada: new Date().toISOString(),
+        alasan_hapus: alasan.trim() || "Dihapus oleh Admin",
+        diubah_pada: new Date().toISOString(),
+      })
+      .eq("id", bId);
+    if (softErr) {
+      throw new Error(`Gagal menghapus draft booking: ${softErr.message}`);
+    }
+    return;
+  }
+
+  const { data: linkedSewa } = await client
+    .from("transaksi_sewa")
+    .select("id, kode, status_pengambilan")
+    .eq("booking_id", bId)
+    .maybeSingle<{ id: number; kode: string; status_pengambilan: string }>();
+
+  if (linkedSewa) {
+    throw new Error(
+      `Booking ${bookingRow.kode} sudah terhubung dengan Transaksi Sewa ${linkedSewa.kode}. Hapus atau selesaikan transaksinya terlebih dahulu.`
+    );
+  }
+
   await client.from("pembayaran").delete().eq("booking_id", bId).is("sewa_id", null);
 
   const { error } = await client.from("booking").delete().eq("id", bId);
   if (error) {
     throw new Error(`Gagal menghapus booking: ${error.message}`);
+  }
+}
+
+async function releaseAllocatedUnitsBySewaId(
+  client: SupabaseClient,
+  sewaId: number,
+  actorId: number | null,
+  reasonNote: string
+): Promise<void> {
+  const { data: sewaItems } = await client
+    .from("transaksi_sewa_item")
+    .select("id")
+    .eq("sewa_id", sewaId);
+
+  const sewaItemIds = ((sewaItems || []) as Array<{ id: number }>).map((i) => i.id);
+  if (sewaItemIds.length === 0) return;
+
+  const { data: unitLinks } = await client
+    .from("transaksi_sewa_unit")
+    .select("id, unit_id")
+    .in("sewa_item_id", sewaItemIds)
+    .eq("batal", false)
+    .is("waktu_kembali", null);
+
+  const links = (unitLinks || []) as Array<{ id: number; unit_id: number }>;
+  for (const ul of links) {
+    await client
+      .from("transaksi_sewa_unit")
+      .update({ batal: true })
+      .eq("id", ul.id);
+    await client
+      .from("unit_barang")
+      .update({ kondisi: "tersedia" })
+      .eq("id", ul.unit_id);
+    await client.from("riwayat_kondisi_unit").insert({
+      unit_id: ul.unit_id,
+      kondisi_lama: "disewa",
+      kondisi_baru: "tersedia",
+      catatan: reasonNote,
+      pengguna_id: actorId,
+    });
   }
 }
 
@@ -908,50 +1248,87 @@ async function allocatePhysicalUnitsForSewa(
   selesaiIso: string,
   actorId: number | null
 ): Promise<void> {
-  const { data: sewaItems } = await client
+  const { data: sewaItems, error: itemsErr } = await client
     .from("transaksi_sewa_item")
-    .select("id, tipe, variasi_id, jumlah, isi_paket_snapshot")
+    .select("id, tipe, variasi_id, nama_snapshot, jumlah, isi_paket_snapshot")
     .eq("sewa_id", sewaId);
 
+  if (itemsErr) {
+    throw new Error(`Gagal membaca item transaksi untuk alokasi unit: ${itemsErr.message}`);
+  }
   if (!sewaItems || sewaItems.length === 0) return;
 
-  for (const it of sewaItems as DbTransaksiSewaItemRow[]) {
-    const reqList: Array<{ variasiId: number; qty: number }> = [];
-    if (it.tipe === "barang" && it.variasi_id) {
-      reqList.push({ variasiId: Number(it.variasi_id), qty: Number(it.jumlah) || 1 });
-    } else if (it.tipe === "paket" && Array.isArray(it.isi_paket_snapshot)) {
-      it.isi_paket_snapshot.forEach((comp) => {
-        if (comp.variasi_id) {
-          reqList.push({
-            variasiId: Number(comp.variasi_id),
-            qty: (Number(comp.jumlah) || 1) * (Number(it.jumlah) || 1),
-          });
-        }
-      });
-    }
+  const allocatedSoFar: Array<{ sewaUnitId: number; unitId: number }> = [];
 
-    for (const req of reqList) {
-      const { data: availableUnits } = await client
-        .from("unit_barang")
-        .select("id")
-        .eq("variasi_id", req.variasiId)
-        .eq("kondisi", "tersedia")
-        .order("id", { ascending: true })
-        .limit(req.qty);
-
-      const unitsToAssign = (availableUnits || []) as Array<{ id: number }>;
-      for (const u of unitsToAssign) {
-        const { error: uInsErr } = await client.from("transaksi_sewa_unit").insert({
-          sewa_item_id: it.id,
-          unit_id: u.id,
-          mulai: mulaiIso,
-          selesai: selesaiIso,
+  try {
+    for (const it of sewaItems as DbTransaksiSewaItemRow[]) {
+      const reqList: Array<{ variasiId: number; qty: number; label: string }> = [];
+      if (it.tipe === "barang" && it.variasi_id) {
+        reqList.push({
+          variasiId: Number(it.variasi_id),
+          qty: Number(it.jumlah) || 1,
+          label: it.nama_snapshot,
         });
-        if (!uInsErr) {
-          await client
+      } else if (it.tipe === "paket" && Array.isArray(it.isi_paket_snapshot)) {
+        it.isi_paket_snapshot.forEach((comp) => {
+          if (comp.variasi_id) {
+            reqList.push({
+              variasiId: Number(comp.variasi_id),
+              qty: (Number(comp.jumlah) || 1) * (Number(it.jumlah) || 1),
+              label: `${it.nama_snapshot} (${comp.nama})`,
+            });
+          }
+        });
+      }
+
+      for (const req of reqList) {
+        const { data: availableUnits, error: availErr } = await client
+          .from("unit_barang")
+          .select("id")
+          .eq("variasi_id", req.variasiId)
+          .eq("kondisi", "tersedia")
+          .order("id", { ascending: true })
+          .limit(req.qty);
+
+        if (availErr) {
+          throw new Error(`Gagal mengecek stok unit untuk "${req.label}": ${availErr.message}`);
+        }
+
+        const unitsToAssign = (availableUnits || []) as Array<{ id: number }>;
+        if (unitsToAssign.length < req.qty) {
+          throw new Error(
+            `Stok unit fisik "${req.label}" berstatus Tersedia tidak mencukupi (dibutuhkan ${req.qty}, tersedia ${unitsToAssign.length}).`
+          );
+        }
+
+        for (const u of unitsToAssign) {
+          const { data: insLink, error: uInsErr } = await client
+            .from("transaksi_sewa_unit")
+            .insert({
+              sewa_item_id: it.id,
+              unit_id: u.id,
+              mulai: mulaiIso,
+              selesai: selesaiIso,
+            })
+            .select("id")
+            .single<{ id: number }>();
+
+          if (uInsErr || !insLink) {
+            throw new Error(
+              `Gagal mengalokasikan unit #${u.id} untuk "${req.label}": ${uInsErr?.message || "Bentrok jadwal unit."}`
+            );
+          }
+
+          allocatedSoFar.push({ sewaUnitId: Number(insLink.id), unitId: Number(u.id) });
+
+          const { error: uUpdErr } = await client
             .from("unit_barang")
             .update({ kondisi: "disewa" })
             .eq("id", u.id);
+          if (uUpdErr) {
+            throw new Error(`Gagal memperbarui kondisi unit #${u.id}: ${uUpdErr.message}`);
+          }
+
           await client.from("riwayat_kondisi_unit").insert({
             unit_id: u.id,
             kondisi_lama: "tersedia",
@@ -962,6 +1339,12 @@ async function allocatePhysicalUnitsForSewa(
         }
       }
     }
+  } catch (err) {
+    for (const alloc of allocatedSoFar) {
+      await client.from("unit_barang").update({ kondisi: "tersedia" }).eq("id", alloc.unitId);
+      await client.from("transaksi_sewa_unit").delete().eq("id", alloc.sewaUnitId);
+    }
+    throw err;
   }
 }
 
@@ -977,6 +1360,22 @@ export async function syncCreateTransaksiSewaToSupabase(
   const actor = await resolveFallbackStaffActor(client);
   const pelangganId = await resolveOrCreatePelangganId(client, tx.pelanggan);
   const bookingDbId = tx.bookingId && isNumericDbId(tx.bookingId) ? Number(tx.bookingId) : null;
+
+  if (bookingDbId) {
+    const { data: existingByBooking } = await client
+      .from("transaksi_sewa")
+      .select("id, kode")
+      .eq("booking_id", bookingDbId)
+      .maybeSingle<{ id: number; kode: string }>();
+
+    if (existingByBooking) {
+      return {
+        ...tx,
+        id: String(existingByBooking.id),
+        kode: existingByBooking.kode,
+      };
+    }
+  }
 
   const tglMulaiIso = `${tx.tglMulai}T08:00:00+07:00`;
   const tglSelesaiIso = `${tx.tglSelesai}T21:00:00+07:00`;
@@ -1065,6 +1464,17 @@ export async function syncCreateTransaksiSewaToSupabase(
       await allocatePhysicalUnitsForSewa(client, sewaId, tglMulaiIso, tglSelesaiIso, actor.id);
     }
   } catch (err) {
+    await releaseAllocatedUnitsBySewaId(
+      client,
+      sewaId,
+      actor.id,
+      `Rollback gagal simpan transaksi #${sewaId}`
+    );
+    await client
+      .from("pembayaran")
+      .update({ sewa_id: null })
+      .eq("sewa_id", sewaId)
+      .not("booking_id", "is", null);
     await client.from("pembayaran").delete().eq("sewa_id", sewaId).is("booking_id", null);
     await client.from("transaksi_sewa").delete().eq("id", sewaId);
     throw err;
@@ -1133,6 +1543,24 @@ export async function syncUpdateTransaksiSewaToSupabase(
       throw new Error(`Gagal memperbarui item transaksi sewa: ${insErr.message}`);
     }
   }
+
+  // Sinkronkan ulang status_pembayaran setelah total_sewa berubah
+  const { data: sewaMeta } = await client
+    .from("transaksi_sewa")
+    .select("total_sewa, total_biaya_tambahan, total_dibayar")
+    .eq("id", sewaId)
+    .maybeSingle<{ total_sewa: number; total_biaya_tambahan: number; total_dibayar: number }>();
+
+  if (sewaMeta) {
+    const totalDue = Number(sewaMeta.total_sewa || 0) + Number(sewaMeta.total_biaya_tambahan || 0);
+    const totalPaid = Number(sewaMeta.total_dibayar || 0);
+    const nextStatusPembayaran =
+      totalPaid <= 0 ? "belum_dibayar" : totalPaid >= totalDue ? "lunas" : "belum_lunas";
+    await client
+      .from("transaksi_sewa")
+      .update({ status_pembayaran: nextStatusPembayaran })
+      .eq("id", sewaId);
+  }
 }
 
 export async function syncHandoverTransaksiSewaToSupabase(
@@ -1148,6 +1576,8 @@ export async function syncHandoverTransaksiSewaToSupabase(
   const tglMulaiIso = `${tx.tglMulai}T08:00:00+07:00`;
   const tglSelesaiIso = `${tx.tglSelesai}T21:00:00+07:00`;
 
+  let insertedPaymentId: number | null = null;
+
   const { error: updErr } = await client
     .from("transaksi_sewa")
     .update({
@@ -1162,21 +1592,41 @@ export async function syncHandoverTransaksiSewaToSupabase(
     throw new Error(`Gagal mencatat serah terima: ${updErr.message}`);
   }
 
-  if (pelunasanNominal > 0) {
-    const { error: payErr } = await client.from("pembayaran").insert({
-      jenis: "pelunasan",
-      metode: tx.metodePelunasan || "tunai",
-      nominal: Math.round(pelunasanNominal),
-      sewa_id: sewaId,
-      keterangan: `Pelunasan serah terima ${tx.kode}`,
-      dicatat_oleh: actor.id,
-    });
-    if (payErr) {
-      throw new Error(`Gagal mencatat pembayaran pelunasan: ${payErr.message}`);
+  try {
+    if (pelunasanNominal > 0) {
+      const { data: payRow, error: payErr } = await client
+        .from("pembayaran")
+        .insert({
+          jenis: "pelunasan",
+          metode: tx.metodePelunasan || "tunai",
+          nominal: Math.round(pelunasanNominal),
+          sewa_id: sewaId,
+          keterangan: `Pelunasan serah terima ${tx.kode}`,
+          dicatat_oleh: actor.id,
+        })
+        .select("id")
+        .single<{ id: number }>();
+      if (payErr) {
+        throw new Error(`Gagal mencatat pembayaran pelunasan: ${payErr.message}`);
+      }
+      insertedPaymentId = payRow ? Number(payRow.id) : null;
     }
-  }
 
-  await allocatePhysicalUnitsForSewa(client, sewaId, tglMulaiIso, tglSelesaiIso, actor.id);
+    await allocatePhysicalUnitsForSewa(client, sewaId, tglMulaiIso, tglSelesaiIso, actor.id);
+  } catch (err) {
+    if (insertedPaymentId) {
+      await client.from("pembayaran").delete().eq("id", insertedPaymentId);
+    }
+    await client
+      .from("transaksi_sewa")
+      .update({
+        status_pengambilan: "belum_diambil",
+        waktu_pengambilan: null,
+        diubah_pada: new Date().toISOString(),
+      })
+      .eq("id", sewaId);
+    throw err;
+  }
 }
 
 export async function syncDeleteTransaksiSewaInSupabase(sewaId: string): Promise<void> {
@@ -1185,8 +1635,25 @@ export async function syncDeleteTransaksiSewaInSupabase(sewaId: string): Promise
   if (!client) return;
 
   const idNum = Number(sewaId);
+  const actor = await resolveFallbackStaffActor(client);
+
+  // Lepaskan seluruh unit fisik yang belum dikembalikan kembali ke Tersedia sebelum transaksi dihapus
+  await releaseAllocatedUnitsBySewaId(
+    client,
+    idNum,
+    actor.id,
+    `Transaksi sewa #${idNum} dihapus — unit dilepas kembali ke Tersedia`
+  );
+
+  // Putuskan tautan DP booking agar trigger/FK pembayaran tidak menghalangi penghapusan
+  await client
+    .from("pembayaran")
+    .update({ sewa_id: null })
+    .eq("sewa_id", idNum)
+    .not("booking_id", "is", null);
   await client.from("pembayaran").delete().eq("sewa_id", idNum).is("booking_id", null);
-  await client.from("pembayaran").update({ sewa_id: null }).eq("sewa_id", idNum);
+  await client.from("biaya_tambahan").delete().eq("sewa_id", idNum);
+  await client.from("pengembalian").delete().eq("sewa_id", idNum);
 
   const { error } = await client.from("transaksi_sewa").delete().eq("id", idNum);
   if (error) {
@@ -1194,12 +1661,27 @@ export async function syncDeleteTransaksiSewaInSupabase(sewaId: string): Promise
   }
 }
 
+export type KondisiKembaliDb =
+  | "baik"
+  | "perlu_cuci"
+  | "perlu_persiapan"
+  | "rusak"
+  | "hilang"
+  | "tidak_lengkap";
+
+export type KondisiSetelahDb = "tersedia" | "dicuci" | "persiapan" | "rusak" | "perawatan";
+
 export async function syncSelesaikanPengembalianToSupabase(
   trxId: string,
   data: {
     statusPengembalian: StatusPengembalian;
     biayaTambahan?: number;
     biayaTambahanKet?: string;
+    biayaTambahanDibayar?: boolean;
+    metodeBiayaTambahan?: MetodePembayaran;
+    kondisiUnit?: KondisiKembaliDb;
+    kondisiSetelah?: KondisiSetelahDb;
+    returnedSewaUnitIds?: number[];
     catatan?: string;
     kembalikanJaminan: boolean;
     terlambatMenit?: number;
@@ -1237,17 +1719,32 @@ export async function syncSelesaikanPengembalianToSupabase(
         : lowerKet.includes("hilang")
           ? "kehilangan"
           : "denda_keterlambatan";
+    const nominalBulat = Math.round(data.biayaTambahan);
 
     const { error: btErr } = await client.from("biaya_tambahan").insert({
       sewa_id: sewaId,
       pengembalian_id: kembaliRow.id,
       jenis: jenisBiaya,
-      nominal: Math.round(data.biayaTambahan),
+      nominal: nominalBulat,
       alasan: ket,
       dicatat_oleh: actor.id,
     });
     if (btErr) {
       throw new Error(`Gagal mencatat biaya tambahan: ${btErr.message}`);
+    }
+
+    if (data.biayaTambahanDibayar !== false) {
+      const { error: payBtErr } = await client.from("pembayaran").insert({
+        jenis: "biaya_tambahan",
+        metode: data.metodeBiayaTambahan || "tunai",
+        nominal: nominalBulat,
+        sewa_id: sewaId,
+        keterangan: `Pembayaran biaya tambahan: ${ket}`,
+        dicatat_oleh: actor.id,
+      });
+      if (payBtErr) {
+        throw new Error(`Gagal mencatat pembayaran biaya tambahan: ${payBtErr.message}`);
+      }
     }
   }
 
@@ -1268,48 +1765,66 @@ export async function syncSelesaikanPengembalianToSupabase(
     throw new Error(`Gagal memperbarui status pengembalian: ${updErr.message}`);
   }
 
-  // Kembalikan unit fisik yang dialokasikan saat pengembalian penuh selesai
-  if (data.statusPengembalian === "seluruhnya") {
-    const { data: itemIds } = await client
-      .from("transaksi_sewa_item")
-      .select("id")
-      .eq("sewa_id", sewaId);
+  // Perbarui kondisi unit fisik yang dikembalikan (seluruhnya atau bertahap/sebagian)
+  const { data: itemIds } = await client
+    .from("transaksi_sewa_item")
+    .select("id")
+    .eq("sewa_id", sewaId);
 
-    const sewaItemIds = ((itemIds || []) as Array<{ id: number }>).map((i) => i.id);
-    if (sewaItemIds.length > 0) {
-      const { data: unitLinks } = await client
+  const sewaItemIds = ((itemIds || []) as Array<{ id: number }>).map((i) => i.id);
+  if (sewaItemIds.length > 0) {
+    const { data: unitLinks } = await client
+      .from("transaksi_sewa_unit")
+      .select("id, unit_id")
+      .in("sewa_item_id", sewaItemIds)
+      .eq("batal", false)
+      .is("waktu_kembali", null);
+
+    const pendingLinks = (unitLinks || []) as Array<{ id: number; unit_id: number }>;
+    const targetLinks =
+      data.statusPengembalian === "seluruhnya"
+        ? pendingLinks
+        : data.returnedSewaUnitIds && data.returnedSewaUnitIds.length > 0
+          ? pendingLinks.filter((ul) => data.returnedSewaUnitIds!.includes(Number(ul.id)))
+          : [];
+
+    const kondisiKembali: KondisiKembaliDb = data.kondisiUnit || "baik";
+    const kondisiSetelah: KondisiSetelahDb =
+      data.kondisiSetelah ||
+      (kondisiKembali === "rusak" || kondisiKembali === "hilang" || kondisiKembali === "tidak_lengkap"
+        ? "rusak"
+        : kondisiKembali === "perlu_cuci"
+          ? "dicuci"
+          : kondisiKembali === "perlu_persiapan"
+            ? "persiapan"
+            : "tersedia");
+
+    for (const ul of targetLinks) {
+      await client
         .from("transaksi_sewa_unit")
-        .select("id, unit_id")
-        .in("sewa_item_id", sewaItemIds)
-        .is("waktu_kembali", null);
+        .update({ waktu_kembali: nowIso, kondisi_kembali: kondisiKembali })
+        .eq("id", ul.id);
 
-      for (const ul of (unitLinks || []) as Array<{ id: number; unit_id: number }>) {
-        await client
-          .from("transaksi_sewa_unit")
-          .update({ waktu_kembali: nowIso, kondisi_kembali: "baik" })
-          .eq("id", ul.id);
+      await client.from("pengembalian_detail").insert({
+        pengembalian_id: kembaliRow.id,
+        sewa_unit_id: ul.id,
+        kondisi: kondisiKembali,
+        kondisi_setelah: kondisiSetelah,
+        keterangan: data.catatan?.trim() || null,
+      });
 
-        await client.from("pengembalian_detail").insert({
-          pengembalian_id: kembaliRow.id,
-          sewa_unit_id: ul.id,
-          kondisi: "baik",
-          kondisi_setelah: "tersedia",
-          keterangan: data.catatan?.trim() || null,
-        });
+      await client
+        .from("unit_barang")
+        .update({ kondisi: kondisiSetelah })
+        .eq("id", ul.unit_id);
 
-        await client
-          .from("unit_barang")
-          .update({ kondisi: "tersedia" })
-          .eq("id", ul.unit_id);
-
-        await client.from("riwayat_kondisi_unit").insert({
-          unit_id: ul.unit_id,
-          kondisi_lama: "disewa",
-          kondisi_baru: "tersedia",
-          catatan: `Dikembalikan dari transaksi sewa #${sewaId}`,
-          pengguna_id: actor.id,
-        });
-      }
+      await client.from("riwayat_kondisi_unit").insert({
+        unit_id: ul.unit_id,
+        kondisi_lama: "disewa",
+        kondisi_baru: kondisiSetelah,
+        catatan: `Dikembalikan (${kondisiKembali}) dari transaksi sewa #${sewaId}`,
+        pengguna_id: actor.id,
+      });
     }
   }
 }

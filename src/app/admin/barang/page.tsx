@@ -9,7 +9,7 @@ import {
   BarangRecord,
   ensureBarangHydrated,
   getStoredBarang,
-  deleteBarang,
+  deleteBarangAsync,
   getStoredKategori,
   FormBarangModal,
 } from "@/features/barang";
@@ -57,14 +57,14 @@ export default function AdminBarangPage() {
     setIsModalOpen(true);
   };
 
-  const handleDelete = (item: BarangRecord) => {
+  const handleDelete = async (item: BarangRecord) => {
     if (confirm(`Apakah Anda yakin ingin menghapus produk '${item.nama}' (${item.kode})?`)) {
-      try {
-        deleteBarang(item.id);
-        showToast(`Produk '${item.nama}' berhasil dihapus.`);
-      } catch (err: any) {
-        showToast(err.message || "Gagal menghapus produk.", true);
+      const res = await deleteBarangAsync(item.id);
+      if (!res.ok) {
+        showToast(res.error || "Gagal menghapus produk.", true);
+        return;
       }
+      showToast(`Produk '${item.nama}' berhasil dihapus.`);
     }
   };
 
@@ -208,8 +208,24 @@ export default function AdminBarangPage() {
                       {/* Parent Row Produk Utama */}
                       <tr className="brg-parent-row">
                         <td>
-                          <div className="brg-avatar-box">
-                            {getProductIcon(b)}
+                          <div className="brg-avatar-box" style={{ overflow: "hidden" }}>
+                            {b.foto &&
+                            (b.foto.startsWith("data:") ||
+                              b.foto.startsWith("http") ||
+                              b.foto.startsWith("/")) ? (
+                              <img
+                                src={b.foto}
+                                alt={b.nama}
+                                style={{
+                                  width: "100%",
+                                  height: "100%",
+                                  objectFit: "cover",
+                                  borderRadius: "inherit",
+                                }}
+                              />
+                            ) : (
+                              getProductIcon(b)
+                            )}
                           </div>
                         </td>
                         <td>
@@ -271,7 +287,9 @@ export default function AdminBarangPage() {
                               href={`/admin/barang/${b.kode}/unit/${encodeURIComponent(v.id || `var-${vIdx}`)}`}
                               style={{ color: "#0284C7", textDecoration: "none", fontWeight: 600 }}
                             >
-                              {v.kodeUnitRange || "-"}
+                              {b.jenis === "sewa"
+                                ? v.kodeUnitRange || "-"
+                                : v.kodeVariasi || v.sku || b.kode}
                             </Link>
                           </td>
                           <td />
@@ -280,7 +298,7 @@ export default function AdminBarangPage() {
                             Rp {v.harga.toLocaleString("id-ID")}
                           </td>
                           <td style={{ color: "#475569" }}>
-                            {v.stok} {b.jenis === "sewa" ? "unit" : "pcs"}
+                            {v.stok} {b.jenis === "sewa" ? "unit" : v.satuan || "pcs"}
                           </td>
                           <td style={{ textAlign: "right" }}>
                             <Link
@@ -288,7 +306,7 @@ export default function AdminBarangPage() {
                               className="brg-btn-action"
                               style={{ textDecoration: "none", fontSize: "11px", padding: "3px 8px" }}
                             >
-                              Detail Unit
+                              {b.jenis === "sewa" ? "Detail Unit" : "Detail Stok"}
                             </Link>
                           </td>
                         </tr>
