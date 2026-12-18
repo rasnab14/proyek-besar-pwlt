@@ -106,12 +106,17 @@
 
 .hero-ridge {
   position: absolute;
-  right: -20px;
-  bottom: 0;
-  width: 440px;
-  height: 100%;
+  right: -12px;
+  bottom: -18px;
+  width: 480px;
+  height: 118%;
+  background: url("/mountain-merapi.webp") no-repeat right bottom / auto 100%;
+  opacity: 0.88;
   pointer-events: none;
   z-index: 1;
+  filter: drop-shadow(0 -3px 16px rgba(14, 165, 233, 0.25));
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.7) 20%, #000 42%);
+  mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.7) 20%, #000 42%);
 }
 
 /* ─── Toolbar: Periode & Filter Tanggal ─── */

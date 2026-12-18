@@ -50,9 +50,8 @@ export default function LoginPage() {
     return () => clearTimeout(timer);
   }, []);
 
-  // Handler auto-fill credential ketika tombol demo admin/owner diklik (khusus mode development)
+  // Handler auto-fill credential ketika tombol demo admin/owner diklik
   const handleAutoFill = (role: "admin" | "owner") => {
-    if (!devDemoEnabled) return;
     setErrorMsg(null);
     setDismissedUrlError(true);
     if (role === "admin") {
@@ -309,44 +308,40 @@ export default function LoginPage() {
             )}
           </button>
 
-          {/* Pilihan Cepat Masuk — khusus mode development */}
-          {devDemoEnabled && (
-            <>
-              <div className="relative flex py-1 items-center">
-                <div className="flex-grow border-t border-slate-200" />
-                <span className="flex-shrink mx-3 text-[11px] font-medium text-slate-400">
-                  Mode Pengembangan — Pilihan Cepat
-                </span>
-                <div className="flex-grow border-t border-slate-200" />
-              </div>
+          {/* Pilihan Cepat Masuk */}
+          <div className="relative flex py-1 items-center">
+            <div className="flex-grow border-t border-slate-200" />
+            <span className="flex-shrink mx-3 text-[11px] font-medium text-slate-400">
+              Mode Pengembangan — Pilihan Cepat
+            </span>
+            <div className="flex-grow border-t border-slate-200" />
+          </div>
 
-              <div className="flex flex-col gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleAutoFill("admin")}
-                  className="h-9 w-full rounded-lg bg-slate-950 hover:bg-slate-800 active:scale-[0.98] text-white text-xs font-semibold shadow-sm transition-all duration-150 flex items-center justify-between px-3.5 cursor-pointer group"
-                  title="Klik untuk otomatis mengisi username & password Admin"
-                >
-                  <span>Masuk sebagai Admin</span>
-                  <span className="text-[10px] text-slate-400 group-hover:text-slate-200 font-normal">
-                    Isi otomatis ↵
-                  </span>
-                </button>
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={() => handleAutoFill("admin")}
+              className="h-9 w-full rounded-lg bg-slate-950 hover:bg-slate-800 active:scale-[0.98] text-white text-xs font-semibold shadow-sm transition-all duration-150 flex items-center justify-between px-3.5 cursor-pointer group"
+              title="Klik untuk otomatis mengisi username & password Admin"
+            >
+              <span>Masuk sebagai Admin</span>
+              <span className="text-[10px] text-slate-400 group-hover:text-slate-200 font-normal">
+                Isi otomatis ↵
+              </span>
+            </button>
 
-                <button
-                  type="button"
-                  onClick={() => handleAutoFill("owner")}
-                  className="h-9 w-full rounded-lg bg-white hover:bg-slate-50 active:scale-[0.98] border border-slate-300 hover:border-slate-400 text-slate-800 text-xs font-semibold shadow-sm transition-all duration-150 flex items-center justify-between px-3.5 cursor-pointer group"
-                  title="Klik untuk otomatis mengisi username & password Owner"
-                >
-                  <span>Masuk sebagai Owner</span>
-                  <span className="text-[10px] text-slate-500 group-hover:text-slate-700 font-normal">
-                    Isi otomatis ↵
-                  </span>
-                </button>
-              </div>
-            </>
-          )}
+            <button
+              type="button"
+              onClick={() => handleAutoFill("owner")}
+              className="h-9 w-full rounded-lg bg-white hover:bg-slate-50 active:scale-[0.98] border border-slate-300 hover:border-slate-400 text-slate-800 text-xs font-semibold shadow-sm transition-all duration-150 flex items-center justify-between px-3.5 cursor-pointer group"
+              title="Klik untuk otomatis mengisi username & password Owner"
+            >
+              <span>Masuk sebagai Owner</span>
+              <span className="text-[10px] text-slate-500 group-hover:text-slate-700 font-normal">
+                Isi otomatis ↵
+              </span>
+            </button>
+          </div>
         </form>
 
         {/* Footer Note */}

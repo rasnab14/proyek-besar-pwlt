@@ -20,7 +20,6 @@
   max-height: 100dvh;
   box-sizing: border-box;
   background:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 264 150'%3E%3Cpath d='M0 150V95l44-34 30 22 52-56 46 46 32-22 60 56v43Z' fill='white' fill-opacity='.04'/%3E%3Cpath d='M0 150V120l50-30 40 24 60-44 50 38 64-30v72Z' fill='white' fill-opacity='.05'/%3E%3Cpath d='M0 120l50-30 40 24 60-44 50 38 64-30' fill='none' stroke='%230EA5E9' stroke-opacity='.5' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat bottom/100% auto,
     radial-gradient(420px 300px at 0 100%, rgba(14, 165, 233, 0.22), transparent 70%),
     #0D1117;
   color: var(--n400);
@@ -36,6 +35,34 @@
   /* Fast, responsive, and smooth expansion & collapse easing */
   transition: width 240ms cubic-bezier(0.16, 1, 0.3, 1), padding 240ms cubic-bezier(0.16, 1, 0.3, 1);
   will-change: width;
+}
+
+.side::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 200px;
+  background: url("/mountain-merapi.webp") no-repeat 58% bottom / cover;
+  opacity: 0.72;
+  pointer-events: none;
+  z-index: 0;
+  filter: drop-shadow(0 -2px 12px rgba(14, 165, 233, 0.22));
+  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.72) 68%, transparent 100%);
+  mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.72) 68%, transparent 100%);
+  transition: opacity 240ms ease, height 240ms ease;
+}
+
+.side.collapsed::before {
+  height: 135px;
+  opacity: 0.45;
+  background-position: 56% bottom;
+}
+
+.side > * {
+  position: relative;
+  z-index: 1;
 }
 
 /* ─── Spacer for Fixed Sidebar in Flex Layout (Desktop & Tablet >= 768px) ─── */
