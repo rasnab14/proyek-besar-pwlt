@@ -39,6 +39,19 @@ import { calculatePeriodBaseStock, PACKAGE_COMPONENTS_MAP } from "@/features/boo
 import { MOCK_PRODUCTS } from "@/features/booking/create/mockData";
 import "@/features/barang/barang.css";
 
+const JAKARTA_ISO_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Jakarta",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+const JAKARTA_YM_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Jakarta",
+  year: "numeric",
+  month: "2-digit",
+});
+
 interface StokPageContentProps {
   role: "admin" | "owner";
 }
@@ -170,14 +183,8 @@ export function StokPageContent({ role }: StokPageContentProps) {
     syncAll();
     const timer = window.setTimeout(() => {
       if (isSupabaseConfigured()) {
-        const fmt = new Intl.DateTimeFormat("en-CA", {
-          timeZone: "Asia/Jakarta",
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit",
-        });
-        setTglMulai(fmt.format(new Date()));
-        setTglSelesai(fmt.format(new Date(Date.now() + 2 * 24 * 60 * 60 * 1000)));
+        setTglMulai(JAKARTA_ISO_FORMATTER.format(new Date()));
+        setTglSelesai(JAKARTA_ISO_FORMATTER.format(new Date(Date.now() + 2 * 24 * 60 * 60 * 1000)));
       }
     }, 0);
     void Promise.all([
@@ -281,24 +288,14 @@ export function StokPageContent({ role }: StokPageContentProps) {
   // Total pcs terjual bulan ini dari jualStore
   const terjualBulanIni = useMemo(() => {
     const now = new Date();
-    const ymNow = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Jakarta",
-      year: "numeric",
-      month: "2-digit",
-    }).format(now);
+    const ymNow = JAKARTA_YM_FORMATTER.format(now);
 
     let totalQty = 0;
     jualList.forEach((tx) => {
       if (tx.status === "dibatalkan") return;
       const d = new Date(tx.waktu);
       const isValidDate = !Number.isNaN(d.getTime());
-      const txYm = isValidDate
-        ? new Intl.DateTimeFormat("en-CA", {
-          timeZone: "Asia/Jakarta",
-          year: "numeric",
-          month: "2-digit",
-        }).format(d)
-        : "";
+      const txYm = isValidDate ? JAKARTA_YM_FORMATTER.format(d) : "";
       if (!isValidDate || txYm === ymNow) {
         (tx.items || []).forEach((it) => {
           totalQty += Math.max(0, Number(it.jumlah) || 0);

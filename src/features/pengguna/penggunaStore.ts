@@ -1,5 +1,6 @@
 // src/features/pengguna/penggunaStore.ts
 import { isSupabaseConfigured } from "@/lib/supabase/browser";
+import { registerCacheResetter } from "@/lib/cache-reset";
 import { appendRiwayatAktivitas } from "@/features/riwayat/riwayatStore";
 import { PerubahanField } from "@/features/riwayat/types";
 import { INITIAL_PENGGUNA, IZIN_KHUSUS_MAP } from "./mockData";
@@ -17,11 +18,51 @@ const EVENT_PENGGUNA = "summit_pengguna_updated";
 
 const EMPTY_PENGGUNA: PenggunaRecord[] = [];
 
+const PENGGUNA_TTL_MS = 60_000;
+
 let penggunaHydrated = false;
+let lastHydratedAt = 0;
 let penggunaHydrationPromise: Promise<boolean> | null = null;
+let cacheWarmed = false;
 let cachedList: PenggunaRecord[] = isSupabaseConfigured()
   ? EMPTY_PENGGUNA
   : INITIAL_PENGGUNA;
+
+function warmPenggunaFromLocalStorage(): void {
+  if (cacheWarmed || typeof window === "undefined") return;
+  cacheWarmed = true;
+  try {
+    const raw = localStorage.getItem(KEY_PENGGUNA);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        cachedList = parsed;
+        return;
+      }
+    }
+    if (!isSupabaseConfigured()) {
+      localStorage.setItem(KEY_PENGGUNA, JSON.stringify(INITIAL_PENGGUNA));
+      cachedList = INITIAL_PENGGUNA;
+    }
+  } catch {
+    // Gunakan cache memori
+  }
+}
+
+registerCacheResetter(() => {
+  penggunaHydrated = false;
+  lastHydratedAt = 0;
+  penggunaHydrationPromise = null;
+  cacheWarmed = false;
+  cachedList = isSupabaseConfigured() ? EMPTY_PENGGUNA : INITIAL_PENGGUNA;
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.removeItem(KEY_PENGGUNA);
+    } catch {
+      // ignore
+    }
+  }
+});
 
 function formatWaktuSingkat(): string {
   const now = new Date();
@@ -71,14 +112,17 @@ export async function ensurePenggunaHydrated(force = false): Promise<boolean> {
     return false;
   }
 
-  if (penggunaHydrated && !force) return true;
-  if (penggunaHydrationPromise && !force) return penggunaHydrationPromise;
+  if (!force && penggunaHydrated && Date.now() - lastHydratedAt < PENGGUNA_TTL_MS) {
+    return true;
+  }
+  if (!force && penggunaHydrationPromise) return penggunaHydrationPromise;
 
   penggunaHydrationPromise = (async () => {
     try {
       const rows = await fetchAllPenggunaFromSupabase();
       if (!rows) return false;
       penggunaHydrated = true;
+      lastHydratedAt = Date.now();
       persistPengguna(rows);
       return true;
     } catch (err) {
@@ -97,37 +141,16 @@ export function getStoredPengguna(): PenggunaRecord[] {
     return isSupabaseConfigured() ? EMPTY_PENGGUNA : INITIAL_PENGGUNA;
   }
 
+  warmPenggunaFromLocalStorage();
+
   if (isSupabaseConfigured()) {
-    if (!penggunaHydrated) {
+    if (!penggunaHydrated || Date.now() - lastHydratedAt >= PENGGUNA_TTL_MS) {
       void ensurePenggunaHydrated();
-      return cachedList;
-    }
-    try {
-      const raw = localStorage.getItem(KEY_PENGGUNA);
-      if (raw) {
-        const parsed: PenggunaRecord[] = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          cachedList = parsed;
-          return cachedList;
-        }
-      }
-    } catch {
-      // Gunakan cache memori
     }
     return cachedList;
   }
 
-  try {
-    const raw = localStorage.getItem(KEY_PENGGUNA);
-    if (!raw) {
-      localStorage.setItem(KEY_PENGGUNA, JSON.stringify(INITIAL_PENGGUNA));
-      return INITIAL_PENGGUNA;
-    }
-    const parsed: PenggunaRecord[] = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_PENGGUNA;
-  } catch {
-    return INITIAL_PENGGUNA;
-  }
+  return cachedList.length > 0 ? cachedList : INITIAL_PENGGUNA;
 }
 
 export function subscribePengguna(callback: () => void): () => void {

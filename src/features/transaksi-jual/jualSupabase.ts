@@ -1,5 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { createClient, isSupabaseConfigured } from "@/lib/supabase/browser";
+import {
+  createClient,
+  getBrowserSessionUser,
+  getCachedStaffDirectory,
+  isSupabaseConfigured,
+} from "@/lib/supabase/browser";
 import { isNumericDbId } from "@/features/barang/barangSupabase";
 import { resolveCurrentStaffActor } from "@/features/pengeluaran/pengeluaranSupabase";
 import type {
@@ -53,22 +58,25 @@ interface DbPelangganSimple {
   alamat: string | null;
 }
 
-interface DbVariasiSimple {
+interface DbVariasiWithBarang {
   id: number;
   barang_id: number;
   kode_variasi: string | null;
   stok_jual: number;
-}
-
-interface DbBarangSimple {
-  id: number;
-  kode: string;
-  kategori_id: number;
-}
-
-interface DbKategoriSimple {
-  id: number;
-  nama: string;
+  barang:
+    | {
+        id: number;
+        kode: string;
+        kategori_id: number;
+        kategori_barang: { nama: string } | Array<{ nama: string }> | null;
+      }
+    | Array<{
+        id: number;
+        kode: string;
+        kategori_id: number;
+        kategori_barang: { nama: string } | Array<{ nama: string }> | null;
+      }>
+    | null;
 }
 
 interface DbPenggunaSimple {
@@ -76,17 +84,19 @@ interface DbPenggunaSimple {
   nama_lengkap: string;
 }
 
+const JAKARTA_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Jakarta",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 function toJakartaDateIso(iso: string | null | undefined): string {
-  if (!iso) return new Date().toISOString().slice(0, 10);
+  if (!iso) return JAKARTA_DATE_FORMATTER.format(new Date());
   if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Jakarta",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(d);
+  return JAKARTA_DATE_FORMATTER.format(d);
 }
 
 function formatWaktuJualDisplay(iso: string | null | undefined): string {
@@ -159,65 +169,127 @@ async function resolveOrInsertPelangganId(
   return Number(inserted.id);
 }
 
-async function adjustVariasiStokJual(
+interface BulkStockMutation {
+  variasiId: number;
+  delta: number;
+  stokSebelum?: number;
+  kodeVariasi?: string | null;
+}
+
+async function applyBulkVariasiStokChanges(
   client: SupabaseClient,
-  variasiId: number,
-  delta: number,
+  mutations: BulkStockMutation[],
   jenis: "terjual" | "penyesuaian" | "tambah",
   alasan: string,
   keterangan: string,
   actorId: number | null
-): Promise<void> {
-  if (!delta) return;
-  const { data: varRow, error: varErr } = await client
-    .from("variasi_barang")
-    .select("id, kode_variasi, stok_jual")
-    .eq("id", variasiId)
-    .single<{ id: number; kode_variasi: string | null; stok_jual: number }>();
+): Promise<Array<{ variasiId: number; delta: number; stokSebelum: number }>> {
+  const active = mutations.filter((m) => m.delta !== 0);
+  if (active.length === 0) return [];
 
-  if (varErr || !varRow) {
-    throw new Error(`Variasi produk ID ${variasiId} tidak ditemukan di database.`);
+  const needLookupIds = active
+    .filter((m) => m.stokSebelum === undefined)
+    .map((m) => m.variasiId);
+
+  const fetchedMap = new Map<number, { stok_jual: number; kode_variasi: string | null }>();
+  if (needLookupIds.length > 0) {
+    const { data: rows, error: fetchErr } = await client
+      .from("variasi_barang")
+      .select("id, kode_variasi, stok_jual")
+      .in("id", needLookupIds);
+    if (fetchErr) {
+      throw new Error(`Gagal memeriksa stok variasi: ${fetchErr.message}`);
+    }
+    for (const r of rows || []) {
+      fetchedMap.set(Number(r.id), {
+        stok_jual: Math.max(0, Number(r.stok_jual || 0)),
+        kode_variasi: r.kode_variasi,
+      });
+    }
   }
 
-  const stokSebelum = Math.max(0, Number(varRow.stok_jual || 0));
-  const nextStok = stokSebelum + delta;
-  if (nextStok < 0) {
-    throw new Error(
-      `Stok produk ${varRow.kode_variasi || `ID ${variasiId}`} tidak mencukupi (tersedia ${stokSebelum}, dibutuhkan ${Math.abs(delta)}).`
-    );
-  }
-
-  const { data: updatedVar, error: updErr } = await client
-    .from("variasi_barang")
-    .update({ stok_jual: nextStok })
-    .eq("id", variasiId)
-    .eq("stok_jual", stokSebelum)
-    .select("id, stok_jual")
-    .maybeSingle<{ id: number; stok_jual: number }>();
-
-  if (updErr) {
-    throw new Error(`Gagal memperbarui stok variasi: ${updErr.message}`);
-  }
-  if (!updatedVar) {
-    throw new Error(
-      `Stok produk ${varRow.kode_variasi || `ID ${variasiId}`} berubah secara bersamaan oleh pengguna lain. Silakan muat ulang dan coba lagi.`
-    );
-  }
-
-  const { error: logErr } = await client.from("riwayat_stok").insert({
-    variasi_id: variasiId,
-    jenis,
-    jumlah: Math.abs(delta),
-    stok_sebelum: stokSebelum,
-    stok_sesudah: nextStok,
-    alasan,
-    keterangan,
-    pengguna_id: actorId,
+  const prepared = active.map((m) => {
+    const fetched = fetchedMap.get(m.variasiId);
+    if (m.stokSebelum === undefined && !fetched) {
+      throw new Error(`Variasi produk ID ${m.variasiId} tidak ditemukan di database.`);
+    }
+    const stokSebelum =
+      m.stokSebelum !== undefined ? Math.max(0, m.stokSebelum) : fetched!.stok_jual;
+    const kodeVar = m.kodeVariasi ?? fetched?.kode_variasi ?? null;
+    const nextStok = stokSebelum + m.delta;
+    if (nextStok < 0) {
+      throw new Error(
+        `Stok produk ${kodeVar || `ID ${m.variasiId}`} tidak mencukupi (tersedia ${stokSebelum}, dibutuhkan ${Math.abs(m.delta)}).`
+      );
+    }
+    return {
+      variasiId: m.variasiId,
+      delta: m.delta,
+      stokSebelum,
+      nextStok,
+      kodeVar,
+    };
   });
+
+  const results = await Promise.all(
+    prepared.map(async (p) => {
+      const { data, error } = await client
+        .from("variasi_barang")
+        .update({ stok_jual: p.nextStok })
+        .eq("id", p.variasiId)
+        .eq("stok_jual", p.stokSebelum)
+        .select("id")
+        .maybeSingle<{ id: number }>();
+      return { p, data, error };
+    })
+  );
+
+  const succeeded: Array<{ variasiId: number; delta: number; stokSebelum: number }> = [];
+  let firstError: string | null = null;
+  for (const res of results) {
+    if (!res.error && res.data) {
+      succeeded.push({
+        variasiId: res.p.variasiId,
+        delta: res.p.delta,
+        stokSebelum: res.p.stokSebelum,
+      });
+    } else if (!firstError) {
+      firstError = res.error
+        ? `Gagal memperbarui stok variasi: ${res.error.message}`
+        : `Stok produk ${res.p.kodeVar || `ID ${res.p.variasiId}`} berubah secara bersamaan oleh pengguna lain. Silakan muat ulang dan coba lagi.`;
+    }
+  }
+
+  if (firstError) {
+    await Promise.all(
+      succeeded.map((s) =>
+        client
+          .from("variasi_barang")
+          .update({ stok_jual: s.stokSebelum })
+          .eq("id", s.variasiId)
+      )
+    );
+    throw new Error(firstError);
+  }
+
+  const { error: logErr } = await client.from("riwayat_stok").insert(
+    prepared.map((p) => ({
+      variasi_id: p.variasiId,
+      jenis,
+      jumlah: Math.abs(p.delta),
+      stok_sebelum: p.stokSebelum,
+      stok_sesudah: p.nextStok,
+      alasan,
+      keterangan,
+      pengguna_id: actorId,
+    }))
+  );
 
   if (logErr) {
     console.warn("[jualSupabase] Gagal mencatat riwayat_stok:", logErr.message);
   }
+
+  return succeeded;
 }
 
 export async function fetchAllTransaksiJualFromSupabase(): Promise<TransaksiJualRecord[] | null> {
@@ -225,10 +297,10 @@ export async function fetchAllTransaksiJualFromSupabase(): Promise<TransaksiJual
   const client = createClient();
   if (!client) return null;
 
-  const { data: authData } = await client.auth.getUser();
-  if (!authData?.user) return null;
+  const user = await getBrowserSessionUser(client);
+  if (!user) return null;
 
-  const [jualRes, itemRes, payRes, pelRes, userRes, varRes, barRes, katRes] = await Promise.all([
+  const [jualRes, itemRes, payRes, pelRes, staffDir, varRes] = await Promise.all([
     client
       .from("transaksi_jual")
       .select(
@@ -246,10 +318,10 @@ export async function fetchAllTransaksiJualFromSupabase(): Promise<TransaksiJual
       .not("jual_id", "is", null)
       .order("id", { ascending: false }),
     client.from("pelanggan").select("id, nama, telepon, alamat"),
-    client.rpc("get_staff_directory"),
-    client.from("variasi_barang").select("id, barang_id, kode_variasi, stok_jual"),
-    client.from("barang").select("id, kode, kategori_id"),
-    client.from("kategori_barang").select("id, nama"),
+    getCachedStaffDirectory(client),
+    client
+      .from("variasi_barang")
+      .select("id, barang_id, kode_variasi, stok_jual, barang(id, kode, kategori_id, kategori_barang(nama))"),
   ]);
 
   if (jualRes.error) {
@@ -263,10 +335,8 @@ export async function fetchAllTransaksiJualFromSupabase(): Promise<TransaksiJual
   const itemRows = (itemRes.data || []) as DbTransaksiJualItemRow[];
   const payRows = (payRes.data || []) as DbPembayaranJualRow[];
   const pelRows = (pelRes.data || []) as DbPelangganSimple[];
-  const userRows = (userRes.data || []) as DbPenggunaSimple[];
-  const varRows = (varRes.data || []) as DbVariasiSimple[];
-  const barRows = (barRes.data || []) as DbBarangSimple[];
-  const katRows = (katRes.data || []) as DbKategoriSimple[];
+  const userRows = staffDir as DbPenggunaSimple[];
+  const varRows = (varRes.data || []) as unknown as DbVariasiWithBarang[];
 
   const pelMap = new Map<number, DbPelangganSimple>();
   pelRows.forEach((p) => pelMap.set(Number(p.id), p));
@@ -274,27 +344,34 @@ export async function fetchAllTransaksiJualFromSupabase(): Promise<TransaksiJual
   const userMap = new Map<number, string>();
   userRows.forEach((u) => userMap.set(Number(u.id), u.nama_lengkap));
 
-  const katMap = new Map<number, string>();
-  katRows.forEach((k) => katMap.set(Number(k.id), k.nama));
-
-  const barMap = new Map<number, DbBarangSimple>();
-  barRows.forEach((b) => barMap.set(Number(b.id), b));
-
-  const varMap = new Map<number, DbVariasiSimple>();
-  varRows.forEach((v) => varMap.set(Number(v.id), v));
+  const varMap = new Map<
+    number,
+    { kode_variasi: string | null; barangKode: string | null; kategoriNama: string }
+  >();
+  varRows.forEach((v) => {
+    const barangObj = Array.isArray(v.barang) ? v.barang[0] : v.barang;
+    const katObj = barangObj
+      ? Array.isArray(barangObj.kategori_barang)
+        ? barangObj.kategori_barang[0]
+        : barangObj.kategori_barang
+      : null;
+    varMap.set(Number(v.id), {
+      kode_variasi: v.kode_variasi,
+      barangKode: barangObj?.kode ?? null,
+      kategoriNama: katObj?.nama || "Perlengkapan",
+    });
+  });
 
   const itemsByJual = new Map<number, TransaksiJualItem[]>();
   itemRows.forEach((it) => {
     const jId = Number(it.jual_id);
-    const v = varMap.get(Number(it.variasi_id));
-    const b = v ? barMap.get(Number(v.barang_id)) : undefined;
-    const katNama = b ? katMap.get(Number(b.kategori_id)) || "Perlengkapan" : "Perlengkapan";
+    const vMeta = varMap.get(Number(it.variasi_id));
 
     const mappedItem: TransaksiJualItem = {
       id: String(it.variasi_id),
-      kode: v?.kode_variasi || b?.kode || `VAR-${it.variasi_id}`,
+      kode: vMeta?.kode_variasi || vMeta?.barangKode || `VAR-${it.variasi_id}`,
       nama: it.nama_snapshot,
-      kategori: katNama,
+      kategori: vMeta?.kategoriNama || "Perlengkapan",
       jumlah: Number(it.jumlah) || 1,
       hargaSatuan: Number(it.harga_satuan) || 0,
       subtotal: Number(it.subtotal) || 0,
@@ -428,6 +505,39 @@ async function resolveVariasiIdForItem(
   );
 }
 
+async function resolveVariasiIdsBatch(
+  client: SupabaseClient,
+  items: TransaksiJualItem[]
+): Promise<number[]> {
+  const numericIds = Array.from(
+    new Set(
+      items
+        .map((it) => String(it.id || "").trim())
+        .filter((s) => isNumericDbId(s))
+        .map((s) => Number(s))
+    )
+  );
+
+  const validIdSet = new Set<number>();
+  if (numericIds.length > 0) {
+    const { data: rows } = await client
+      .from("variasi_barang")
+      .select("id")
+      .in("id", numericIds);
+    (rows || []).forEach((r) => validIdSet.add(Number(r.id)));
+  }
+
+  return Promise.all(
+    items.map(async (it) => {
+      const idClean = String(it.id || "").trim();
+      if (isNumericDbId(idClean) && validIdSet.has(Number(idClean))) {
+        return Number(idClean);
+      }
+      return resolveVariasiIdForItem(client, it);
+    })
+  );
+}
+
 export async function syncCreateTransaksiJualToSupabase(
   payload: CreateTransaksiJualPayload
 ): Promise<TransaksiJualRecord> {
@@ -436,12 +546,11 @@ export async function syncCreateTransaksiJualToSupabase(
     throw new Error("Koneksi Supabase belum tersedia.");
   }
 
-  const actor = await resolveCurrentStaffActor(client);
-  const pelangganId = await resolveOrInsertPelangganId(client, payload.pelanggan);
-
-  const resolvedVariasiIds = await Promise.all(
-    payload.items.map((it) => resolveVariasiIdForItem(client, it))
-  );
+  const [actor, pelangganId, resolvedVariasiIds] = await Promise.all([
+    resolveCurrentStaffActor(client),
+    resolveOrInsertPelangganId(client, payload.pelanggan),
+    resolveVariasiIdsBatch(client, payload.items),
+  ]);
 
   // Pra-validasi stok per variasi agar tidak oversell
   const qtyByVar = new Map<number, number>();
@@ -456,6 +565,7 @@ export async function syncCreateTransaksiJualToSupabase(
   if (stockCheckErr) {
     throw new Error(`Gagal memverifikasi stok produk: ${stockCheckErr.message}`);
   }
+  const stockMetaByVar = new Map<number, { stokSebelum: number; kodeVariasi: string | null }>();
   for (const [vId, reqQty] of qtyByVar.entries()) {
     const row = (stockCheckRows || []).find((r) => Number(r.id) === vId);
     const avail = Math.max(0, Number(row?.stok_jual || 0));
@@ -464,6 +574,10 @@ export async function syncCreateTransaksiJualToSupabase(
         `Stok produk ${row?.kode_variasi || `ID ${vId}`} tidak mencukupi (tersedia ${avail}, diminta ${reqQty}).`
       );
     }
+    stockMetaByVar.set(vId, {
+      stokSebelum: avail,
+      kodeVariasi: row?.kode_variasi ?? null,
+    });
   }
 
   const subtotal = payload.items.reduce((acc, it) => acc + it.subtotal, 0);
@@ -499,7 +613,7 @@ export async function syncCreateTransaksiJualToSupabase(
     throw new Error(jualErr?.message || "Gagal membuat transaksi penjualan.");
   }
 
-  const appliedStockDeltas: Array<{ variasiId: number; delta: number }> = [];
+  let appliedStockDeltas: Array<{ variasiId: number; delta: number; stokSebelum: number }> = [];
   try {
     const itemInserts = payload.items.map((it, idx) => ({
       jual_id: jualRow.id,
@@ -517,41 +631,55 @@ export async function syncCreateTransaksiJualToSupabase(
       throw new Error(`Gagal menyimpan item penjualan: ${itemErr.message}`);
     }
 
-    for (const [vId, reqQty] of qtyByVar.entries()) {
-      await adjustVariasiStokJual(
+    const stockMutations: BulkStockMutation[] = Array.from(qtyByVar.entries()).map(
+      ([vId, reqQty]) => {
+        const meta = stockMetaByVar.get(vId);
+        return {
+          variasiId: vId,
+          delta: -reqQty,
+          stokSebelum: meta?.stokSebelum,
+          kodeVariasi: meta?.kodeVariasi,
+        };
+      }
+    );
+
+    const [, payRes] = await Promise.all([
+      applyBulkVariasiStokChanges(
         client,
-        vId,
-        -reqQty,
+        stockMutations,
         "terjual",
         "Penjualan Ritel",
         `Transaksi ${jualRow.kode}`,
         actor.id
-      );
-      appliedStockDeltas.push({ variasiId: vId, delta: -reqQty });
-    }
+      ).then((res) => {
+        appliedStockDeltas = res;
+        return res;
+      }),
+      nettoDibayar > 0
+        ? client.from("pembayaran").insert({
+            jenis: "penjualan",
+            metode: payload.metodeBayar,
+            nominal: nettoDibayar,
+            waktu: jualRow.waktu,
+            jual_id: jualRow.id,
+            keterangan: `Pembayaran penjualan ritel ${jualRow.kode}`,
+            dicatat_oleh: actor.id,
+          })
+        : Promise.resolve({ error: null }),
+    ]);
 
-    if (nettoDibayar > 0) {
-      const { error: payErr } = await client.from("pembayaran").insert({
-        jenis: "penjualan",
-        metode: payload.metodeBayar,
-        nominal: nettoDibayar,
-        waktu: jualRow.waktu,
-        jual_id: jualRow.id,
-        keterangan: `Pembayaran penjualan ritel ${jualRow.kode}`,
-        dicatat_oleh: actor.id,
-      });
-      if (payErr) {
-        throw new Error(`Gagal mencatat pembayaran: ${payErr.message}`);
-      }
+    if (payRes.error) {
+      throw new Error(`Gagal mencatat pembayaran: ${payRes.error.message}`);
     }
   } catch (err) {
-    // Rollback penuh termasuk stok yang terlanjur dikurangi
-    for (const applied of appliedStockDeltas) {
+    if (appliedStockDeltas.length > 0) {
       try {
-        await adjustVariasiStokJual(
+        await applyBulkVariasiStokChanges(
           client,
-          applied.variasiId,
-          -applied.delta,
+          appliedStockDeltas.map((applied) => ({
+            variasiId: applied.variasiId,
+            delta: -applied.delta,
+          })),
           "penyesuaian",
           "Rollback Penjualan Ritel",
           `Pembatalan otomatis karena transaksi ${jualRow.kode} gagal disimpan`,
@@ -561,8 +689,10 @@ export async function syncCreateTransaksiJualToSupabase(
         console.error("[jualSupabase] Rollback stok gagal:", rbErr);
       }
     }
-    await client.from("pembayaran").delete().eq("jual_id", jualRow.id);
-    await client.from("transaksi_jual_item").delete().eq("jual_id", jualRow.id);
+    await Promise.all([
+      client.from("pembayaran").delete().eq("jual_id", jualRow.id),
+      client.from("transaksi_jual_item").delete().eq("jual_id", jualRow.id),
+    ]);
     await client.from("transaksi_jual").delete().eq("id", jualRow.id);
     throw err;
   }
@@ -610,23 +740,27 @@ export async function syncUpdateTransaksiJualToSupabase(
     throw new Error("Koneksi Supabase belum tersedia.");
   }
 
-  const actor = await resolveCurrentStaffActor(client);
-  const pelangganId = await resolveOrInsertPelangganId(client, payload.pelanggan);
+  const [actor, pelangganId, exRes, oldItemsRes, resolvedVariasiIds] = await Promise.all([
+    resolveCurrentStaffActor(client),
+    resolveOrInsertPelangganId(client, payload.pelanggan),
+    client
+      .from("transaksi_jual")
+      .select("id, kode, waktu, dibuat_oleh")
+      .eq("id", jualId)
+      .single<{ id: number; kode: string; waktu: string; dibuat_oleh: number | null }>(),
+    client
+      .from("transaksi_jual_item")
+      .select("id, variasi_id, jumlah")
+      .eq("jual_id", jualId),
+    resolveVariasiIdsBatch(client, payload.items),
+  ]);
 
-  const { data: existingJual, error: exErr } = await client
-    .from("transaksi_jual")
-    .select("id, kode, waktu, dibuat_oleh")
-    .eq("id", jualId)
-    .single<{ id: number; kode: string; waktu: string; dibuat_oleh: number | null }>();
+  const { data: existingJual, error: exErr } = exRes;
+  const oldItems = oldItemsRes.data;
 
   if (exErr || !existingJual) {
     throw new Error("Transaksi penjualan tidak ditemukan di database.");
   }
-
-  const { data: oldItems } = await client
-    .from("transaksi_jual_item")
-    .select("id, variasi_id, jumlah")
-    .eq("jual_id", jualId);
 
   const oldQtyByVar = new Map<number, number>();
   ((oldItems || []) as Array<{ id: number; variasi_id: number; jumlah: number }>).forEach(
@@ -634,10 +768,6 @@ export async function syncUpdateTransaksiJualToSupabase(
       const vId = Number(it.variasi_id);
       oldQtyByVar.set(vId, (oldQtyByVar.get(vId) || 0) + Number(it.jumlah));
     }
-  );
-
-  const resolvedVariasiIds = await Promise.all(
-    payload.items.map((it) => resolveVariasiIdForItem(client, it))
   );
 
   const newQtyByVar = new Map<number, number>();
@@ -655,18 +785,21 @@ export async function syncUpdateTransaksiJualToSupabase(
   if (stockCheckErr) {
     throw new Error(`Gagal memeriksa stok produk: ${stockCheckErr.message}`);
   }
+  const stockMetaByVar = new Map<number, { stokSebelum: number; kodeVariasi: string | null }>();
   for (const vId of allVarIds) {
     const oldQty = oldQtyByVar.get(vId) || 0;
     const newQty = newQtyByVar.get(vId) || 0;
     const delta = oldQty - newQty; // negatif berarti butuh stok tambahan
-    if (delta < 0) {
-      const row = (stockCheckRows || []).find((r) => Number(r.id) === vId);
-      const avail = Math.max(0, Number(row?.stok_jual || 0));
-      if (avail < Math.abs(delta)) {
-        throw new Error(
-          `Stok produk ${row?.kode_variasi || `ID ${vId}`} tidak mencukupi untuk penambahan (tersedia ${avail}, tambahan ${Math.abs(delta)}).`
-        );
-      }
+    const row = (stockCheckRows || []).find((r) => Number(r.id) === vId);
+    const avail = Math.max(0, Number(row?.stok_jual || 0));
+    stockMetaByVar.set(vId, {
+      stokSebelum: avail,
+      kodeVariasi: row?.kode_variasi ?? null,
+    });
+    if (delta < 0 && avail < Math.abs(delta)) {
+      throw new Error(
+        `Stok produk ${row?.kode_variasi || `ID ${vId}`} tidak mencukupi untuk penambahan (tersedia ${avail}, tambahan ${Math.abs(delta)}).`
+      );
     }
   }
 
@@ -732,25 +865,32 @@ export async function syncUpdateTransaksiJualToSupabase(
     throw new Error(`Gagal memperbarui transaksi penjualan: ${updErr.message}`);
   }
 
-  const appliedStockDeltas: Array<{ variasiId: number; delta: number }> = [];
+  let appliedStockDeltas: Array<{ variasiId: number; delta: number; stokSebelum: number }> = [];
   try {
+    const stockMutations: BulkStockMutation[] = [];
     for (const vId of allVarIds) {
       const oldQty = oldQtyByVar.get(vId) || 0;
       const newQty = newQtyByVar.get(vId) || 0;
       const delta = oldQty - newQty;
       if (delta !== 0) {
-        await adjustVariasiStokJual(
-          client,
-          vId,
+        const meta = stockMetaByVar.get(vId);
+        stockMutations.push({
+          variasiId: vId,
           delta,
-          "penyesuaian",
-          "Koreksi Penjualan Ritel",
-          `Perubahan item pada transaksi ${existingJual.kode}`,
-          actor.id
-        );
-        appliedStockDeltas.push({ variasiId: vId, delta });
+          stokSebelum: meta?.stokSebelum,
+          kodeVariasi: meta?.kodeVariasi,
+        });
       }
     }
+
+    appliedStockDeltas = await applyBulkVariasiStokChanges(
+      client,
+      stockMutations,
+      "penyesuaian",
+      "Koreksi Penjualan Ritel",
+      `Perubahan item pada transaksi ${existingJual.kode}`,
+      actor.id
+    );
 
     const { error: payDelErr } = await client.from("pembayaran").delete().eq("jual_id", jualId);
     if (payDelErr) {
@@ -780,12 +920,14 @@ export async function syncUpdateTransaksiJualToSupabase(
       }
     }
   } catch (err) {
-    for (const applied of appliedStockDeltas) {
+    if (appliedStockDeltas.length > 0) {
       try {
-        await adjustVariasiStokJual(
+        await applyBulkVariasiStokChanges(
           client,
-          applied.variasiId,
-          -applied.delta,
+          appliedStockDeltas.map((applied) => ({
+            variasiId: applied.variasiId,
+            delta: -applied.delta,
+          })),
           "penyesuaian",
           "Rollback Koreksi Penjualan",
           `Pemulihan stok karena gagal memperbarui ${existingJual.kode}`,
@@ -887,11 +1029,16 @@ export async function syncDeleteTransaksiJualFromSupabase(id: string): Promise<v
   const kodeLabel = jualRow?.kode || `TJ-${jualId}`;
   const items = (itemRows || []) as Array<{ variasi_id: number; jumlah: number }>;
 
+  const qtyByVar = new Map<number, number>();
   for (const it of items) {
-    await adjustVariasiStokJual(
+    const vId = Number(it.variasi_id);
+    qtyByVar.set(vId, (qtyByVar.get(vId) || 0) + Math.max(1, Number(it.jumlah)));
+  }
+
+  if (qtyByVar.size > 0) {
+    await applyBulkVariasiStokChanges(
       client,
-      Number(it.variasi_id),
-      Math.max(1, Number(it.jumlah)),
+      Array.from(qtyByVar.entries()).map(([variasiId, delta]) => ({ variasiId, delta })),
       "penyesuaian",
       "Pembatalan Penjualan Ritel",
       `Penghapusan transaksi ${kodeLabel}`,

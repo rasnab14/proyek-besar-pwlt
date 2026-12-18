@@ -1,5 +1,6 @@
 // components/barang/barangStore.ts
 import { isSupabaseConfigured } from "@/lib/supabase/browser";
+import { registerCacheResetter } from "@/lib/cache-reset";
 import { appendRiwayatAktivitas } from "@/features/riwayat/riwayatStore";
 import {
   INITIAL_BARANG,
@@ -50,15 +51,106 @@ const EMPTY_PAKET: PaketRecord[] = [];
 
 const isRemoteMode = () => isSupabaseConfigured();
 
+const BARANG_TTL_MS = 60_000;
+
 let cachedKategoriRaw: string | null | undefined = undefined;
 let cachedKategoriList: KategoriRecord[] = isRemoteMode() ? EMPTY_KATEGORI : INITIAL_KATEGORI;
 
 let cachedBarangRaw: string | null | undefined = undefined;
 let cachedBarangList: BarangRecord[] = isRemoteMode() ? EMPTY_BARANG : INITIAL_BARANG;
 
+let cachedMerekList: MerekRecord[] = isRemoteMode() ? EMPTY_MEREK : INITIAL_MEREK;
+let cachedPaketList: PaketRecord[] = isRemoteMode() ? EMPTY_PAKET : INITIAL_PAKET;
+let cachedUnitsMap: Record<string, UnitBarangDBRecord[]> = {};
+let cachedStockHistory: RiwayatStokDBItem[] = [];
+let cachedUnitHistory: RiwayatKondisiDBItem[] = [];
+
+let memoryWarmed = false;
 let memoryHydrated = false;
 let inFlightHydration: Promise<boolean> | null = null;
+let inFlightIsForce = false;
 let lastHydratedAt = 0;
+
+function warmMasterFromLocalStorage(): void {
+  if (memoryWarmed || typeof window === "undefined") return;
+  memoryWarmed = true;
+  try {
+    const rawKat = localStorage.getItem(KEY_KATEGORI);
+    if (rawKat) {
+      const parsed = JSON.parse(rawKat);
+      if (Array.isArray(parsed)) {
+        cachedKategoriRaw = rawKat;
+        cachedKategoriList = parsed;
+      }
+    }
+    const rawMrk = localStorage.getItem(KEY_MEREK);
+    if (rawMrk) {
+      const parsed = JSON.parse(rawMrk);
+      if (Array.isArray(parsed)) cachedMerekList = parsed;
+    }
+    const rawBrg = localStorage.getItem(KEY_BARANG);
+    if (rawBrg) {
+      const parsed = JSON.parse(rawBrg);
+      if (Array.isArray(parsed)) {
+        cachedBarangRaw = rawBrg;
+        cachedBarangList = parsed;
+      }
+    }
+    const rawPkt = localStorage.getItem(KEY_PAKET);
+    if (rawPkt) {
+      const parsed = JSON.parse(rawPkt);
+      if (Array.isArray(parsed)) cachedPaketList = parsed;
+    }
+    const rawUnits = localStorage.getItem(KEY_UNITS);
+    if (rawUnits) {
+      const parsed = JSON.parse(rawUnits);
+      if (parsed && typeof parsed === "object") cachedUnitsMap = parsed;
+    }
+    const rawStk = localStorage.getItem(KEY_STOCK_HISTORY);
+    if (rawStk) {
+      const parsed = JSON.parse(rawStk);
+      if (Array.isArray(parsed)) cachedStockHistory = parsed;
+    }
+    const rawUnitHist = localStorage.getItem(KEY_UNIT_HISTORY);
+    if (rawUnitHist) {
+      const parsed = JSON.parse(rawUnitHist);
+      if (Array.isArray(parsed)) cachedUnitHistory = parsed;
+    }
+  } catch {
+    // Gunakan cache memori
+  }
+}
+
+registerCacheResetter(() => {
+  memoryWarmed = false;
+  memoryHydrated = false;
+  inFlightHydration = null;
+  inFlightIsForce = false;
+  lastHydratedAt = 0;
+  cachedKategoriRaw = undefined;
+  cachedKategoriList = isRemoteMode() ? EMPTY_KATEGORI : INITIAL_KATEGORI;
+  cachedBarangRaw = undefined;
+  cachedBarangList = isRemoteMode() ? EMPTY_BARANG : INITIAL_BARANG;
+  cachedMerekList = isRemoteMode() ? EMPTY_MEREK : INITIAL_MEREK;
+  cachedPaketList = isRemoteMode() ? EMPTY_PAKET : INITIAL_PAKET;
+  cachedUnitsMap = {};
+  cachedStockHistory = [];
+  cachedUnitHistory = [];
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.removeItem(KEY_KATEGORI);
+      localStorage.removeItem(KEY_MEREK);
+      localStorage.removeItem(KEY_BARANG);
+      localStorage.removeItem(KEY_PAKET);
+      localStorage.removeItem(KEY_UNITS);
+      localStorage.removeItem(KEY_STOCK_HISTORY);
+      localStorage.removeItem(KEY_UNIT_HISTORY);
+      sessionStorage.removeItem(KEY_HYDRATED_MARKER);
+    } catch {
+      // ignore
+    }
+  }
+});
 
 export function hasBarangHydrated(): boolean {
   if (memoryHydrated) return true;
@@ -81,21 +173,25 @@ export function ensureBarangHydrated(force = false): Promise<boolean> {
   if (typeof window === "undefined" || !isSupabaseConfigured()) {
     return Promise.resolve(false);
   }
-  if (!force && memoryHydrated && Date.now() - lastHydratedAt < 4000) {
+  if (!force && memoryHydrated && Date.now() - lastHydratedAt < BARANG_TTL_MS) {
     return Promise.resolve(true);
   }
-  if (!force && inFlightHydration) {
+  if (inFlightHydration && (!force || inFlightIsForce)) {
     return inFlightHydration;
   }
 
+  inFlightIsForce = force;
   const run = (async () => {
     try {
       const payload = await fetchAllMasterFromSupabase();
       if (!payload) return false;
 
-      localStorage.setItem(KEY_KATEGORI, JSON.stringify(payload.kategori));
+      const katJson = JSON.stringify(payload.kategori);
+      const brgJson = JSON.stringify(payload.barang);
+
+      localStorage.setItem(KEY_KATEGORI, katJson);
       localStorage.setItem(KEY_MEREK, JSON.stringify(payload.merek));
-      localStorage.setItem(KEY_BARANG, JSON.stringify(payload.barang));
+      localStorage.setItem(KEY_BARANG, brgJson);
       localStorage.setItem(KEY_PAKET, JSON.stringify(payload.paket));
       localStorage.setItem(KEY_UNITS, JSON.stringify(payload.unitsByVariasi));
       localStorage.setItem(KEY_STOCK_HISTORY, JSON.stringify(payload.stockHistory));
@@ -109,11 +205,17 @@ export function ensureBarangHydrated(force = false): Promise<boolean> {
         // ignore sessionStorage error
       }
 
-      cachedKategoriRaw = localStorage.getItem(KEY_KATEGORI);
+      cachedKategoriRaw = katJson;
       cachedKategoriList = payload.kategori;
-      cachedBarangRaw = localStorage.getItem(KEY_BARANG);
+      cachedMerekList = payload.merek;
+      cachedBarangRaw = brgJson;
       cachedBarangList = payload.barang;
+      cachedPaketList = payload.paket;
+      cachedUnitsMap = payload.unitsByVariasi;
+      cachedStockHistory = payload.stockHistory;
+      cachedUnitHistory = payload.unitConditionHistory;
 
+      memoryWarmed = true;
       memoryHydrated = true;
       lastHydratedAt = Date.now();
       notifyBarangUpdated();
@@ -123,6 +225,7 @@ export function ensureBarangHydrated(force = false): Promise<boolean> {
       return false;
     } finally {
       inFlightHydration = null;
+      inFlightIsForce = false;
     }
   })();
 
@@ -144,17 +247,11 @@ export function subscribeBarang(callback: () => void): () => void {
 // --- UNITS & HISTORIES FROM SUPABASE ---
 export function getAllUnitsMap(): Record<string, UnitBarangDBRecord[]> {
   if (typeof window === "undefined") return {};
-  if (!memoryHydrated && isSupabaseConfigured()) {
+  warmMasterFromLocalStorage();
+  if ((!memoryHydrated || Date.now() - lastHydratedAt >= BARANG_TTL_MS) && isSupabaseConfigured()) {
     void ensureBarangHydrated();
   }
-  try {
-    const raw = localStorage.getItem(KEY_UNITS);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
-  }
+  return cachedUnitsMap;
 }
 
 export function getUnitsForVariasi(variasiId: string): UnitBarangDBRecord[] {
@@ -164,32 +261,20 @@ export function getUnitsForVariasi(variasiId: string): UnitBarangDBRecord[] {
 
 export function getStoredStockHistory(): RiwayatStokDBItem[] {
   if (typeof window === "undefined") return [];
-  if (!memoryHydrated && isSupabaseConfigured()) {
+  warmMasterFromLocalStorage();
+  if ((!memoryHydrated || Date.now() - lastHydratedAt >= BARANG_TTL_MS) && isSupabaseConfigured()) {
     void ensureBarangHydrated();
   }
-  try {
-    const raw = localStorage.getItem(KEY_STOCK_HISTORY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  return cachedStockHistory;
 }
 
 export function getStoredUnitConditionHistory(): RiwayatKondisiDBItem[] {
   if (typeof window === "undefined") return [];
-  if (!memoryHydrated && isSupabaseConfigured()) {
+  warmMasterFromLocalStorage();
+  if ((!memoryHydrated || Date.now() - lastHydratedAt >= BARANG_TTL_MS) && isSupabaseConfigured()) {
     void ensureBarangHydrated();
   }
-  try {
-    const raw = localStorage.getItem(KEY_UNIT_HISTORY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  return cachedUnitHistory;
 }
 
 export async function addUnitsToVariasiAsync(
@@ -269,21 +354,17 @@ export async function adjustSewaStockAsync(
 // --- KATEGORI STORE ---
 export function getStoredKategori(): KategoriRecord[] {
   if (typeof window === "undefined") return isRemoteMode() ? EMPTY_KATEGORI : INITIAL_KATEGORI;
-  if (!memoryHydrated && isSupabaseConfigured()) {
+  warmMasterFromLocalStorage();
+  if ((!memoryHydrated || Date.now() - lastHydratedAt >= BARANG_TTL_MS) && isSupabaseConfigured()) {
     void ensureBarangHydrated();
   }
-  try {
-    const raw = localStorage.getItem(KEY_KATEGORI);
-    if (!raw) {
-      if (isSupabaseConfigured()) return EMPTY_KATEGORI;
-      localStorage.setItem(KEY_KATEGORI, JSON.stringify(INITIAL_KATEGORI));
-      return INITIAL_KATEGORI;
-    }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : isSupabaseConfigured() ? EMPTY_KATEGORI : INITIAL_KATEGORI;
-  } catch {
-    return isSupabaseConfigured() ? EMPTY_KATEGORI : INITIAL_KATEGORI;
+  if (isSupabaseConfigured()) {
+    return cachedKategoriList;
   }
+  if (cachedKategoriList.length === 0) {
+    cachedKategoriList = INITIAL_KATEGORI;
+  }
+  return cachedKategoriList;
 }
 
 export function getKategoriSnapshot(): KategoriRecord[] {
@@ -613,21 +694,14 @@ export async function restoreKategoriAsync(
 // --- MEREK STORE ---
 export function getStoredMerek(): MerekRecord[] {
   if (typeof window === "undefined") return isRemoteMode() ? EMPTY_MEREK : INITIAL_MEREK;
-  if (!memoryHydrated && isSupabaseConfigured()) {
+  warmMasterFromLocalStorage();
+  if ((!memoryHydrated || Date.now() - lastHydratedAt >= BARANG_TTL_MS) && isSupabaseConfigured()) {
     void ensureBarangHydrated();
   }
-  try {
-    const raw = localStorage.getItem(KEY_MEREK);
-    if (!raw) {
-      if (isSupabaseConfigured()) return EMPTY_MEREK;
-      localStorage.setItem(KEY_MEREK, JSON.stringify(INITIAL_MEREK));
-      return INITIAL_MEREK;
-    }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : isSupabaseConfigured() ? EMPTY_MEREK : INITIAL_MEREK;
-  } catch {
-    return isSupabaseConfigured() ? EMPTY_MEREK : INITIAL_MEREK;
+  if (isSupabaseConfigured()) {
+    return cachedMerekList;
   }
+  return cachedMerekList.length > 0 ? cachedMerekList : INITIAL_MEREK;
 }
 
 export function addMerekSafe(
@@ -664,6 +738,7 @@ export function addMerekSafe(
     aktif: true,
   };
   const updated = [...current, newRecord];
+  cachedMerekList = updated;
   localStorage.setItem(KEY_MEREK, JSON.stringify(updated));
   notifyBarangUpdated();
 
@@ -723,6 +798,7 @@ export async function addMerekSafeAsync(
   }
 
   const updated = [...current, newRecord];
+  cachedMerekList = updated;
   localStorage.setItem(KEY_MEREK, JSON.stringify(updated));
   notifyBarangUpdated();
 
@@ -767,24 +843,23 @@ export function buildKodeVariasi(
 // --- BARANG STORE ---
 export function getStoredBarang(): BarangRecord[] {
   if (typeof window === "undefined") return isRemoteMode() ? EMPTY_BARANG : INITIAL_BARANG;
-  if (!memoryHydrated && isSupabaseConfigured()) {
+  warmMasterFromLocalStorage();
+  if ((!memoryHydrated || Date.now() - lastHydratedAt >= BARANG_TTL_MS) && isSupabaseConfigured()) {
     void ensureBarangHydrated();
+  }
+  if (isSupabaseConfigured() || hasBarangHydrated()) {
+    return cachedBarangList;
   }
   try {
     const raw = localStorage.getItem(KEY_BARANG);
     if (!raw) {
-      if (isSupabaseConfigured()) return EMPTY_BARANG;
       localStorage.setItem(KEY_BARANG, JSON.stringify(INITIAL_BARANG));
+      cachedBarangList = INITIAL_BARANG;
       return INITIAL_BARANG;
     }
     const parsed: BarangRecord[] = JSON.parse(raw);
     if (!Array.isArray(parsed)) {
-      return isSupabaseConfigured() ? EMPTY_BARANG : INITIAL_BARANG;
-    }
-
-    // Jika mode Supabase aktif (terhubung DB), jangan campur mock data
-    if (isSupabaseConfigured() || hasBarangHydrated()) {
-      return parsed;
+      return INITIAL_BARANG;
     }
 
     let hasNew = false;
@@ -885,7 +960,17 @@ export async function saveOrUpdateBarangAsync(
     if (!res.ok) {
       return { ok: false, error: res.error };
     }
-    await ensureBarangHydrated(true);
+    const nextItem: BarangRecord = { ...item, id: res.id };
+    const current = getStoredBarang();
+    const idx = current.findIndex((b) => b.id === item.id || b.id === res.id);
+    const updated =
+      idx >= 0 ? current.map((b, i) => (i === idx ? nextItem : b)) : [nextItem, ...current];
+    const json = JSON.stringify(updated);
+    localStorage.setItem(KEY_BARANG, json);
+    cachedBarangRaw = json;
+    cachedBarangList = updated;
+    notifyBarangUpdated();
+    void ensureBarangHydrated(true);
     return { ok: true };
   }
 
@@ -948,7 +1033,13 @@ export async function deleteBarangAsync(
         error: res.error || `Gagal menghapus produk '${target.nama}' di database.`,
       };
     }
-    await ensureBarangHydrated(true);
+    const updated = current.filter((b) => b.id !== id);
+    const json = JSON.stringify(updated);
+    localStorage.setItem(KEY_BARANG, json);
+    cachedBarangRaw = json;
+    cachedBarangList = updated;
+    notifyBarangUpdated();
+    void ensureBarangHydrated(true);
     return { ok: true };
   }
 
@@ -963,21 +1054,14 @@ export async function deleteBarangAsync(
 // --- PAKET STORE ---
 export function getStoredPaket(): PaketRecord[] {
   if (typeof window === "undefined") return isRemoteMode() ? EMPTY_PAKET : INITIAL_PAKET;
-  if (!memoryHydrated && isSupabaseConfigured()) {
+  warmMasterFromLocalStorage();
+  if ((!memoryHydrated || Date.now() - lastHydratedAt >= BARANG_TTL_MS) && isSupabaseConfigured()) {
     void ensureBarangHydrated();
   }
-  try {
-    const raw = localStorage.getItem(KEY_PAKET);
-    if (!raw) {
-      if (isSupabaseConfigured()) return EMPTY_PAKET;
-      localStorage.setItem(KEY_PAKET, JSON.stringify(INITIAL_PAKET));
-      return INITIAL_PAKET;
-    }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : isSupabaseConfigured() ? EMPTY_PAKET : INITIAL_PAKET;
-  } catch {
-    return isSupabaseConfigured() ? EMPTY_PAKET : INITIAL_PAKET;
+  if (isSupabaseConfigured()) {
+    return cachedPaketList;
   }
+  return cachedPaketList.length > 0 ? cachedPaketList : INITIAL_PAKET;
 }
 
 export function saveOrUpdatePaket(item: PaketRecord) {
@@ -990,6 +1074,7 @@ export function saveOrUpdatePaket(item: PaketRecord) {
   } else {
     updated = [item, ...current];
   }
+  cachedPaketList = updated;
   localStorage.setItem(KEY_PAKET, JSON.stringify(updated));
   notifyBarangUpdated();
 
@@ -1016,7 +1101,15 @@ export async function saveOrUpdatePaketAsync(
     if (!res.ok) {
       return { ok: false, error: res.error };
     }
-    await ensureBarangHydrated(true);
+    const nextItem: PaketRecord = { ...item, id: res.id };
+    const current = getStoredPaket();
+    const idx = current.findIndex((p) => p.id === item.id || p.id === res.id);
+    const updated =
+      idx >= 0 ? current.map((p, i) => (i === idx ? nextItem : p)) : [nextItem, ...current];
+    cachedPaketList = updated;
+    localStorage.setItem(KEY_PAKET, JSON.stringify(updated));
+    notifyBarangUpdated();
+    void ensureBarangHydrated(true);
     return { ok: true };
   }
 
@@ -1074,7 +1167,18 @@ export async function toggleStatusPaketAsync(
         error: res.error || "Gagal mengubah status paket di database.",
       };
     }
-    await ensureBarangHydrated(true);
+    const updated = current.map((p) =>
+      p.id === id
+        ? {
+          ...p,
+          status: nextAktif ? ("aktif" as const) : ("nonaktif" as const),
+        }
+        : p
+    );
+    cachedPaketList = updated;
+    localStorage.setItem(KEY_PAKET, JSON.stringify(updated));
+    notifyBarangUpdated();
+    void ensureBarangHydrated(true);
     return { ok: true, nextAktif };
   }
 

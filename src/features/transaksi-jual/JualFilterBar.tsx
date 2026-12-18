@@ -9,6 +9,13 @@ interface JualFilterBarProps {
   onFilterChange: (newFilters: Partial<JualFilterState>) => void;
 }
 
+const JAKARTA_ISO_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Jakarta",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 export function JualFilterBar({ filters, onFilterChange }: JualFilterBarProps) {
   return (
     <div
@@ -92,13 +99,7 @@ export function JualFilterBar({ filters, onFilterChange }: JualFilterBarProps) {
           value={filters.datePreset || "semua"}
           onChange={(e) => {
             const preset = e.target.value as "bulan_ini" | "7_hari" | "semua" | "custom";
-            const fmt = new Intl.DateTimeFormat("en-CA", {
-              timeZone: "Asia/Jakarta",
-              year: "numeric",
-              month: "2-digit",
-              day: "2-digit",
-            });
-            const today = fmt.format(new Date());
+            const today = JAKARTA_ISO_FORMATTER.format(new Date());
             if (preset === "semua") {
               onFilterChange({
                 datePreset: "semua",
@@ -115,7 +116,7 @@ export function JualFilterBar({ filters, onFilterChange }: JualFilterBarProps) {
                 dateRange: `${startMonth} s/d ${today}`,
               });
             } else if (preset === "7_hari") {
-              const weekAgo = fmt.format(new Date(Date.now() - 6 * 24 * 60 * 60 * 1000));
+              const weekAgo = JAKARTA_ISO_FORMATTER.format(new Date(Date.now() - 6 * 24 * 60 * 60 * 1000));
               onFilterChange({
                 datePreset: "7_hari",
                 startDate: weekAgo,

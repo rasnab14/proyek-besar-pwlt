@@ -1,7 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { createClient, isSupabaseConfigured } from "@/lib/supabase/browser";
+import {
+  createClient,
+  getBrowserSessionUser,
+  getCachedStaffActor,
+  getCachedStaffDirectory,
+  isSupabaseConfigured,
+} from "@/lib/supabase/browser";
 import { isNumericDbId } from "@/features/barang/barangSupabase";
-import { resolveCurrentStaffActor } from "@/features/pengeluaran/pengeluaranSupabase";
 import type {
   BookingItem,
   BookingPembayaranEntry,
@@ -135,19 +140,32 @@ interface DbBiayaTambahanRow {
   waktu: string;
 }
 
-interface DbVariasiSimple {
+interface DbVariasiKategoriRow {
   id: number;
-  barang_id: number;
+  barang:
+    | {
+        kategori_barang: { nama: string } | Array<{ nama: string }> | null;
+      }
+    | Array<{
+        kategori_barang: { nama: string } | Array<{ nama: string }> | null;
+      }>
+    | null;
 }
 
-interface DbBarangSimple {
-  id: number;
-  kategori_id: number;
-}
-
-interface DbKategoriSimple {
-  id: number;
-  nama: string;
+function buildKategoriByVariasiMap(rows: DbVariasiKategoriRow[]): Map<number, string> {
+  const map = new Map<number, string>();
+  for (const row of rows) {
+    const barangObj = Array.isArray(row.barang) ? row.barang[0] : row.barang;
+    const katObj = barangObj
+      ? Array.isArray(barangObj.kategori_barang)
+        ? barangObj.kategori_barang[0]
+        : barangObj.kategori_barang
+      : null;
+    if (katObj?.nama) {
+      map.set(Number(row.id), katObj.nama);
+    }
+  }
+  return map;
 }
 
 const BULAN_PENDEK = [
@@ -155,18 +173,20 @@ const BULAN_PENDEK = [
   "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
 ];
 
+const JAKARTA_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Jakarta",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 function toJakartaDateString(iso: string | null | undefined): string {
-  if (!iso) return new Date().toISOString().split("T")[0];
+  if (!iso) return JAKARTA_DATE_FORMATTER.format(new Date());
   if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
   // Format sebagai tanggal Asia/Jakarta (YYYY-MM-DD)
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Jakarta",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(d);
+  return JAKARTA_DATE_FORMATTER.format(d);
 }
 
 function formatDateShortId(dateStr: string): string {
@@ -219,7 +239,7 @@ export function extractPaketNumericId(itemId: string): number | null {
 async function resolveFallbackStaffActor(
   client: SupabaseClient
 ): Promise<{ id: number | null; nama: string }> {
-  const actor = await resolveCurrentStaffActor(client);
+  const actor = await getCachedStaffActor(client, "Staf Admin");
   if (actor.id) return actor;
   const { data } = await client
     .from("pengguna")
@@ -294,60 +314,7 @@ async function resolveOrCreatePelangganId(
   return Number(created.id);
 }
 
-async function buildPaketSnapshotRows(
-  client: SupabaseClient,
-  paketId: number,
-  fallbackItems?: string[]
-): Promise<Array<{ variasi_id: number; nama: string; jumlah: number }>> {
-  const { data } = await client
-    .from("paket_isi")
-    .select("variasi_id, jumlah, variasi_barang(kode_variasi, spesifikasi, barang(nama))")
-    .eq("paket_id", paketId);
-
-  if (data && data.length > 0) {
-    return (data as unknown as Array<{
-      variasi_id: number;
-      jumlah: number;
-      variasi_barang: {
-        kode_variasi: string | null;
-        spesifikasi: Record<string, unknown> | null;
-        barang: { nama: string } | null;
-      } | null;
-    }>).map((row) => {
-      const specText = row.variasi_barang?.spesifikasi
-        ? Object.values(row.variasi_barang.spesifikasi).filter(Boolean).join(" ")
-        : "";
-      const nama = row.variasi_barang?.barang?.nama
-        ? `${row.variasi_barang.barang.nama}${specText ? ` (${specText})` : ""}`
-        : row.variasi_barang?.kode_variasi || `Variasi #${row.variasi_id}`;
-      return {
-        variasi_id: Number(row.variasi_id),
-        nama,
-        jumlah: Number(row.jumlah) || 1,
-      };
-    });
-  }
-
-  return (fallbackItems || []).map((label, idx) => ({
-    variasi_id: idx + 1,
-    nama: label,
-    jumlah: 1,
-  }));
-}
-
-async function resolveBookingOrSewaItemInsert(
-  client: SupabaseClient,
-  item: {
-    id: string;
-    nama: string;
-    tipe: "satuan" | "paket";
-    jumlah: number;
-    hargaPerHari: number;
-    subtotal: number;
-    itemsPaket?: string[];
-  },
-  durasiHari: number
-): Promise<{
+interface ResolvedBookingOrSewaItemInsert {
   tipe: "barang" | "paket";
   variasi_id: number | null;
   paket_id: number | null;
@@ -357,41 +324,112 @@ async function resolveBookingOrSewaItemInsert(
   durasi_hari: number;
   subtotal: number;
   isi_paket_snapshot: Array<{ variasi_id: number; nama: string; jumlah: number }> | null;
-}> {
-  if (item.tipe === "paket") {
-    const pId = extractPaketNumericId(item.id);
-    if (!pId) {
-      throw new Error(`Paket "${item.nama}" belum terdaftar di database.`);
+}
+
+async function resolveBookingOrSewaItemsBatch(
+  client: SupabaseClient,
+  items: Array<{
+    id: string;
+    nama: string;
+    tipe: "satuan" | "paket";
+    jumlah: number;
+    hargaPerHari: number;
+    subtotal: number;
+    itemsPaket?: string[];
+  }>,
+  durasiHari: number
+): Promise<ResolvedBookingOrSewaItemInsert[]> {
+  const paketIds: number[] = [];
+  for (const item of items) {
+    if (item.tipe === "paket") {
+      const pId = extractPaketNumericId(item.id);
+      if (!pId) {
+        throw new Error(`Paket "${item.nama}" belum terdaftar di database.`);
+      }
+      if (!paketIds.includes(pId)) paketIds.push(pId);
     }
-    const snapshot = await buildPaketSnapshotRows(client, pId, item.itemsPaket);
+  }
+
+  const snapshotByPaket = new Map<
+    number,
+    Array<{ variasi_id: number; nama: string; jumlah: number }>
+  >();
+
+  if (paketIds.length > 0) {
+    const { data } = await client
+      .from("paket_isi")
+      .select("paket_id, variasi_id, jumlah, variasi_barang(kode_variasi, spesifikasi, barang(nama))")
+      .in("paket_id", paketIds);
+
+    for (const row of (data || []) as unknown as Array<{
+      paket_id: number;
+      variasi_id: number;
+      jumlah: number;
+      variasi_barang: {
+        kode_variasi: string | null;
+        spesifikasi: Record<string, unknown> | null;
+        barang: { nama: string } | null;
+      } | null;
+    }>) {
+      const pId = Number(row.paket_id);
+      const specText = row.variasi_barang?.spesifikasi
+        ? Object.values(row.variasi_barang.spesifikasi).filter(Boolean).join(" ")
+        : "";
+      const nama = row.variasi_barang?.barang?.nama
+        ? `${row.variasi_barang.barang.nama}${specText ? ` (${specText})` : ""}`
+        : row.variasi_barang?.kode_variasi || `Variasi #${row.variasi_id}`;
+      const list = snapshotByPaket.get(pId) || [];
+      list.push({
+        variasi_id: Number(row.variasi_id),
+        nama,
+        jumlah: Number(row.jumlah) || 1,
+      });
+      snapshotByPaket.set(pId, list);
+    }
+  }
+
+  const safeDurasi = Math.max(1, Math.round(durasiHari));
+  return items.map((item) => {
+    if (item.tipe === "paket") {
+      const pId = extractPaketNumericId(item.id)!;
+      const dbSnap = snapshotByPaket.get(pId);
+      const snapshot =
+        dbSnap && dbSnap.length > 0
+          ? dbSnap
+          : (item.itemsPaket || []).map((label, idx) => ({
+              variasi_id: idx + 1,
+              nama: label,
+              jumlah: 1,
+            }));
+      return {
+        tipe: "paket",
+        variasi_id: null,
+        paket_id: pId,
+        nama_snapshot: item.nama,
+        jumlah: Math.max(1, Math.round(item.jumlah)),
+        harga_satuan: Math.max(0, Math.round(item.hargaPerHari)),
+        durasi_hari: safeDurasi,
+        subtotal: Math.max(0, Math.round(item.subtotal)),
+        isi_paket_snapshot: snapshot,
+      };
+    }
+
+    const vId = extractVariasiNumericId(item.id);
+    if (!vId) {
+      throw new Error(`Produk "${item.nama}" belum terdaftar sebagai variasi barang di database.`);
+    }
     return {
-      tipe: "paket",
-      variasi_id: null,
-      paket_id: pId,
+      tipe: "barang",
+      variasi_id: vId,
+      paket_id: null,
       nama_snapshot: item.nama,
       jumlah: Math.max(1, Math.round(item.jumlah)),
       harga_satuan: Math.max(0, Math.round(item.hargaPerHari)),
-      durasi_hari: Math.max(1, Math.round(durasiHari)),
+      durasi_hari: safeDurasi,
       subtotal: Math.max(0, Math.round(item.subtotal)),
-      isi_paket_snapshot: snapshot,
+      isi_paket_snapshot: null,
     };
-  }
-
-  const vId = extractVariasiNumericId(item.id);
-  if (!vId) {
-    throw new Error(`Produk "${item.nama}" belum terdaftar sebagai variasi barang di database.`);
-  }
-  return {
-    tipe: "barang",
-    variasi_id: vId,
-    paket_id: null,
-    nama_snapshot: item.nama,
-    jumlah: Math.max(1, Math.round(item.jumlah)),
-    harga_satuan: Math.max(0, Math.round(item.hargaPerHari)),
-    durasi_hari: Math.max(1, Math.round(durasiHari)),
-    subtotal: Math.max(0, Math.round(item.subtotal)),
-    isi_paket_snapshot: null,
-  };
+  });
 }
 
 export async function fetchAllBookingsFromSupabase(): Promise<BookingRecord[] | null> {
@@ -399,27 +437,34 @@ export async function fetchAllBookingsFromSupabase(): Promise<BookingRecord[] | 
   const client = createClient();
   if (!client) return null;
 
-  const { data: authData } = await client.auth.getUser();
-  if (!authData?.user) return null;
+  const user = await getBrowserSessionUser(client);
+  if (!user) return null;
 
-  const [bookRes, itemRes, payRes, pelRes, userRes, varRes, barRes, katRes] =
+  const [bookRes, itemRes, payRes, pelRes, staffDir, varKatRes] =
     await Promise.all([
       client
         .from("booking")
-        .select("*")
+        .select(
+          "id, kode, pelanggan_id, status, tgl_booking, tgl_mulai, durasi_hari, tgl_selesai, diskon, total_sewa, dp_diwajibkan, dp_wajib_nominal, dp_disepakati_nominal, dp_dibayar, status_pembayaran, catatan, dp_hangus, dp_hangus_nominal, dibatalkan_pada, dibatalkan_oleh, alasan_batal, dihapus_pada, dibuat_oleh, dibuat_pada, diubah_pada"
+        )
         .is("dihapus_pada", null)
         .order("id", { ascending: false }),
-      client.from("booking_item").select("*").order("id", { ascending: true }),
+      client
+        .from("booking_item")
+        .select(
+          "id, booking_id, tipe, variasi_id, paket_id, nama_snapshot, jumlah, harga_satuan, durasi_hari, subtotal, isi_paket_snapshot"
+        )
+        .order("id", { ascending: true }),
       client
         .from("pembayaran")
         .select("id, jenis, metode, nominal, waktu, booking_id, sewa_id")
         .not("booking_id", "is", null)
         .order("id", { ascending: false }),
       client.from("pelanggan").select("id, nama, telepon, alamat"),
-      client.rpc("get_staff_directory"),
-      client.from("variasi_barang").select("id, barang_id"),
-      client.from("barang").select("id, kategori_id"),
-      client.from("kategori_barang").select("id, nama"),
+      getCachedStaffDirectory(client),
+      client
+        .from("variasi_barang")
+        .select("id, barang(kategori_barang(nama))"),
     ]);
 
   if (bookRes.error) {
@@ -433,10 +478,10 @@ export async function fetchAllBookingsFromSupabase(): Promise<BookingRecord[] | 
   const items = (itemRes.data || []) as DbBookingItemRow[];
   const pays = (payRes.data || []) as DbPembayaranRow[];
   const pels = (pelRes.data || []) as DbPelangganRow[];
-  const users = (userRes.data || []) as DbPenggunaRow[];
-  const vars = (varRes.data || []) as DbVariasiSimple[];
-  const bars = (barRes.data || []) as DbBarangSimple[];
-  const kats = (katRes.data || []) as DbKategoriSimple[];
+  const users = staffDir as DbPenggunaRow[];
+  const katByVariasiMap = buildKategoriByVariasiMap(
+    (varKatRes.data || []) as unknown as DbVariasiKategoriRow[]
+  );
 
   const pelMap = new Map<number, DbPelangganRow>();
   pels.forEach((p) => pelMap.set(Number(p.id), p));
@@ -444,24 +489,13 @@ export async function fetchAllBookingsFromSupabase(): Promise<BookingRecord[] | 
   const userMap = new Map<number, string>();
   users.forEach((u) => userMap.set(Number(u.id), u.nama_lengkap));
 
-  const katMap = new Map<number, string>();
-  kats.forEach((k) => katMap.set(Number(k.id), k.nama));
-
-  const barMap = new Map<number, DbBarangSimple>();
-  bars.forEach((b) => barMap.set(Number(b.id), b));
-
-  const varMap = new Map<number, DbVariasiSimple>();
-  vars.forEach((v) => varMap.set(Number(v.id), v));
-
   const itemsByBooking = new Map<number, BookingItem[]>();
   items.forEach((it) => {
     const bId = Number(it.booking_id);
     const isPaket = it.tipe === "paket";
     let kategori = isPaket ? "Paket Sewa" : "Perlengkapan";
     if (!isPaket && it.variasi_id) {
-      const v = varMap.get(Number(it.variasi_id));
-      const b = v ? barMap.get(Number(v.barang_id)) : undefined;
-      if (b) kategori = katMap.get(Number(b.kategori_id)) || kategori;
+      kategori = katByVariasiMap.get(Number(it.variasi_id)) || kategori;
     }
 
     const mapped: BookingItem = {
@@ -619,8 +653,8 @@ export async function fetchAllTransaksiSewaFromSupabase(): Promise<TransaksiSewa
   const client = createClient();
   if (!client) return null;
 
-  const { data: authData } = await client.auth.getUser();
-  if (!authData?.user) return null;
+  const user = await getBrowserSessionUser(client);
+  if (!user) return null;
 
   const [
     sewaRes,
@@ -630,20 +664,31 @@ export async function fetchAllTransaksiSewaFromSupabase(): Promise<TransaksiSewa
     kembaliRes,
     sewaUnitRes,
     pelRes,
-    userRes,
+    staffDir,
     bookRes,
-    varRes,
-    barRes,
-    katRes,
+    varKatRes,
   ] = await Promise.all([
-    client.from("transaksi_sewa").select("*").order("id", { ascending: false }),
-    client.from("transaksi_sewa_item").select("*").order("id", { ascending: true }),
+    client
+      .from("transaksi_sewa")
+      .select(
+        "id, kode, booking_id, pelanggan_id, status, status_pengambilan, status_pengembalian, status_pembayaran, tgl_booking, tgl_mulai, durasi_hari, tgl_selesai, waktu_pengambilan, diskon, total_sewa, total_biaya_tambahan, total_dibayar, jaminan_jenis, jaminan_dikembalikan_pada, catatan, dibuat_oleh, dibuat_pada, diubah_pada"
+      )
+      .order("id", { ascending: false }),
+    client
+      .from("transaksi_sewa_item")
+      .select(
+        "id, sewa_id, tipe, variasi_id, paket_id, nama_snapshot, jumlah, harga_satuan, durasi_hari, subtotal, isi_paket_snapshot"
+      )
+      .order("id", { ascending: true }),
     client
       .from("pembayaran")
       .select("id, jenis, metode, nominal, waktu, booking_id, sewa_id")
       .or("sewa_id.not.is.null,booking_id.not.is.null")
       .order("id", { ascending: false }),
-    client.from("biaya_tambahan").select("*").order("id", { ascending: true }),
+    client
+      .from("biaya_tambahan")
+      .select("id, sewa_id, jenis, nominal, alasan, waktu")
+      .order("id", { ascending: true }),
     client
       .from("pengembalian")
       .select("id, sewa_id, waktu, terlambat_menit, catatan, dicatat_oleh")
@@ -654,11 +699,11 @@ export async function fetchAllTransaksiSewaFromSupabase(): Promise<TransaksiSewa
       .eq("batal", false)
       .order("id", { ascending: true }),
     client.from("pelanggan").select("id, nama, telepon, alamat"),
-    client.rpc("get_staff_directory"),
+    getCachedStaffDirectory(client),
     client.from("booking").select("id, kode, dp_dibayar"),
-    client.from("variasi_barang").select("id, barang_id"),
-    client.from("barang").select("id, kategori_id"),
-    client.from("kategori_barang").select("id, nama"),
+    client
+      .from("variasi_barang")
+      .select("id, barang(kategori_barang(nama))"),
   ]);
 
   if (sewaRes.error) {
@@ -699,11 +744,11 @@ export async function fetchAllTransaksiSewaFromSupabase(): Promise<TransaksiSewa
     unit_barang: { kode_unit: string } | Array<{ kode_unit: string }> | null;
   }>;
   const pels = (pelRes.data || []) as DbPelangganRow[];
-  const users = (userRes.data || []) as DbPenggunaRow[];
+  const users = staffDir as DbPenggunaRow[];
   const books = (bookRes.data || []) as Array<{ id: number; kode: string; dp_dibayar?: number }>;
-  const vars = (varRes.data || []) as DbVariasiSimple[];
-  const bars = (barRes.data || []) as DbBarangSimple[];
-  const kats = (katRes.data || []) as DbKategoriSimple[];
+  const katByVariasiMap = buildKategoriByVariasiMap(
+    (varKatRes.data || []) as unknown as DbVariasiKategoriRow[]
+  );
 
   const pelMap = new Map<number, DbPelangganRow>();
   pels.forEach((p) => pelMap.set(Number(p.id), p));
@@ -718,24 +763,13 @@ export async function fetchAllTransaksiSewaFromSupabase(): Promise<TransaksiSewa
     bookDpMap.set(Number(b.id), Number(b.dp_dibayar) || 0);
   });
 
-  const katMap = new Map<number, string>();
-  kats.forEach((k) => katMap.set(Number(k.id), k.nama));
-
-  const barMap = new Map<number, DbBarangSimple>();
-  bars.forEach((b) => barMap.set(Number(b.id), b));
-
-  const varMap = new Map<number, DbVariasiSimple>();
-  vars.forEach((v) => varMap.set(Number(v.id), v));
-
   const itemsBySewa = new Map<number, SewaItem[]>();
   items.forEach((it) => {
     const sId = Number(it.sewa_id);
     const isPaket = it.tipe === "paket";
     let kategori = isPaket ? "Paket Sewa" : "Perlengkapan";
     if (!isPaket && it.variasi_id) {
-      const v = varMap.get(Number(it.variasi_id));
-      const b = v ? barMap.get(Number(v.barang_id)) : undefined;
-      if (b) kategori = katMap.get(Number(b.kategori_id)) || kategori;
+      kategori = katByVariasiMap.get(Number(it.variasi_id)) || kategori;
     }
 
     const mapped: SewaItem = {
@@ -979,9 +1013,6 @@ export async function syncSaveBookingToSupabase(
     throw new Error("Koneksi Supabase belum tersedia.");
   }
 
-  const actor = await resolveFallbackStaffActor(client);
-  const pelangganId = await resolveOrCreatePelangganId(client, booking.pelanggan);
-
   const startDate = booking.tanggalMulaiSewa || booking.tanggalPengambilan;
   const endDate = booking.tanggalPengembalian || booking.tanggalSelesaiSewa || startDate;
   const rawBookingDate = booking.tanggalBooking || startDate;
@@ -990,9 +1021,11 @@ export async function syncSaveBookingToSupabase(
   const tglMulaiIso = `${startDate}T08:00:00+07:00`;
   const tglSelesaiIso = `${endDate}T21:00:00+07:00`;
 
-  const resolvedItems = await Promise.all(
-    (booking.items || []).map((it) => resolveBookingOrSewaItemInsert(client, it, booking.durasiHari))
-  );
+  const [actor, pelangganId, resolvedItems] = await Promise.all([
+    resolveFallbackStaffActor(client),
+    resolveOrCreatePelangganId(client, booking.pelanggan),
+    resolveBookingOrSewaItemsBatch(client, booking.items || [], booking.durasiHari),
+  ]);
 
   const targetDpNominal = Math.max(0, Math.round(booking.dpDisepakati ?? booking.dpNominal ?? 0));
   const isExisting = isNumericDbId(booking.id);
@@ -1222,23 +1255,24 @@ async function releaseAllocatedUnitsBySewaId(
     .is("waktu_kembali", null);
 
   const links = (unitLinks || []) as Array<{ id: number; unit_id: number }>;
-  for (const ul of links) {
-    await client
-      .from("transaksi_sewa_unit")
-      .update({ batal: true })
-      .eq("id", ul.id);
-    await client
-      .from("unit_barang")
-      .update({ kondisi: "tersedia" })
-      .eq("id", ul.unit_id);
-    await client.from("riwayat_kondisi_unit").insert({
-      unit_id: ul.unit_id,
-      kondisi_lama: "disewa",
-      kondisi_baru: "tersedia",
-      catatan: reasonNote,
-      pengguna_id: actorId,
-    });
-  }
+  if (links.length === 0) return;
+
+  const linkIds = links.map((ul) => ul.id);
+  const unitIds = Array.from(new Set(links.map((ul) => ul.unit_id)));
+
+  await Promise.all([
+    client.from("transaksi_sewa_unit").update({ batal: true }).in("id", linkIds),
+    client.from("unit_barang").update({ kondisi: "tersedia" }).in("id", unitIds),
+    client.from("riwayat_kondisi_unit").insert(
+      links.map((ul) => ({
+        unit_id: ul.unit_id,
+        kondisi_lama: "disewa",
+        kondisi_baru: "tersedia",
+        catatan: reasonNote,
+        pengguna_id: actorId,
+      }))
+    ),
+  ]);
 }
 
 async function allocatePhysicalUnitsForSewa(
@@ -1258,92 +1292,133 @@ async function allocatePhysicalUnitsForSewa(
   }
   if (!sewaItems || sewaItems.length === 0) return;
 
-  const allocatedSoFar: Array<{ sewaUnitId: number; unitId: number }> = [];
+  const requirements: Array<{
+    sewaItemId: number;
+    variasiId: number;
+    qty: number;
+    label: string;
+  }> = [];
 
-  try {
-    for (const it of sewaItems as DbTransaksiSewaItemRow[]) {
-      const reqList: Array<{ variasiId: number; qty: number; label: string }> = [];
-      if (it.tipe === "barang" && it.variasi_id) {
-        reqList.push({
-          variasiId: Number(it.variasi_id),
-          qty: Number(it.jumlah) || 1,
-          label: it.nama_snapshot,
-        });
-      } else if (it.tipe === "paket" && Array.isArray(it.isi_paket_snapshot)) {
-        it.isi_paket_snapshot.forEach((comp) => {
-          if (comp.variasi_id) {
-            reqList.push({
-              variasiId: Number(comp.variasi_id),
-              qty: (Number(comp.jumlah) || 1) * (Number(it.jumlah) || 1),
-              label: `${it.nama_snapshot} (${comp.nama})`,
-            });
-          }
-        });
-      }
-
-      for (const req of reqList) {
-        const { data: availableUnits, error: availErr } = await client
-          .from("unit_barang")
-          .select("id")
-          .eq("variasi_id", req.variasiId)
-          .eq("kondisi", "tersedia")
-          .order("id", { ascending: true })
-          .limit(req.qty);
-
-        if (availErr) {
-          throw new Error(`Gagal mengecek stok unit untuk "${req.label}": ${availErr.message}`);
-        }
-
-        const unitsToAssign = (availableUnits || []) as Array<{ id: number }>;
-        if (unitsToAssign.length < req.qty) {
-          throw new Error(
-            `Stok unit fisik "${req.label}" berstatus Tersedia tidak mencukupi (dibutuhkan ${req.qty}, tersedia ${unitsToAssign.length}).`
-          );
-        }
-
-        for (const u of unitsToAssign) {
-          const { data: insLink, error: uInsErr } = await client
-            .from("transaksi_sewa_unit")
-            .insert({
-              sewa_item_id: it.id,
-              unit_id: u.id,
-              mulai: mulaiIso,
-              selesai: selesaiIso,
-            })
-            .select("id")
-            .single<{ id: number }>();
-
-          if (uInsErr || !insLink) {
-            throw new Error(
-              `Gagal mengalokasikan unit #${u.id} untuk "${req.label}": ${uInsErr?.message || "Bentrok jadwal unit."}`
-            );
-          }
-
-          allocatedSoFar.push({ sewaUnitId: Number(insLink.id), unitId: Number(u.id) });
-
-          const { error: uUpdErr } = await client
-            .from("unit_barang")
-            .update({ kondisi: "disewa" })
-            .eq("id", u.id);
-          if (uUpdErr) {
-            throw new Error(`Gagal memperbarui kondisi unit #${u.id}: ${uUpdErr.message}`);
-          }
-
-          await client.from("riwayat_kondisi_unit").insert({
-            unit_id: u.id,
-            kondisi_lama: "tersedia",
-            kondisi_baru: "disewa",
-            catatan: `Diserahkan untuk transaksi sewa #${sewaId}`,
-            pengguna_id: actorId,
+  for (const it of sewaItems as DbTransaksiSewaItemRow[]) {
+    if (it.tipe === "barang" && it.variasi_id) {
+      requirements.push({
+        sewaItemId: Number(it.id),
+        variasiId: Number(it.variasi_id),
+        qty: Math.max(1, Number(it.jumlah) || 1),
+        label: it.nama_snapshot,
+      });
+    } else if (it.tipe === "paket" && Array.isArray(it.isi_paket_snapshot)) {
+      it.isi_paket_snapshot.forEach((comp) => {
+        if (comp.variasi_id) {
+          requirements.push({
+            sewaItemId: Number(it.id),
+            variasiId: Number(comp.variasi_id),
+            qty: (Number(comp.jumlah) || 1) * (Number(it.jumlah) || 1),
+            label: `${it.nama_snapshot} (${comp.nama})`,
           });
         }
-      }
+      });
+    }
+  }
+
+  if (requirements.length === 0) return;
+
+  const uniqueVariasiIds = Array.from(new Set(requirements.map((r) => r.variasiId)));
+  const { data: availableUnits, error: availErr } = await client
+    .from("unit_barang")
+    .select("id, variasi_id")
+    .in("variasi_id", uniqueVariasiIds)
+    .eq("kondisi", "tersedia")
+    .order("id", { ascending: true });
+
+  if (availErr) {
+    throw new Error(`Gagal mengecek stok unit tersedia: ${availErr.message}`);
+  }
+
+  const poolByVariasi = new Map<number, number[]>();
+  for (const u of (availableUnits || []) as Array<{ id: number; variasi_id: number }>) {
+    const vId = Number(u.variasi_id);
+    const list = poolByVariasi.get(vId) || [];
+    list.push(Number(u.id));
+    poolByVariasi.set(vId, list);
+  }
+
+  const assignments: Array<{ sewaItemId: number; unitId: number; label: string }> = [];
+  for (const req of requirements) {
+    const pool = poolByVariasi.get(req.variasiId) || [];
+    if (pool.length < req.qty) {
+      throw new Error(
+        `Stok unit fisik "${req.label}" berstatus Tersedia tidak mencukupi (dibutuhkan ${req.qty}, tersedia ${pool.length}).`
+      );
+    }
+    const picked = pool.splice(0, req.qty);
+    for (const unitId of picked) {
+      assignments.push({
+        sewaItemId: req.sewaItemId,
+        unitId,
+        label: req.label,
+      });
+    }
+  }
+
+  if (assignments.length === 0) return;
+
+  let insertedSewaUnitIds: number[] = [];
+  const assignedUnitIds = assignments.map((a) => a.unitId);
+
+  try {
+    const { data: insertedLinks, error: uInsErr } = await client
+      .from("transaksi_sewa_unit")
+      .insert(
+        assignments.map((a) => ({
+          sewa_item_id: a.sewaItemId,
+          unit_id: a.unitId,
+          mulai: mulaiIso,
+          selesai: selesaiIso,
+        }))
+      )
+      .select("id");
+
+    if (uInsErr || !insertedLinks || insertedLinks.length !== assignments.length) {
+      throw new Error(
+        `Gagal mengalokasikan unit fisik: ${uInsErr?.message || "Bentrok jadwal unit."}`
+      );
+    }
+
+    insertedSewaUnitIds = (insertedLinks as Array<{ id: number }>).map((r) => Number(r.id));
+
+    const [{ error: uUpdErr }, { error: histErr }] = await Promise.all([
+      client
+        .from("unit_barang")
+        .update({ kondisi: "disewa" })
+        .in("id", assignedUnitIds),
+      client.from("riwayat_kondisi_unit").insert(
+        assignedUnitIds.map((unitId) => ({
+          unit_id: unitId,
+          kondisi_lama: "tersedia",
+          kondisi_baru: "disewa",
+          catatan: `Diserahkan untuk transaksi sewa #${sewaId}`,
+          pengguna_id: actorId,
+        }))
+      ),
+    ]);
+
+    if (uUpdErr) {
+      throw new Error(`Gagal memperbarui kondisi unit: ${uUpdErr.message}`);
+    }
+    if (histErr) {
+      console.warn("[rentalSupabase] Gagal mencatat riwayat kondisi unit:", histErr.message);
     }
   } catch (err) {
-    for (const alloc of allocatedSoFar) {
-      await client.from("unit_barang").update({ kondisi: "tersedia" }).eq("id", alloc.unitId);
-      await client.from("transaksi_sewa_unit").delete().eq("id", alloc.sewaUnitId);
+    const rollbackOps: Array<PromiseLike<unknown>> = [
+      client.from("unit_barang").update({ kondisi: "tersedia" }).in("id", assignedUnitIds),
+    ];
+    if (insertedSewaUnitIds.length > 0) {
+      rollbackOps.push(
+        client.from("transaksi_sewa_unit").delete().in("id", insertedSewaUnitIds)
+      );
     }
+    await Promise.all(rollbackOps);
     throw err;
   }
 }
@@ -1357,46 +1432,44 @@ export async function syncCreateTransaksiSewaToSupabase(
     throw new Error("Koneksi Supabase belum tersedia.");
   }
 
-  const actor = await resolveFallbackStaffActor(client);
-  const pelangganId = await resolveOrCreatePelangganId(client, tx.pelanggan);
   const bookingDbId = tx.bookingId && isNumericDbId(tx.bookingId) ? Number(tx.bookingId) : null;
 
-  if (bookingDbId) {
-    const { data: existingByBooking } = await client
-      .from("transaksi_sewa")
-      .select("id, kode")
-      .eq("booking_id", bookingDbId)
-      .maybeSingle<{ id: number; kode: string }>();
+  const [actor, pelangganId, existingByBookingRes, resolvedItems] = await Promise.all([
+    resolveFallbackStaffActor(client),
+    resolveOrCreatePelangganId(client, tx.pelanggan),
+    bookingDbId
+      ? client
+          .from("transaksi_sewa")
+          .select("id, kode")
+          .eq("booking_id", bookingDbId)
+          .maybeSingle<{ id: number; kode: string }>()
+      : Promise.resolve({ data: null }),
+    resolveBookingOrSewaItemsBatch(
+      client,
+      (tx.items || []).map((it) => ({
+        id: it.id,
+        nama: it.nama,
+        tipe: it.tipe,
+        jumlah: it.jumlah,
+        hargaPerHari: it.hargaPerHari,
+        subtotal: it.subtotal,
+        itemsPaket: it.rincianPaket,
+      })),
+      tx.durasiHari
+    ),
+  ]);
 
-    if (existingByBooking) {
-      return {
-        ...tx,
-        id: String(existingByBooking.id),
-        kode: existingByBooking.kode,
-      };
-    }
+  if (existingByBookingRes.data) {
+    return {
+      ...tx,
+      id: String(existingByBookingRes.data.id),
+      kode: existingByBookingRes.data.kode,
+    };
   }
 
   const tglMulaiIso = `${tx.tglMulai}T08:00:00+07:00`;
   const tglSelesaiIso = `${tx.tglSelesai}T21:00:00+07:00`;
   const isSudahDiambil = tx.statusPengambilan === "sudah_diambil";
-  const resolvedItems = await Promise.all(
-    (tx.items || []).map((it) =>
-      resolveBookingOrSewaItemInsert(
-        client,
-        {
-          id: it.id,
-          nama: it.nama,
-          tipe: it.tipe,
-          jumlah: it.jumlah,
-          hargaPerHari: it.hargaPerHari,
-          subtotal: it.subtotal,
-          itemsPaket: it.rincianPaket,
-        },
-        tx.durasiHari
-      )
-    )
-  );
 
   const { data: sewaRow, error: sewaErr } = await client
     .from("transaksi_sewa")
@@ -1495,27 +1568,25 @@ export async function syncUpdateTransaksiSewaToSupabase(
   if (!client) return;
 
   const sewaId = Number(tx.id);
-  const pelangganId = await resolveOrCreatePelangganId(client, tx.pelanggan);
   const tglMulaiIso = `${tx.tglMulai}T08:00:00+07:00`;
   const tglSelesaiIso = `${tx.tglSelesai}T21:00:00+07:00`;
 
-  const resolvedItems = await Promise.all(
-    (tx.items || []).map((it) =>
-      resolveBookingOrSewaItemInsert(
-        client,
-        {
-          id: it.id,
-          nama: it.nama,
-          tipe: it.tipe,
-          jumlah: it.jumlah,
-          hargaPerHari: it.hargaPerHari,
-          subtotal: it.subtotal,
-          itemsPaket: it.rincianPaket,
-        },
-        tx.durasiHari
-      )
-    )
-  );
+  const [pelangganId, resolvedItems] = await Promise.all([
+    resolveOrCreatePelangganId(client, tx.pelanggan),
+    resolveBookingOrSewaItemsBatch(
+      client,
+      (tx.items || []).map((it) => ({
+        id: it.id,
+        nama: it.nama,
+        tipe: it.tipe,
+        jumlah: it.jumlah,
+        hargaPerHari: it.hargaPerHari,
+        subtotal: it.subtotal,
+        itemsPaket: it.rincianPaket,
+      })),
+      tx.durasiHari
+    ),
+  ]);
 
   const { error: updErr } = await client
     .from("transaksi_sewa")
@@ -1757,20 +1828,21 @@ export async function syncSelesaikanPengembalianToSupabase(
     updateFields.jaminan_dikembalikan_pada = nowIso;
   }
 
-  const { error: updErr } = await client
-    .from("transaksi_sewa")
-    .update(updateFields)
-    .eq("id", sewaId);
+  const [{ error: updErr }, { data: itemIds }] = await Promise.all([
+    client
+      .from("transaksi_sewa")
+      .update(updateFields)
+      .eq("id", sewaId),
+    client
+      .from("transaksi_sewa_item")
+      .select("id")
+      .eq("sewa_id", sewaId),
+  ]);
   if (updErr) {
     throw new Error(`Gagal memperbarui status pengembalian: ${updErr.message}`);
   }
 
-  // Perbarui kondisi unit fisik yang dikembalikan (seluruhnya atau bertahap/sebagian)
-  const { data: itemIds } = await client
-    .from("transaksi_sewa_item")
-    .select("id")
-    .eq("sewa_id", sewaId);
-
+  // Perbarui kondisi unit fisik yang dikembalikan (seluruhnya atau bertahap/sebagian) secara bulk
   const sewaItemIds = ((itemIds || []) as Array<{ id: number }>).map((i) => i.id);
   if (sewaItemIds.length > 0) {
     const { data: unitLinks } = await client
@@ -1788,43 +1860,50 @@ export async function syncSelesaikanPengembalianToSupabase(
           ? pendingLinks.filter((ul) => data.returnedSewaUnitIds!.includes(Number(ul.id)))
           : [];
 
-    const kondisiKembali: KondisiKembaliDb = data.kondisiUnit || "baik";
-    const kondisiSetelah: KondisiSetelahDb =
-      data.kondisiSetelah ||
-      (kondisiKembali === "rusak" || kondisiKembali === "hilang" || kondisiKembali === "tidak_lengkap"
-        ? "rusak"
-        : kondisiKembali === "perlu_cuci"
-          ? "dicuci"
-          : kondisiKembali === "perlu_persiapan"
-            ? "persiapan"
-            : "tersedia");
+    if (targetLinks.length > 0) {
+      const kondisiKembali: KondisiKembaliDb = data.kondisiUnit || "baik";
+      const kondisiSetelah: KondisiSetelahDb =
+        data.kondisiSetelah ||
+        (kondisiKembali === "rusak" || kondisiKembali === "hilang" || kondisiKembali === "tidak_lengkap"
+          ? "rusak"
+          : kondisiKembali === "perlu_cuci"
+            ? "dicuci"
+            : kondisiKembali === "perlu_persiapan"
+              ? "persiapan"
+              : "tersedia");
 
-    for (const ul of targetLinks) {
-      await client
-        .from("transaksi_sewa_unit")
-        .update({ waktu_kembali: nowIso, kondisi_kembali: kondisiKembali })
-        .eq("id", ul.id);
+      const targetLinkIds = targetLinks.map((ul) => ul.id);
+      const targetUnitIds = Array.from(new Set(targetLinks.map((ul) => ul.unit_id)));
+      const catatanClean = data.catatan?.trim() || null;
 
-      await client.from("pengembalian_detail").insert({
-        pengembalian_id: kembaliRow.id,
-        sewa_unit_id: ul.id,
-        kondisi: kondisiKembali,
-        kondisi_setelah: kondisiSetelah,
-        keterangan: data.catatan?.trim() || null,
-      });
-
-      await client
-        .from("unit_barang")
-        .update({ kondisi: kondisiSetelah })
-        .eq("id", ul.unit_id);
-
-      await client.from("riwayat_kondisi_unit").insert({
-        unit_id: ul.unit_id,
-        kondisi_lama: "disewa",
-        kondisi_baru: kondisiSetelah,
-        catatan: `Dikembalikan (${kondisiKembali}) dari transaksi sewa #${sewaId}`,
-        pengguna_id: actor.id,
-      });
+      await Promise.all([
+        client
+          .from("transaksi_sewa_unit")
+          .update({ waktu_kembali: nowIso, kondisi_kembali: kondisiKembali })
+          .in("id", targetLinkIds),
+        client.from("pengembalian_detail").insert(
+          targetLinks.map((ul) => ({
+            pengembalian_id: kembaliRow.id,
+            sewa_unit_id: ul.id,
+            kondisi: kondisiKembali,
+            kondisi_setelah: kondisiSetelah,
+            keterangan: catatanClean,
+          }))
+        ),
+        client
+          .from("unit_barang")
+          .update({ kondisi: kondisiSetelah })
+          .in("id", targetUnitIds),
+        client.from("riwayat_kondisi_unit").insert(
+          targetLinks.map((ul) => ({
+            unit_id: ul.unit_id,
+            kondisi_lama: "disewa",
+            kondisi_baru: kondisiSetelah,
+            catatan: `Dikembalikan (${kondisiKembali}) dari transaksi sewa #${sewaId}`,
+            pengguna_id: actor.id,
+          }))
+        ),
+      ]);
     }
   }
 }

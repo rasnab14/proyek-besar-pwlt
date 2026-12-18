@@ -15,23 +15,34 @@ import {
 import type { MetodePembayaran } from "@/features/transaksi-sewa/types";
 import { StatusMasaSewa } from "./types";
 
-function getJakartaNowParts(): { isoDate: string; hour: number; minute: number } {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Jakarta",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(new Date());
+const JAKARTA_PARTS_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Jakarta",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
 
+let cachedNowParts: { isoDate: string; hour: number; minute: number } | null = null;
+let cachedNowPartsAt = 0;
+
+function getJakartaNowParts(): { isoDate: string; hour: number; minute: number } {
+  const now = Date.now();
+  if (cachedNowParts && now - cachedNowPartsAt < 15_000) {
+    return cachedNowParts;
+  }
+
+  const parts = JAKARTA_PARTS_FORMATTER.formatToParts(new Date(now));
   const getVal = (type: string) => parts.find((p) => p.type === type)?.value || "00";
-  return {
+  cachedNowParts = {
     isoDate: `${getVal("year")}-${getVal("month")}-${getVal("day")}`,
     hour: Number(getVal("hour")) || 0,
     minute: Number(getVal("minute")) || 0,
   };
+  cachedNowPartsAt = now;
+  return cachedNowParts;
 }
 
 /**
@@ -185,6 +196,8 @@ export async function selesaikanPengembalianAsync(
     ...data,
     terlambatMenit,
   });
-  await Promise.all([ensureSewaHydrated(true), ensureBarangHydrated(true)]);
-  return getStoredTransaksiSewa().find((t) => t.id === (tx?.id || trxId)) || tx || null;
+  const localUpdated = selesaikanPengembalian(tx?.id || trxId, data);
+  void ensureSewaHydrated(true);
+  void ensureBarangHydrated(true);
+  return localUpdated || tx || null;
 }

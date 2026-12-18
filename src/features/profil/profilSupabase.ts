@@ -1,4 +1,8 @@
-import { createClient, isSupabaseConfigured } from "@/lib/supabase/browser";
+import {
+  createClient,
+  getBrowserSessionUser,
+  isSupabaseConfigured,
+} from "@/lib/supabase/browser";
 import { uploadImageDataUrlWithStatus } from "@/features/barang/barangSupabase";
 import type { AvatarColor, ProfilAkunRecord, ProfilRole } from "./types";
 
@@ -37,9 +41,7 @@ export async function fetchCurrentProfilFromSupabase(): Promise<{
   const client = createClient();
   if (!client) return null;
 
-  const {
-    data: { user },
-  } = await client.auth.getUser();
+  const user = await getBrowserSessionUser(client);
   if (!user) return null;
 
   let row: DbPenggunaProfilRow | null = null;
@@ -101,9 +103,7 @@ export async function syncSaveProfilToSupabase(
   const client = createClient();
   if (!client) return;
 
-  const {
-    data: { user },
-  } = await client.auth.getUser();
+  const user = await getBrowserSessionUser(client);
   if (!user) return;
 
   let targetPenggunaId: number | null = null;

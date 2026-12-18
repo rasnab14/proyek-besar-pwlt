@@ -1,5 +1,6 @@
 // src/features/profil/profilStore.ts
 import { isSupabaseConfigured } from "@/lib/supabase/browser";
+import { registerCacheResetter } from "@/lib/cache-reset";
 import { AvatarColor, ProfilAkunRecord, ProfilMap, ProfilRole } from "./types";
 import {
   fetchCurrentProfilFromSupabase,
@@ -45,9 +46,47 @@ export const INITIAL_PROFIL_MAP: ProfilMap = {
   },
 };
 
+const PROFIL_TTL_MS = 60_000;
+
 let profilHydrated = false;
+let lastHydratedAt = 0;
 let profilHydrationPromise: Promise<boolean> | null = null;
+let cacheWarmed = false;
 let cachedMap: ProfilMap = INITIAL_PROFIL_MAP;
+
+function warmProfilFromLocalStorage(): void {
+  if (cacheWarmed || typeof window === "undefined") return;
+  cacheWarmed = true;
+  try {
+    const raw = localStorage.getItem(KEY_PROFIL);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<ProfilMap>;
+      cachedMap = {
+        admin: { ...INITIAL_PROFIL_MAP.admin, ...(parsed.admin || {}) },
+        owner: { ...INITIAL_PROFIL_MAP.owner, ...(parsed.owner || {}) },
+      };
+    } else if (!isSupabaseConfigured()) {
+      localStorage.setItem(KEY_PROFIL, JSON.stringify(INITIAL_PROFIL_MAP));
+    }
+  } catch {
+    // Gunakan cache memori
+  }
+}
+
+registerCacheResetter(() => {
+  profilHydrated = false;
+  lastHydratedAt = 0;
+  profilHydrationPromise = null;
+  cacheWarmed = false;
+  cachedMap = INITIAL_PROFIL_MAP;
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.removeItem(KEY_PROFIL);
+    } catch {
+      // ignore
+    }
+  }
+});
 
 function formatWaktuSekarang(): string {
   const now = new Date();
@@ -89,13 +128,16 @@ export async function ensureProfilHydrated(force = false): Promise<boolean> {
     profilHydrated = true;
     return false;
   }
-  if (profilHydrated && !force) return true;
-  if (profilHydrationPromise && !force) return profilHydrationPromise;
+  if (!force && profilHydrated && Date.now() - lastHydratedAt < PROFIL_TTL_MS) {
+    return true;
+  }
+  if (!force && profilHydrationPromise) return profilHydrationPromise;
 
   profilHydrationPromise = (async () => {
     try {
       const res = await fetchCurrentProfilFromSupabase();
       profilHydrated = true;
+      lastHydratedAt = Date.now();
       if (res) {
         commitProfilMap({
           ...cachedMap,
@@ -116,26 +158,13 @@ export async function ensureProfilHydrated(force = false): Promise<boolean> {
 
 export function getStoredProfilMap(): ProfilMap {
   if (typeof window === "undefined") return INITIAL_PROFIL_MAP;
+  warmProfilFromLocalStorage();
   if (isSupabaseConfigured()) {
-    if (!profilHydrated) {
+    if (!profilHydrated || Date.now() - lastHydratedAt >= PROFIL_TTL_MS) {
       void ensureProfilHydrated();
     }
-    return cachedMap;
   }
-  try {
-    const raw = localStorage.getItem(KEY_PROFIL);
-    if (!raw) {
-      localStorage.setItem(KEY_PROFIL, JSON.stringify(INITIAL_PROFIL_MAP));
-      return INITIAL_PROFIL_MAP;
-    }
-    const parsed = JSON.parse(raw) as Partial<ProfilMap>;
-    return {
-      admin: { ...INITIAL_PROFIL_MAP.admin, ...(parsed.admin || {}) },
-      owner: { ...INITIAL_PROFIL_MAP.owner, ...(parsed.owner || {}) },
-    };
-  } catch {
-    return INITIAL_PROFIL_MAP;
-  }
+  return cachedMap;
 }
 
 export function subscribeProfil(callback: () => void): () => void {
@@ -195,8 +224,20 @@ export async function updateProfilAkunAsync(
     return updateProfilAkun(role, patch);
   }
   await syncSaveProfilToSupabase(patch);
-  await ensureProfilHydrated(true);
-  return cachedMap;
+  const current = getStoredProfilMap();
+  const prev = current[role];
+  const next: ProfilMap = {
+    ...current,
+    [role]: {
+      ...prev,
+      ...patch,
+      role,
+      terakhirDiubah: formatWaktuSekarang(),
+    },
+  };
+  const committed = commitProfilMap(next);
+  void ensureProfilHydrated(true);
+  return committed;
 }
 
 export function recordPasswordChanged(role: ProfilRole): ProfilMap {

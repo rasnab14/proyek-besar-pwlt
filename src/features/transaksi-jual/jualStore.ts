@@ -1,5 +1,6 @@
 // components/transaksi-jual/jualStore.ts
 import { isSupabaseConfigured } from "@/lib/supabase/browser";
+import { registerCacheResetter } from "@/lib/cache-reset";
 import { TransaksiJualRecord, ProdukJualItem } from "./types";
 import { INITIAL_TRANSAKSI_JUAL, INITIAL_PRODUK_JUAL } from "./mockData";
 import {
@@ -22,12 +23,52 @@ const STORAGE_KEY_PRODUK = "summit_produk_jual_data";
 
 const EVENT_JUAL_UPDATED = "summit_transaksijual_updated";
 const EVENT_PRODUK_UPDATED = "summit_produkjual_updated";
+const JUAL_TTL_MS = 30_000;
 
 let jualHydrated = false;
+let lastHydratedAt = 0;
 let jualHydrationPromise: Promise<boolean> | null = null;
+let cacheWarmed = false;
 let cachedJualList: TransaksiJualRecord[] = isSupabaseConfigured()
   ? []
   : INITIAL_TRANSAKSI_JUAL;
+
+function warmJualFromLocalStorage(): void {
+  if (cacheWarmed || typeof window === "undefined") return;
+  cacheWarmed = true;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_JUAL);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        cachedJualList = parsed;
+        return;
+      }
+    }
+    if (!isSupabaseConfigured()) {
+      localStorage.setItem(STORAGE_KEY_JUAL, JSON.stringify(INITIAL_TRANSAKSI_JUAL));
+      cachedJualList = INITIAL_TRANSAKSI_JUAL;
+    }
+  } catch {
+    // Gunakan cache memori
+  }
+}
+
+registerCacheResetter(() => {
+  jualHydrated = false;
+  lastHydratedAt = 0;
+  jualHydrationPromise = null;
+  cacheWarmed = false;
+  cachedJualList = isSupabaseConfigured() ? [] : INITIAL_TRANSAKSI_JUAL;
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.removeItem(STORAGE_KEY_JUAL);
+      localStorage.removeItem(STORAGE_KEY_PRODUK);
+    } catch {
+      // ignore
+    }
+  }
+});
 
 function buildProdukJualFromBarangStore(): ProdukJualItem[] {
   const retailBarang = getStoredBarang().filter((b) => b.jenis === "jual");
@@ -70,6 +111,7 @@ function buildProdukJualFromBarangStore(): ProdukJualItem[] {
 }
 
 function commitJualList(updated: TransaksiJualRecord[]): TransaksiJualRecord[] {
+  cacheWarmed = true;
   cachedJualList = updated;
   if (typeof window !== "undefined") {
     try {
@@ -89,23 +131,27 @@ export function hasJualHydrated(): boolean {
 export async function ensureJualHydrated(force = false): Promise<boolean> {
   if (typeof window === "undefined") return false;
 
-  await ensureBarangHydrated(force);
-
   if (!isSupabaseConfigured()) {
+    warmJualFromLocalStorage();
     jualHydrated = true;
     return false;
   }
 
-  if (jualHydrated && !force) return true;
-  if (jualHydrationPromise && !force) return jualHydrationPromise;
+  if (!force && jualHydrated && Date.now() - lastHydratedAt < JUAL_TTL_MS) {
+    return true;
+  }
+  if (!force && jualHydrationPromise) return jualHydrationPromise;
 
   jualHydrationPromise = (async () => {
     try {
       const rows = await fetchAllTransaksiJualFromSupabase();
       if (!rows) return false;
       jualHydrated = true;
+      lastHydratedAt = Date.now();
       commitJualList(rows);
-      saveStoredProdukJual(buildProdukJualFromBarangStore());
+      if (hasBarangHydrated()) {
+        saveStoredProdukJual(buildProdukJualFromBarangStore());
+      }
       return true;
     } catch (err) {
       console.error("[jualStore] Gagal menyinkronkan transaksi jual dari Supabase:", err);
@@ -181,11 +227,14 @@ export function getStoredProdukJual(): ProdukJualItem[] {
   }
 
   if (isSupabaseConfigured()) {
+    const barangList = getStoredBarang();
     if (!hasBarangHydrated()) {
-      void ensureJualHydrated();
-      return [];
+      void ensureBarangHydrated();
     }
-    return buildProdukJualFromBarangStore();
+    if (barangList.length > 0) {
+      return buildProdukJualFromBarangStore();
+    }
+    return [];
   }
 
   try {
@@ -252,37 +301,16 @@ export function getStoredTransaksiJual(): TransaksiJualRecord[] {
     return isSupabaseConfigured() ? [] : INITIAL_TRANSAKSI_JUAL;
   }
 
+  warmJualFromLocalStorage();
+
   if (isSupabaseConfigured()) {
-    if (!jualHydrated) {
+    if (!jualHydrated || Date.now() - lastHydratedAt >= JUAL_TTL_MS) {
       void ensureJualHydrated();
-      return cachedJualList;
-    }
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY_JUAL);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          cachedJualList = parsed;
-          return cachedJualList;
-        }
-      }
-    } catch {
-      // Gunakan cache memori
     }
     return cachedJualList;
   }
 
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_JUAL);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEY_JUAL, JSON.stringify(INITIAL_TRANSAKSI_JUAL));
-      return INITIAL_TRANSAKSI_JUAL;
-    }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_TRANSAKSI_JUAL;
-  } catch {
-    return INITIAL_TRANSAKSI_JUAL;
-  }
+  return cachedJualList.length > 0 ? cachedJualList : INITIAL_TRANSAKSI_JUAL;
 }
 
 export function generateNextJualKode(): string {
@@ -336,7 +364,14 @@ export async function quickEditTransaksiJualAsync(
     return;
   }
   await syncQuickEditTransaksiJualToSupabase(record);
-  await ensureJualHydrated(true);
+  const list = getStoredTransaksiJual();
+  const idx = list.findIndex(
+    (t) => t.id === record.id || t.kode.toLowerCase() === record.kode.toLowerCase()
+  );
+  const updatedList =
+    idx >= 0 ? list.map((t, i) => (i === idx ? record : t)) : [record, ...list];
+  commitJualList(updatedList);
+  void ensureJualHydrated(true);
 }
 
 export function deleteTransaksiJual(idOrKode: string): boolean {
@@ -390,7 +425,9 @@ export async function deleteTransaksiJualAsync(idOrKode: string): Promise<void> 
   if (!target) return;
 
   await syncDeleteTransaksiJualFromSupabase(target.id);
-  await ensureJualHydrated(true);
+  commitJualList(list.filter((t) => t.id !== target.id));
+  void ensureJualHydrated(true);
+  void ensureBarangHydrated(true);
 }
 
 export function createTransaksiJual(data: CreateTransaksiJualPayload): TransaksiJualRecord {
@@ -452,7 +489,9 @@ export async function createTransaksiJualAsync(
     return createTransaksiJual(data);
   }
   const created = await syncCreateTransaksiJualToSupabase(data);
-  await ensureJualHydrated(true);
+  commitJualList([created, ...getStoredTransaksiJual()]);
+  void ensureJualHydrated(true);
+  void ensureBarangHydrated(true);
   return created;
 }
 
@@ -535,6 +574,12 @@ export async function updateTransaksiJualAsync(
   );
   const targetId = existing?.id || idOrKode;
   const updated = await syncUpdateTransaksiJualToSupabase(targetId, data);
-  await ensureJualHydrated(true);
+  commitJualList(
+    list.some((t) => t.id === updated.id)
+      ? list.map((t) => (t.id === updated.id ? updated : t))
+      : [updated, ...list]
+  );
+  void ensureJualHydrated(true);
+  void ensureBarangHydrated(true);
   return updated;
 }

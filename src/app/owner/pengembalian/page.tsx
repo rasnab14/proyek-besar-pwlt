@@ -4,10 +4,12 @@
 import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import "@/features/transaksi-sewa/transaksi.css";
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
 import {
   TransaksiSewaRecord,
   ensureSewaHydrated,
   getStoredTransaksiSewa,
+  hasSewaHydrated,
   SewaDetailModal,
   PrintReceiptModal,
 } from "@/features/transaksi-sewa";
@@ -18,6 +20,7 @@ import {
 
 export default function OwnerPengembalianPage() {
   const [records, setRecords] = useState<TransaksiSewaRecord[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(isSupabaseConfigured());
   const [searchQuery, setSearchQuery] = useState("");
   const [filterStatus, setFilterStatus] = useState<"semua" | "aktif" | "terlambat" | "selesai">("semua");
 
@@ -33,12 +36,19 @@ export default function OwnerPengembalianPage() {
       if (active) {
         const all = getStoredTransaksiSewa();
         setRecords(all.filter((r) => r.statusPengambilan === "sudah_diambil"));
+        if (all.length > 0 || hasSewaHydrated()) {
+          setIsLoading(false);
+        }
       }
     };
+    handleUpdate();
     window.addEventListener("summit_transaksi_updated", handleUpdate);
     window.addEventListener("storage", handleUpdate);
     void ensureSewaHydrated().then(() => {
-      if (active) handleUpdate();
+      if (active) {
+        handleUpdate();
+        setIsLoading(false);
+      }
     });
     return () => {
       active = false;
@@ -201,14 +211,20 @@ export default function OwnerPengembalianPage() {
         </div>
 
         {/* Tabel Antrean Monitoring Pengembalian Owner (Hanya Lihat) */}
-        <PengembalianTable
-          role="owner"
-          records={filteredRecords}
-          onOpenDetail={(r) => {
-            setSelectedRecord(r);
-            setIsDetailOpen(true);
-          }}
-        />
+        {isLoading && records.length === 0 ? (
+          <div style={{ padding: "32px 16px", textAlign: "center", color: "#64748B", fontSize: "13.5px", background: "#FFFFFF", borderRadius: "12px", border: "1px solid #E2E8F0" }}>
+            Memuat data pengembalian...
+          </div>
+        ) : (
+          <PengembalianTable
+            role="owner"
+            records={filteredRecords}
+            onOpenDetail={(r) => {
+              setSelectedRecord(r);
+              setIsDetailOpen(true);
+            }}
+          />
+        )}
       </div>
 
       {/* Detail Modal */}

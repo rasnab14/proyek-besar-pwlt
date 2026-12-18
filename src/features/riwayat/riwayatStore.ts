@@ -1,6 +1,7 @@
 // src/features/riwayat/riwayatStore.ts
 // Audit log append-only: catatan riwayat aktivitas tidak boleh diubah atau dihapus (KF M.14)
 import { isSupabaseConfigured } from "@/lib/supabase/browser";
+import { registerCacheResetter } from "@/lib/cache-reset";
 import { RiwayatAktivitasRecord } from "./types";
 import { INITIAL_RIWAYAT_AKTIVITAS } from "./mockData";
 import {
@@ -13,13 +14,54 @@ const EVENT_RIWAYAT = "summit_riwayat_updated";
 
 const EMPTY_RIWAYAT: RiwayatAktivitasRecord[] = [];
 
+const RIWAYAT_TTL_MS = 30_000;
+
 let riwayatHydrated = false;
+let lastHydratedAt = 0;
 let riwayatHydrationPromise: Promise<boolean> | null = null;
+let cacheWarmed = false;
 let cachedList: RiwayatAktivitasRecord[] = isSupabaseConfigured()
   ? EMPTY_RIWAYAT
   : INITIAL_RIWAYAT_AKTIVITAS;
 
+function warmRiwayatFromLocalStorage(): void {
+  if (cacheWarmed || typeof window === "undefined") return;
+  cacheWarmed = true;
+  try {
+    const raw = localStorage.getItem(KEY_RIWAYAT);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        cachedList = parsed;
+        return;
+      }
+    }
+    if (!isSupabaseConfigured()) {
+      localStorage.setItem(KEY_RIWAYAT, JSON.stringify(INITIAL_RIWAYAT_AKTIVITAS));
+      cachedList = INITIAL_RIWAYAT_AKTIVITAS;
+    }
+  } catch {
+    // Gunakan cache memori
+  }
+}
+
+registerCacheResetter(() => {
+  riwayatHydrated = false;
+  lastHydratedAt = 0;
+  riwayatHydrationPromise = null;
+  cacheWarmed = false;
+  cachedList = isSupabaseConfigured() ? EMPTY_RIWAYAT : INITIAL_RIWAYAT_AKTIVITAS;
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.removeItem(KEY_RIWAYAT);
+    } catch {
+      // ignore
+    }
+  }
+});
+
 function commitRiwayat(updated: RiwayatAktivitasRecord[]): RiwayatAktivitasRecord[] {
+  cacheWarmed = true;
   cachedList = updated;
   if (typeof window !== "undefined") {
     try {
@@ -40,18 +82,22 @@ export async function ensureRiwayatHydrated(force = false): Promise<boolean> {
   if (typeof window === "undefined") return false;
 
   if (!isSupabaseConfigured()) {
+    warmRiwayatFromLocalStorage();
     riwayatHydrated = true;
     return false;
   }
 
-  if (riwayatHydrated && !force) return true;
-  if (riwayatHydrationPromise && !force) return riwayatHydrationPromise;
+  if (!force && riwayatHydrated && Date.now() - lastHydratedAt < RIWAYAT_TTL_MS) {
+    return true;
+  }
+  if (!force && riwayatHydrationPromise) return riwayatHydrationPromise;
 
   riwayatHydrationPromise = (async () => {
     try {
       const rows = await fetchAllRiwayatFromSupabase();
       if (!rows) return false;
       riwayatHydrated = true;
+      lastHydratedAt = Date.now();
       commitRiwayat(rows);
       return true;
     } catch (err) {
@@ -70,37 +116,16 @@ export function getStoredRiwayat(): RiwayatAktivitasRecord[] {
     return isSupabaseConfigured() ? EMPTY_RIWAYAT : INITIAL_RIWAYAT_AKTIVITAS;
   }
 
+  warmRiwayatFromLocalStorage();
+
   if (isSupabaseConfigured()) {
-    if (!riwayatHydrated) {
+    if (!riwayatHydrated || Date.now() - lastHydratedAt >= RIWAYAT_TTL_MS) {
       void ensureRiwayatHydrated();
-      return cachedList;
-    }
-    try {
-      const raw = localStorage.getItem(KEY_RIWAYAT);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          cachedList = parsed;
-          return cachedList;
-        }
-      }
-    } catch {
-      // Gunakan cache memori
     }
     return cachedList;
   }
 
-  try {
-    const raw = localStorage.getItem(KEY_RIWAYAT);
-    if (!raw) {
-      localStorage.setItem(KEY_RIWAYAT, JSON.stringify(INITIAL_RIWAYAT_AKTIVITAS));
-      return INITIAL_RIWAYAT_AKTIVITAS;
-    }
-    const parsed: RiwayatAktivitasRecord[] = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : INITIAL_RIWAYAT_AKTIVITAS;
-  } catch {
-    return INITIAL_RIWAYAT_AKTIVITAS;
-  }
+  return cachedList;
 }
 
 export function subscribeRiwayat(callback: () => void): () => void {

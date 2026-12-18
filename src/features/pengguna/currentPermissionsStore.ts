@@ -1,4 +1,9 @@
-import { createClient, isSupabaseConfigured } from "@/lib/supabase/browser";
+import {
+  createClient,
+  getBrowserSessionUser,
+  isSupabaseConfigured,
+} from "@/lib/supabase/browser";
+import { registerCacheResetter } from "@/lib/cache-reset";
 import { NAV, type NavItem, type NavSubItem, type Role } from "@/lib/nav-config";
 import { DEFAULT_MATRIKS_ADMIN, MATRIKS_AKSES_ROWS } from "./mockData";
 import { getMatriksAksesSnapshot, getStoredMatriksAkses } from "./hakAksesStore";
@@ -33,6 +38,12 @@ let cachedPermissions: CurrentStaffPermissions = DEFAULT_PERMISSIONS;
 let permissionsHydrationPromise: Promise<void> | null = null;
 let lastPermissionsHydratedAt = 0;
 let sourceListenersBound = false;
+
+registerCacheResetter(() => {
+  cachedPermissions = DEFAULT_PERMISSIONS;
+  permissionsHydrationPromise = null;
+  lastPermissionsHydratedAt = 0;
+});
 
 function sanitizeMatriks(
   input: Partial<MatriksAksesAdminMap> | null | undefined
@@ -94,58 +105,58 @@ export async function ensureCurrentPermissionsHydrated(force = false): Promise<v
   if (cachedPermissions.hydrated && (!force || Date.now() - lastPermissionsHydratedAt < 2500)) {
     return;
   }
+  if (!force && cachedPermissions.hydrated && Date.now() - lastPermissionsHydratedAt < 60_000) {
+    return;
+  }
 
   permissionsHydrationPromise = (async () => {
     try {
       const client = createClient();
       if (!client) return;
 
-      const { data: userData } = await client.auth.getUser();
-      const user = userData?.user;
+      const user = await getBrowserSessionUser(client);
       if (!user) return;
 
-      const { data: pengRow } = await client
-        .from("pengaturan")
-        .select("nilai")
-        .eq("kunci", "matriks_hak_akses")
-        .maybeSingle<{ nilai: Partial<MatriksAksesAdminMap> }>();
+      const [{ data: pengRow }, { data: byUuid }] = await Promise.all([
+        client
+          .from("pengaturan")
+          .select("nilai")
+          .eq("kunci", "matriks_hak_akses")
+          .maybeSingle<{ nilai: Partial<MatriksAksesAdminMap> }>(),
+        client
+          .from("pengguna")
+          .select("id, peran")
+          .eq("auth_user_id", user.id)
+          .maybeSingle<{ id: number; peran: string }>(),
+      ]);
 
       const matriks = sanitizeMatriks(pengRow?.nilai || DEFAULT_MATRIKS_ADMIN);
       let role: Role = "admin";
       let izinKhusus: IzinKhususKode[] = [];
 
-      if (user) {
-        let pRow: { id: number; peran: string } | null = null;
-        const { data: byUuid } = await client
+      let pRow: { id: number; peran: string } | null = byUuid ?? null;
+      if (!pRow && user.email) {
+        const { data: byEmail } = await client
           .from("pengguna")
           .select("id, peran")
-          .eq("auth_user_id", user.id)
+          .eq("email", user.email)
           .maybeSingle<{ id: number; peran: string }>();
-        if (byUuid) {
-          pRow = byUuid;
-        } else if (user.email) {
-          const { data: byEmail } = await client
-            .from("pengguna")
-            .select("id, peran")
-            .eq("email", user.email)
-            .maybeSingle<{ id: number; peran: string }>();
-          if (byEmail) pRow = byEmail;
-        }
+        if (byEmail) pRow = byEmail;
+      }
 
-        if (pRow) {
-          role = String(pRow.peran).toLowerCase() === "owner" ? "owner" : "admin";
-          if (role === "owner") {
-            izinKhusus = Array.from(VALID_IZIN);
-          } else {
-            const { data: izinRows } = await client
-              .from("pengguna_izin")
-              .select("izin_kode")
-              .eq("pengguna_id", Number(pRow.id));
-            if (Array.isArray(izinRows)) {
-              izinKhusus = izinRows
-                .map((r) => String(r.izin_kode) as IzinKhususKode)
-                .filter((k) => VALID_IZIN.has(k));
-            }
+      if (pRow) {
+        role = String(pRow.peran).toLowerCase() === "owner" ? "owner" : "admin";
+        if (role === "owner") {
+          izinKhusus = Array.from(VALID_IZIN);
+        } else {
+          const { data: izinRows } = await client
+            .from("pengguna_izin")
+            .select("izin_kode")
+            .eq("pengguna_id", Number(pRow.id));
+          if (Array.isArray(izinRows)) {
+            izinKhusus = izinRows
+              .map((r) => String(r.izin_kode) as IzinKhususKode)
+              .filter((k) => VALID_IZIN.has(k));
           }
         }
       }

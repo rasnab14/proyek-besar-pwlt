@@ -104,8 +104,13 @@ export interface TransaksiSewaRecord {
   riwayat: SewaAuditLog[];
 }
 
+export type SewaDatePreset = "semua" | "hari_ini" | "7_hari" | "bulan_ini" | "custom";
+
 export interface SewaFilterState {
   searchQuery: string;
   status: string; // "semua" | "lunas" | "belum_lunas"
   dateRange: string;
+  datePreset?: SewaDatePreset;
+  startDate?: string;
+  endDate?: string;
 }

@@ -5,10 +5,12 @@ import React, { Suspense, useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import "@/features/transaksi-sewa/transaksi.css";
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
 import {
   TransaksiSewaRecord,
   ensureSewaHydrated,
   getStoredTransaksiSewa,
+  hasSewaHydrated,
   SewaDetailModal,
   PrintReceiptModal,
 } from "@/features/transaksi-sewa";
@@ -23,6 +25,7 @@ function AdminPengembalianContent() {
   const searchParams = useSearchParams();
   const trxParam = searchParams.get("trx") || "";
   const [records, setRecords] = useState<TransaksiSewaRecord[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(isSupabaseConfigured());
   const [searchQuery, setSearchQuery] = useState(() => trxParam);
   const [filterStatus, setFilterStatus] = useState<"semua" | "aktif" | "terlambat" | "selesai">("semua");
 
@@ -47,12 +50,19 @@ function AdminPengembalianContent() {
       if (active) {
         const all = getStoredTransaksiSewa();
         setRecords(all.filter((r) => r.statusPengambilan === "sudah_diambil"));
+        if (all.length > 0 || hasSewaHydrated()) {
+          setIsLoading(false);
+        }
       }
     };
+    handleUpdate();
     window.addEventListener("summit_transaksi_updated", handleUpdate);
     window.addEventListener("storage", handleUpdate);
     void ensureSewaHydrated().then(() => {
-      if (active) handleUpdate();
+      if (active) {
+        handleUpdate();
+        setIsLoading(false);
+      }
     });
     return () => {
       active = false;
@@ -252,18 +262,24 @@ function AdminPengembalianContent() {
         </div>
 
         {/* Tabel Antrean Pengembalian */}
-        <PengembalianTable
-          role="admin"
-          records={filteredRecords}
-          onOpenDetail={(r) => {
-            setSelectedRecord(r);
-            setIsDetailOpen(true);
-          }}
-          onOpenProsesKembali={(r) => {
-            setProsesRecord(r);
-            setIsProsesOpen(true);
-          }}
-        />
+        {isLoading && records.length === 0 ? (
+          <div style={{ padding: "32px 16px", textAlign: "center", color: "#64748B", fontSize: "13.5px", background: "#FFFFFF", borderRadius: "12px", border: "1px solid #E2E8F0" }}>
+            Memuat data pengembalian...
+          </div>
+        ) : (
+          <PengembalianTable
+            role="admin"
+            records={filteredRecords}
+            onOpenDetail={(r) => {
+              setSelectedRecord(r);
+              setIsDetailOpen(true);
+            }}
+            onOpenProsesKembali={(r) => {
+              setProsesRecord(r);
+              setIsProsesOpen(true);
+            }}
+          />
+        )}
       </div>
 
       {/* Modal Proses Pengembalian */}

@@ -4,7 +4,8 @@
 import Link from "next/link";
 import { useState, useRef, useEffect, useSyncExternalStore } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/browser";
+import { clearSupabaseClientCaches, createClient } from "@/lib/supabase/browser";
+import { clearAllStoreCaches } from "@/lib/cache-reset";
 import { ICONS, ROLE_INFO, type Role, type NavItem } from "@/lib/nav-config";
 import {
   getInitials,
@@ -169,8 +170,10 @@ export default function Sidebar({ role, userName, onLogout }: Props) {
 
   const handleLogout = async () => {
     try {
-      // Hapus cookie role pengguna
+      // Hapus cookie role pengguna & cache klien
       document.cookie = "summit_user_role=; path=/; max-age=0; SameSite=Lax";
+      clearAllStoreCaches();
+      clearSupabaseClientCaches();
       const supabase = createClient();
       if (supabase) {
         await supabase.auth.signOut();

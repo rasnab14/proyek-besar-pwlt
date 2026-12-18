@@ -6,7 +6,7 @@
  */
 
 import { isSupabaseConfigured } from "@/lib/supabase/browser";
-import { ensureBarangHydrated } from "@/features/barang/barangStore";
+import { registerCacheResetter } from "@/lib/cache-reset";
 import { BookingRecord } from "./types";
 import { INITIAL_BOOKINGS } from "./mockData";
 import {
@@ -18,12 +18,52 @@ import {
 
 const STORAGE_KEY = "summit_bookings_data";
 const EVENT_BOOKING_UPDATED = "summit_bookings_updated";
+const BOOKING_TTL_MS = 30_000;
 
 let bookingHydrated = false;
+let lastHydratedAt = 0;
 let bookingHydrationPromise: Promise<boolean> | null = null;
+let cacheWarmed = false;
 let cachedBookings: BookingRecord[] = isSupabaseConfigured() ? [] : INITIAL_BOOKINGS;
 
+function warmBookingsFromLocalStorage(): void {
+  if (cacheWarmed || typeof window === "undefined") return;
+  cacheWarmed = true;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        cachedBookings = parsed;
+        return;
+      }
+    }
+    if (!isSupabaseConfigured()) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(INITIAL_BOOKINGS));
+      cachedBookings = INITIAL_BOOKINGS;
+    }
+  } catch {
+    // Gunakan cache memori
+  }
+}
+
+registerCacheResetter(() => {
+  bookingHydrated = false;
+  lastHydratedAt = 0;
+  bookingHydrationPromise = null;
+  cacheWarmed = false;
+  cachedBookings = isSupabaseConfigured() ? [] : INITIAL_BOOKINGS;
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }
+});
+
 function commitBookings(updated: BookingRecord[]): BookingRecord[] {
+  cacheWarmed = true;
   cachedBookings = updated;
   if (typeof window !== "undefined") {
     try {
@@ -43,21 +83,23 @@ export function hasBookingHydrated(): boolean {
 export async function ensureBookingHydrated(force = false): Promise<boolean> {
   if (typeof window === "undefined") return false;
 
-  await ensureBarangHydrated(force);
-
   if (!isSupabaseConfigured()) {
+    warmBookingsFromLocalStorage();
     bookingHydrated = true;
     return false;
   }
 
-  if (bookingHydrated && !force) return true;
-  if (bookingHydrationPromise && !force) return bookingHydrationPromise;
+  if (!force && bookingHydrated && Date.now() - lastHydratedAt < BOOKING_TTL_MS) {
+    return true;
+  }
+  if (!force && bookingHydrationPromise) return bookingHydrationPromise;
 
   bookingHydrationPromise = (async () => {
     try {
       const rows = await fetchAllBookingsFromSupabase();
       if (!rows) return false;
       bookingHydrated = true;
+      lastHydratedAt = Date.now();
       commitBookings(rows);
       return true;
     } catch (err) {
@@ -76,37 +118,16 @@ export function getStoredBookings(): BookingRecord[] {
     return isSupabaseConfigured() ? [] : INITIAL_BOOKINGS;
   }
 
+  warmBookingsFromLocalStorage();
+
   if (isSupabaseConfigured()) {
-    if (!bookingHydrated) {
+    if (!bookingHydrated || Date.now() - lastHydratedAt >= BOOKING_TTL_MS) {
       void ensureBookingHydrated();
-      return cachedBookings;
-    }
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          cachedBookings = parsed;
-          return cachedBookings;
-        }
-      }
-    } catch {
-      // Gunakan cache memori
     }
     return cachedBookings;
   }
 
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(INITIAL_BOOKINGS));
-      return INITIAL_BOOKINGS;
-    }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_BOOKINGS;
-  } catch {
-    return INITIAL_BOOKINGS;
-  }
+  return cachedBookings.length > 0 ? cachedBookings : INITIAL_BOOKINGS;
 }
 
 export function getBookingByIdOrCode(idOrCode: string): BookingRecord | undefined {
@@ -115,21 +136,25 @@ export function getBookingByIdOrCode(idOrCode: string): BookingRecord | undefine
   return list.find((b) => b.id.toLowerCase() === search || b.kode.toLowerCase() === search);
 }
 
+function upsertLocalBooking(booking: BookingRecord): BookingRecord[] {
+  const list = getStoredBookings();
+  const idx = list.findIndex(
+    (b) => b.id === booking.id || b.kode.toLowerCase() === booking.kode.toLowerCase()
+  );
+  let updatedList: BookingRecord[];
+  if (idx >= 0) {
+    updatedList = [...list];
+    updatedList[idx] = booking;
+  } else {
+    updatedList = [booking, ...list];
+  }
+  return commitBookings(updatedList);
+}
+
 export function saveOrUpdateBooking(booking: BookingRecord): void {
   if (typeof window === "undefined") return;
   try {
-    const list = getStoredBookings();
-    const idx = list.findIndex(
-      (b) => b.id === booking.id || b.kode.toLowerCase() === booking.kode.toLowerCase()
-    );
-    let updatedList: BookingRecord[];
-    if (idx >= 0) {
-      updatedList = [...list];
-      updatedList[idx] = booking;
-    } else {
-      updatedList = [booking, ...list];
-    }
-    commitBookings(updatedList);
+    upsertLocalBooking(booking);
 
     if (isSupabaseConfigured()) {
       void syncSaveBookingToSupabase(booking)
@@ -152,14 +177,27 @@ export async function saveOrUpdateBookingAsync(
     return booking;
   }
   const saved = await syncSaveBookingToSupabase(booking, dpDiterimaSekarang);
-  await ensureBookingHydrated(true);
-  return getBookingByIdOrCode(saved.id) || saved;
+  upsertLocalBooking(saved);
+  void ensureBookingHydrated(true);
+  return saved;
 }
 
 export async function cancelBookingAsync(bookingId: string, alasan: string): Promise<void> {
   if (!isSupabaseConfigured()) return;
   await syncCancelBookingInSupabase(bookingId, alasan);
-  await ensureBookingHydrated(true);
+  const list = getStoredBookings();
+  const updated = list.map((b) =>
+    b.id === bookingId
+      ? {
+          ...b,
+          status: "dibatalkan" as const,
+          dpStatus: b.dpNominal > 0 ? ("hangus" as const) : b.dpStatus,
+          alasanPembatalan: alasan,
+        }
+      : b
+  );
+  commitBookings(updated);
+  void ensureBookingHydrated(true);
 }
 
 export function deleteBookingFromStore(id: string): void {
@@ -187,5 +225,7 @@ export async function deleteBookingAsync(id: string): Promise<void> {
     return;
   }
   await syncDeleteBookingInSupabase(id);
-  await ensureBookingHydrated(true);
+  const list = getStoredBookings();
+  commitBookings(list.filter((b) => b.id !== id));
+  void ensureBookingHydrated(true);
 }

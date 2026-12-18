@@ -1,5 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { createClient, isSupabaseConfigured } from "@/lib/supabase/browser";
+import {
+  createClient,
+  getBrowserSessionUser,
+  getCachedStaffActor,
+  getCachedStaffDirectory,
+  isSupabaseConfigured,
+} from "@/lib/supabase/browser";
 import { isNumericDbId } from "@/features/barang/barangSupabase";
 import type {
   KategoriPengeluaran,
@@ -83,20 +89,20 @@ export function uiMetodeToDb(metode: MetodeBayarBiaya | undefined): "tunai" | "q
   }
 }
 
+const WAKTU_TIMELINE_FORMATTER = new Intl.DateTimeFormat("id-ID", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
 function formatWaktuTimeline(iso: string | null | undefined): string {
   if (!iso) return "-";
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return iso;
-  return new Intl.DateTimeFormat("id-ID", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  })
-    .format(parsed)
-    .replace(/\./g, ":");
+  return WAKTU_TIMELINE_FORMATTER.format(parsed).replace(/\./g, ":");
 }
 
 function extractFileNameFromPath(pathOrName: string | null | undefined): string | undefined {
@@ -287,36 +293,7 @@ async function logPengeluaranRiwayat(
 export async function resolveCurrentStaffActor(
   client: SupabaseClient
 ): Promise<{ id: number | null; nama: string }> {
-  try {
-    const {
-      data: { user },
-    } = await client.auth.getUser();
-    if (!user) return { id: null, nama: "Admin Toko" };
-
-    const { data: byUuid } = await client
-      .from("pengguna")
-      .select("id, nama_lengkap, peran")
-      .eq("auth_user_id", user.id)
-      .maybeSingle<DbPenggunaSimple>();
-    if (byUuid) {
-      return { id: Number(byUuid.id), nama: byUuid.nama_lengkap };
-    }
-
-    if (user.email) {
-      const { data: byEmail } = await client
-        .from("pengguna")
-        .select("id, nama_lengkap, peran")
-        .eq("email", user.email)
-        .maybeSingle<DbPenggunaSimple>();
-      if (byEmail) {
-        return { id: Number(byEmail.id), nama: byEmail.nama_lengkap };
-      }
-    }
-
-    return { id: null, nama: user.email || "Admin Toko" };
-  } catch {
-    return { id: null, nama: "Admin Toko" };
-  }
+  return getCachedStaffActor(client, "Admin Toko");
 }
 
 export async function fetchAllPengeluaranFromSupabase(): Promise<PengeluaranHydrationPayload | null> {
@@ -324,10 +301,10 @@ export async function fetchAllPengeluaranFromSupabase(): Promise<PengeluaranHydr
   const client = createClient();
   if (!client) return null;
 
-  const { data: authData } = await client.auth.getUser();
-  if (!authData?.user) return null;
+  const user = await getBrowserSessionUser(client);
+  if (!user) return null;
 
-  const [katRes, pglRes, penggunaRes, actRes] = await Promise.all([
+  const [katRes, pglRes, staffDir, actRes] = await Promise.all([
     client
       .from("kategori_pengeluaran")
       .select("id, nama, aktif, dihapus_pada")
@@ -341,7 +318,7 @@ export async function fetchAllPengeluaranFromSupabase(): Promise<PengeluaranHydr
       .is("dihapus_pada", null)
       .order("tanggal", { ascending: false })
       .order("id", { ascending: false }),
-    client.rpc("get_staff_directory"),
+    getCachedStaffDirectory(client),
     client
       .from("riwayat_aktivitas")
       .select("id, pengguna_id, jenis, entitas_id, data_sebelum, data_sesudah, alasan, waktu")
@@ -359,7 +336,7 @@ export async function fetchAllPengeluaranFromSupabase(): Promise<PengeluaranHydr
 
   const katRows = (katRes.data || []) as DbKategoriPengeluaranRow[];
   const pglRows = (pglRes.data || []) as DbPengeluaranRow[];
-  const userRows = (penggunaRes.data || []) as DbPenggunaSimple[];
+  const userRows = staffDir as DbPenggunaSimple[];
   const actRows = (actRes.data || []) as DbRiwayatPengeluaranRow[];
 
   const kategoriMap = new Map<number, string>();

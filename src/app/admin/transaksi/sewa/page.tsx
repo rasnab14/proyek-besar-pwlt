@@ -4,16 +4,19 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import "@/features/transaksi-sewa/transaksi.css";
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
 import {
   TransaksiSewaRecord,
   SewaFilterState,
   ensureSewaHydrated,
   getStoredTransaksiSewa,
+  hasSewaHydrated,
   deleteTransaksiSewaAsync,
   syncPendingBookingsToSewaAsync,
   SewaHeader,
   SewaSummaryCards,
   SewaFilterBar,
+  matchesSewaDateFilter,
   SewaTableAdmin,
   SelectBookingModal,
   DirectRentalModal,
@@ -25,10 +28,14 @@ import { ensureBookingHydrated } from "@/features/booking";
 
 export default function AdminTransaksiSewaPage() {
   const [records, setRecords] = useState<TransaksiSewaRecord[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(isSupabaseConfigured());
   const [filters, setFilters] = useState<SewaFilterState>({
     searchQuery: "",
     status: "semua",
-    dateRange: "1 – 30 Nov 2026",
+    dateRange: "Semua tanggal",
+    datePreset: "semua",
+    startDate: "",
+    endDate: "",
   });
 
   // Modal states
@@ -56,16 +63,28 @@ export default function AdminTransaksiSewaPage() {
   useEffect(() => {
     let active = true;
     const handleUpdate = () => {
-      if (active) setRecords(getStoredTransaksiSewa());
+      if (active) {
+        const next = getStoredTransaksiSewa();
+        setRecords(next);
+        if (next.length > 0 || hasSewaHydrated()) {
+          setIsLoading(false);
+        }
+      }
     };
+    handleUpdate();
     window.addEventListener("summit_transaksi_updated", handleUpdate);
     window.addEventListener("storage", handleUpdate);
-    void Promise.all([ensureSewaHydrated(), ensureBookingHydrated()]).then(async () => {
-      if (active) handleUpdate();
-      const syncedCount = await syncPendingBookingsToSewaAsync();
-      if (active && syncedCount > 0) {
+    void ensureSewaHydrated().then(() => {
+      if (active) {
         handleUpdate();
+        setIsLoading(false);
       }
+      void Promise.all([ensureBookingHydrated()]).then(async () => {
+        const syncedCount = await syncPendingBookingsToSewaAsync();
+        if (active && syncedCount > 0) {
+          handleUpdate();
+        }
+      });
     });
     return () => {
       active = false;
@@ -91,6 +110,11 @@ export default function AdminTransaksiSewaPage() {
         const isLunas = r.status === "lunas" || r.sisaTagihan === 0;
         if (filters.status === "lunas" && !isLunas) return false;
         if (filters.status === "belum_lunas" && isLunas) return false;
+      }
+
+      // Tanggal
+      if (!matchesSewaDateFilter(r.tglMulai, filters)) {
+        return false;
       }
 
       return true;
@@ -203,14 +227,20 @@ export default function AdminTransaksiSewaPage() {
         />
 
         {/* Admin Data Table with Dynamic Actions (§F.1) */}
-        <SewaTableAdmin
-          records={filteredRecords}
-          onSelectRecord={handleOpenDetail}
-          onPrintReceipt={handleOpenReceipt}
-          onProcessHandover={handleProcessHandover}
-          onEditRecord={handleEditRecord}
-          onDeleteRecord={handleDeleteRecord}
-        />
+        {isLoading && records.length === 0 ? (
+          <div style={{ padding: "32px 16px", textAlign: "center", color: "#64748B", fontSize: "13.5px", background: "#FFFFFF", borderRadius: "12px", border: "1px solid #E2E8F0" }}>
+            Memuat data transaksi penyewaan...
+          </div>
+        ) : (
+          <SewaTableAdmin
+            records={filteredRecords}
+            onSelectRecord={handleOpenDetail}
+            onPrintReceipt={handleOpenReceipt}
+            onProcessHandover={handleProcessHandover}
+            onEditRecord={handleEditRecord}
+            onDeleteRecord={handleDeleteRecord}
+          />
+        )}
       </div>
 
       {/* Modals */}

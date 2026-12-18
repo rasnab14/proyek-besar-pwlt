@@ -10,6 +10,7 @@ import {
   INITIAL_BOOKINGS,
   ensureBookingHydrated,
   getStoredBookings,
+  hasBookingHydrated,
   saveOrUpdateBooking,
   saveOrUpdateBookingAsync,
   cancelBookingAsync,
@@ -18,6 +19,9 @@ import {
   BookingSummaryCards,
   BookingSearchFilters,
   BookingDataTable,
+  buildLinkedSewaByBookingMap,
+  resolveLinkedBookingSewa,
+  isBookingHandedOver,
   BookingPagination,
   BookingEmptyState,
   BookingDetailModal,
@@ -28,6 +32,7 @@ import {
   ensureSewaHydrated,
   getStoredTransaksiSewa,
   deleteTransaksiSewaAsync,
+  type TransaksiSewaRecord,
 } from "@/features/transaksi-sewa";
 import { isSupabaseConfigured } from "@/lib/supabase/browser";
 import {
@@ -43,6 +48,8 @@ export default function AdminBookingPage() {
   const [bookings, setBookings] = useState<BookingRecord[]>(
     isSupabaseConfigured() ? [] : INITIAL_BOOKINGS
   );
+  const [sewaRecords, setSewaRecords] = useState<TransaksiSewaRecord[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(isSupabaseConfigured());
   const permissions = useSyncExternalStore(
     subscribeCurrentPermissions,
     getCurrentPermissionsSnapshot,
@@ -56,17 +63,35 @@ export default function AdminBookingPage() {
   useEffect(() => {
     let active = true;
     const handleUpdate = () => {
-      if (active) setBookings(getStoredBookings());
+      if (active) {
+        const nextBookings = getStoredBookings();
+        setBookings(nextBookings);
+        setSewaRecords(getStoredTransaksiSewa());
+        if (nextBookings.length > 0 || hasBookingHydrated()) {
+          setIsLoading(false);
+        }
+      }
     };
+    handleUpdate();
     window.addEventListener("summit_bookings_updated", handleUpdate);
+    window.addEventListener("summit_transaksi_updated", handleUpdate);
     void Promise.all([ensureBookingHydrated(), ensureSewaHydrated()]).then(() => {
-      if (active) handleUpdate();
+      if (active) {
+        handleUpdate();
+        setIsLoading(false);
+      }
     });
     return () => {
       active = false;
       window.removeEventListener("summit_bookings_updated", handleUpdate);
+      window.removeEventListener("summit_transaksi_updated", handleUpdate);
     };
   }, []);
+
+  const sewaByBookingMap = useMemo(
+    () => buildLinkedSewaByBookingMap(sewaRecords),
+    [sewaRecords]
+  );
 
   // ─── Filter State ───
   const [filters, setFilters] = useState<BookingFilterState>({
@@ -151,6 +176,14 @@ export default function AdminBookingPage() {
   };
 
   const handleOpenEdit = (booking: BookingRecord) => {
+    const linked = resolveLinkedBookingSewa(booking, sewaByBookingMap);
+    if (isBookingHandedOver(linked)) {
+      showToast(
+        `Booking ${booking.kode} tidak dapat diubah karena barang fisik telah diserahterimakan (${linked?.kode || "Transaksi Sewa"}).`,
+        "warning"
+      );
+      return;
+    }
     router.push(`/admin/booking/baru?id=${booking.id}`);
   };
 
@@ -375,13 +408,18 @@ export default function AdminBookingPage() {
             )}
           </div>
 
-          {filteredBookings.length === 0 ? (
+          {isLoading && bookings.length === 0 ? (
+            <div style={{ padding: "32px 16px", textAlign: "center", color: "#64748B", fontSize: "13.5px" }}>
+              Memuat data booking...
+            </div>
+          ) : filteredBookings.length === 0 ? (
             <BookingEmptyState onResetFilters={handleResetFilters} />
           ) : (
             <>
               <BookingDataTable
                 role="admin"
                 bookings={paginatedBookings}
+                sewaByBookingMap={sewaByBookingMap}
                 onViewDetail={handleOpenDetail}
                 onEditBooking={handleOpenEdit}
                 onDeleteBooking={(b) => {
@@ -420,6 +458,9 @@ export default function AdminBookingPage() {
       <BookingDetailModal
         role="admin"
         booking={selectedBooking}
+        linkedSewa={
+          selectedBooking ? resolveLinkedBookingSewa(selectedBooking, sewaByBookingMap) : undefined
+        }
         isOpen={isDetailOpen}
         onClose={() => {
           setIsDetailOpen(false);

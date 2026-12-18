@@ -3,11 +3,13 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import "@/features/transaksi-sewa/transaksi.css";
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
 import {
   TransaksiJualRecord,
   JualFilterState,
   ensureJualHydrated,
   getStoredTransaksiJual,
+  hasJualHydrated,
   JualHeader,
   JualSummaryCards,
   JualFilterBar,
@@ -18,6 +20,7 @@ import {
 
 export default function OwnerTransaksiJualPage() {
   const [records, setRecords] = useState<TransaksiJualRecord[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(isSupabaseConfigured());
   const [filters, setFilters] = useState<JualFilterState>({
     searchQuery: "",
     status: "semua",
@@ -35,12 +38,22 @@ export default function OwnerTransaksiJualPage() {
   useEffect(() => {
     let active = true;
     const handleUpdate = () => {
-      if (active) setRecords(getStoredTransaksiJual());
+      if (active) {
+        const next = getStoredTransaksiJual();
+        setRecords(next);
+        if (next.length > 0 || hasJualHydrated()) {
+          setIsLoading(false);
+        }
+      }
     };
+    handleUpdate();
     window.addEventListener("summit_transaksijual_updated", handleUpdate);
     window.addEventListener("storage", handleUpdate);
     void ensureJualHydrated().then(() => {
-      if (active) handleUpdate();
+      if (active) {
+        handleUpdate();
+        setIsLoading(false);
+      }
     });
     return () => {
       active = false;
@@ -101,14 +114,20 @@ export default function OwnerTransaksiJualPage() {
         />
 
         {/* Table Data (Owner Mode: Detail & Struk only) */}
-        <JualTable
-          records={filteredRecords}
-          onDetail={handleOpenDetail}
-          onEdit={() => {}}
-          onPrint={handleOpenPrint}
-          onDelete={() => {}}
-          role="owner"
-        />
+        {isLoading && records.length === 0 ? (
+          <div style={{ padding: "32px 16px", textAlign: "center", color: "#64748B", fontSize: "13.5px", background: "#FFFFFF", borderRadius: "12px", border: "1px solid #E2E8F0" }}>
+            Memuat data transaksi penjualan...
+          </div>
+        ) : (
+          <JualTable
+            records={filteredRecords}
+            onDetail={handleOpenDetail}
+            onEdit={() => {}}
+            onPrint={handleOpenPrint}
+            onDelete={() => {}}
+            role="owner"
+          />
+        )}
       </div>
 
       <JualDetailModal

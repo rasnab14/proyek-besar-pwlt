@@ -6,10 +6,117 @@ import Link from "next/link";
 import { BookingRecord } from "./types";
 import { BookingStatusBadge, DPStatusBadge } from "./BookingStatusBadge";
 import { formatRupiah, formatTanggal } from "@/lib/format";
+import type {
+  StatusPengambilan,
+  StatusPengembalian,
+  TransaksiSewaRecord,
+} from "@/features/transaksi-sewa/types";
+
+export interface LinkedBookingSewaInfo {
+  kode: string;
+  statusPengambilan: StatusPengambilan;
+  statusPengembalian: StatusPengembalian;
+  statusOperasional?: string;
+}
+
+/** Membangun lookup status transaksi sewa terhubung berdasarkan id/kode booking. */
+export function buildLinkedSewaByBookingMap(
+  sewaList: TransaksiSewaRecord[]
+): Record<string, LinkedBookingSewaInfo> {
+  const map: Record<string, LinkedBookingSewaInfo> = {};
+  sewaList.forEach((tx) => {
+    if (tx.statusOperasional === "batal") return;
+    const info: LinkedBookingSewaInfo = {
+      kode: tx.kode,
+      statusPengambilan: tx.statusPengambilan,
+      statusPengembalian: tx.statusPengembalian,
+      statusOperasional: tx.statusOperasional,
+    };
+    if (tx.bookingId) map[`id:${tx.bookingId.toLowerCase()}`] = info;
+    if (tx.bookingKode) map[`kode:${tx.bookingKode.toLowerCase()}`] = info;
+  });
+  return map;
+}
+
+export function resolveLinkedBookingSewa(
+  booking: Pick<BookingRecord, "id" | "kode">,
+  sewaByBookingMap?: Record<string, LinkedBookingSewaInfo>
+): LinkedBookingSewaInfo | undefined {
+  if (!sewaByBookingMap) return undefined;
+  return (
+    sewaByBookingMap[`id:${booking.id.toLowerCase()}`] ||
+    sewaByBookingMap[`kode:${booking.kode.toLowerCase()}`]
+  );
+}
+
+export function isBookingHandedOver(linkedSewa?: LinkedBookingSewaInfo): boolean {
+  return Boolean(
+    linkedSewa &&
+      (linkedSewa.statusPengambilan === "sudah_diambil" ||
+        linkedSewa.statusPengembalian === "seluruhnya" ||
+        linkedSewa.statusOperasional === "selesai")
+  );
+}
+
+export function BookingHandoverSubBadge({
+  bookingStatus,
+  linkedSewa,
+}: {
+  bookingStatus: BookingRecord["status"];
+  linkedSewa?: LinkedBookingSewaInfo;
+}) {
+  if (bookingStatus !== "selesai" || !linkedSewa) return null;
+
+  const isCompleted =
+    linkedSewa.statusPengembalian === "seluruhnya" ||
+    linkedSewa.statusOperasional === "selesai";
+  const isPickedUp = linkedSewa.statusPengambilan === "sudah_diambil";
+
+  const conf = isCompleted
+    ? {
+        bg: "#F1F5F9",
+        color: "#475569",
+        border: "#CBD5E1",
+        text: `Sewa Selesai (${linkedSewa.kode})`,
+      }
+    : isPickedUp
+      ? {
+          bg: "#EFF6FF",
+          color: "#1D4ED8",
+          border: "#BFDBFE",
+          text: `Sudah Diambil (${linkedSewa.kode})`,
+        }
+      : {
+          bg: "#FFFBEB",
+          color: "#B45309",
+          border: "#FDE68A",
+          text: `Siap Diambil (${linkedSewa.kode})`,
+        };
+
+  return (
+    <span
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        padding: "2px 7px",
+        borderRadius: "999px",
+        fontSize: "10.5px",
+        fontWeight: 600,
+        background: conf.bg,
+        color: conf.color,
+        border: `1px solid ${conf.border}`,
+        whiteSpace: "nowrap",
+      }}
+    >
+      {conf.text}
+    </span>
+  );
+}
 
 interface BookingDataTableProps {
   role: "admin" | "owner";
   bookings: BookingRecord[];
+  sewaByBookingMap?: Record<string, LinkedBookingSewaInfo>;
   onViewDetail: (booking: BookingRecord) => void;
   onEditBooking?: (booking: BookingRecord) => void;
   onDeleteBooking?: (booking: BookingRecord) => void;
@@ -21,6 +128,7 @@ interface BookingDataTableProps {
 export function BookingDataTable({
   role,
   bookings,
+  sewaByBookingMap,
   onViewDetail,
   onEditBooking,
   onDeleteBooking,
@@ -49,6 +157,8 @@ export function BookingDataTable({
           {bookings.map((booking) => {
             const firstItem = booking.items[0];
             const otherItemsCount = booking.items.length - 1;
+            const linkedSewa = resolveLinkedBookingSewa(booking, sewaByBookingMap);
+            const handedOver = isBookingHandedOver(linkedSewa);
 
             return (
               <tr key={booking.id}>
@@ -153,7 +263,10 @@ export function BookingDataTable({
 
                 {/* 8. Status */}
                 <td style={{ textAlign: "center" }}>
-                  <BookingStatusBadge status={booking.status} />
+                  <div style={{ display: "inline-flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
+                    <BookingStatusBadge status={booking.status} />
+                    <BookingHandoverSubBadge bookingStatus={booking.status} linkedSewa={linkedSewa} />
+                  </div>
                 </td>
 
                 {/* 9. Aksi */}
@@ -180,24 +293,26 @@ export function BookingDataTable({
                           Detail
                         </button>
 
-                        {/* 2. Ubah */}
-                        <button
-                          type="button"
-                          onClick={() => onEditBooking?.(booking)}
-                          style={{
-                            background: "#FEF3C7",
-                            border: "1px solid #FDE68A",
-                            borderRadius: "6px",
-                            padding: "5px 9px",
-                            fontSize: "12px",
-                            fontWeight: 600,
-                            color: "#92400E",
-                            cursor: "pointer",
-                          }}
-                          title="Ubah data pesanan booking"
-                        >
-                          Ubah
-                        </button>
+                        {/* 2. Ubah (terkunci jika barang sudah diserahterimakan / selesai) */}
+                        {!handedOver && (
+                          <button
+                            type="button"
+                            onClick={() => onEditBooking?.(booking)}
+                            style={{
+                              background: "#FEF3C7",
+                              border: "1px solid #FDE68A",
+                              borderRadius: "6px",
+                              padding: "5px 9px",
+                              fontSize: "12px",
+                              fontWeight: 600,
+                              color: "#92400E",
+                              cursor: "pointer",
+                            }}
+                            title="Ubah data pesanan booking"
+                          >
+                            Ubah
+                          </button>
+                        )}
 
                         {/* 3. Hapus (hanya untuk Draft atau Dibatalkan; booking Selesai memakai Batalkan) */}
                         {booking.status !== "selesai" && (

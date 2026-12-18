@@ -5,6 +5,7 @@ export type AuthAccountStatus = "aktif" | "nonaktif";
 
 export interface ResolvedAuthAccount {
   penggunaId: number | null;
+  namaLengkap?: string | null;
   role: AuthRole;
   status: AuthAccountStatus;
   perluGantiPassword: boolean;
@@ -13,6 +14,7 @@ export interface ResolvedAuthAccount {
 
 interface PenggunaAuthRow {
   id: number | string;
+  nama_lengkap: string | null;
   peran: string | null;
   status: string | null;
   perlu_ganti_password: boolean | null;
@@ -46,7 +48,7 @@ export async function resolveAuthAccount(
   try {
     const { data } = await supabase
       .from("pengguna")
-      .select("id, peran, status, perlu_ganti_password")
+      .select("id, nama_lengkap, peran, status, perlu_ganti_password")
       .eq("auth_user_id", user.id)
       .maybeSingle<PenggunaAuthRow>();
     if (data) {
@@ -60,7 +62,7 @@ export async function resolveAuthAccount(
     try {
       const { data } = await supabase
         .from("pengguna")
-        .select("id, peran, status, perlu_ganti_password")
+        .select("id, nama_lengkap, peran, status, perlu_ganti_password")
         .eq("email", user.email)
         .maybeSingle<PenggunaAuthRow>();
       if (data) {
@@ -76,6 +78,7 @@ export async function resolveAuthAccount(
       typeof penggunaRow.id === "number" ? penggunaRow.id : Number(penggunaRow.id) || null;
     return {
       penggunaId: parsedId,
+      namaLengkap: penggunaRow.nama_lengkap,
       role: normalizeRole(penggunaRow.peran),
       status: normalizeStatus(penggunaRow.status),
       perluGantiPassword: Boolean(penggunaRow.perlu_ganti_password),

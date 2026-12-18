@@ -4,21 +4,18 @@ import { INITIAL_PELANGGAN } from "@/features/pelanggan/mockData";
 import {
   ensurePelangganHydrated,
   getStoredPelanggan,
-  hasPelangganHydrated,
 } from "@/features/pelanggan/pelangganStore";
 import { PelangganRecord } from "@/features/pelanggan/types";
 import { INITIAL_TRANSAKSI_JUAL } from "@/features/transaksi-jual/mockData";
 import {
   ensureJualHydrated,
   getStoredTransaksiJual,
-  hasJualHydrated,
 } from "@/features/transaksi-jual/jualStore";
 import { TransaksiJualRecord } from "@/features/transaksi-jual/types";
 import { INITIAL_TRANSAKSI_SEWA } from "@/features/transaksi-sewa/mockData";
 import {
   ensureSewaHydrated,
   getStoredTransaksiSewa,
-  hasSewaHydrated,
 } from "@/features/transaksi-sewa/sewaStore";
 import { TransaksiSewaRecord } from "@/features/transaksi-sewa/types";
 import { formatTanggalSingkat, parseDateToIso } from "./keuanganEngine";
@@ -50,7 +47,6 @@ const SERVER_PELANGGAN_SOURCES: PelangganLaporanSources = isSupabaseConfigured()
       jual: INITIAL_TRANSAKSI_JUAL,
     };
 
-let cachedPelSig: string | undefined = undefined;
 let cachedPelSources: PelangganLaporanSources = SERVER_PELANGGAN_SOURCES;
 
 export function subscribePelangganLaporanSources(callback: () => void): () => void {
@@ -77,31 +73,19 @@ export function subscribePelangganLaporanSources(callback: () => void): () => vo
 export function getPelangganLaporanSourcesSnapshot(): PelangganLaporanSources {
   if (typeof window === "undefined") return SERVER_PELANGGAN_SOURCES;
   try {
-    const pelReady = !isSupabaseConfigured() || hasPelangganHydrated();
-    const sewaReady = !isSupabaseConfigured() || hasSewaHydrated();
-    const jualReady = !isSupabaseConfigured() || hasJualHydrated();
+    const pelanggan = getStoredPelanggan();
+    const sewa = getStoredTransaksiSewa();
+    const jual = getStoredTransaksiJual();
 
-    const sig = [
-      pelReady ? "1" : "0",
-      sewaReady ? "1" : "0",
-      jualReady ? "1" : "0",
-      localStorage.getItem("summit_data_pelanggan") ?? "",
-      localStorage.getItem("summit_transaksi_sewa_data") ?? "",
-      localStorage.getItem("summit_transaksi_jual_data") ?? "",
-    ].join("||");
-
-    if (cachedPelSig !== undefined && sig === cachedPelSig) {
+    if (
+      cachedPelSources.pelanggan === pelanggan &&
+      cachedPelSources.sewa === sewa &&
+      cachedPelSources.jual === jual
+    ) {
       return cachedPelSources;
     }
 
-    const next: PelangganLaporanSources = {
-      pelanggan: pelReady ? getStoredPelanggan() : [],
-      sewa: sewaReady ? getStoredTransaksiSewa() : [],
-      jual: jualReady ? getStoredTransaksiJual() : [],
-    };
-
-    cachedPelSig = sig;
-    cachedPelSources = next;
+    cachedPelSources = { pelanggan, sewa, jual };
     return cachedPelSources;
   } catch {
     return cachedPelSources;

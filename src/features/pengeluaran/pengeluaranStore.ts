@@ -1,5 +1,6 @@
 // src/features/pengeluaran/pengeluaranStore.ts
 import { isSupabaseConfigured } from "@/lib/supabase/browser";
+import { registerCacheResetter } from "@/lib/cache-reset";
 import {
   KategoriPengeluaran,
   MetodeBayarBiaya,
@@ -33,8 +34,12 @@ const EVENT_KATEGORI = "summit_kategori_pengeluaran_updated";
 const EMPTY_PENGELUARAN: PengeluaranRecord[] = [];
 const EMPTY_KATEGORI: KategoriPengeluaran[] = [];
 
+const PENGELUARAN_TTL_MS = 30_000;
+
 let pengeluaranHydrated = false;
+let lastHydratedAt = 0;
 let pengeluaranHydrationPromise: Promise<boolean> | null = null;
+let cacheWarmed = false;
 
 let cachedPengeluaranList: PengeluaranRecord[] = isSupabaseConfigured()
   ? EMPTY_PENGELUARAN
@@ -43,6 +48,51 @@ let cachedPengeluaranList: PengeluaranRecord[] = isSupabaseConfigured()
 let cachedKategoriList: KategoriPengeluaran[] = isSupabaseConfigured()
   ? EMPTY_KATEGORI
   : INITIAL_KATEGORI_PENGELUARAN;
+
+function warmPengeluaranFromLocalStorage(): void {
+  if (cacheWarmed || typeof window === "undefined") return;
+  cacheWarmed = true;
+  try {
+    const rawP = localStorage.getItem(KEY_PENGELUARAN);
+    if (rawP) {
+      const parsedP = JSON.parse(rawP);
+      if (Array.isArray(parsedP)) cachedPengeluaranList = parsedP;
+    } else if (!isSupabaseConfigured()) {
+      localStorage.setItem(KEY_PENGELUARAN, JSON.stringify(INITIAL_PENGELUARAN));
+    }
+    const rawK = localStorage.getItem(KEY_KATEGORI_PENGELUARAN);
+    if (rawK) {
+      const parsedK = JSON.parse(rawK);
+      if (Array.isArray(parsedK)) cachedKategoriList = parsedK;
+    } else if (!isSupabaseConfigured()) {
+      localStorage.setItem(
+        KEY_KATEGORI_PENGELUARAN,
+        JSON.stringify(INITIAL_KATEGORI_PENGELUARAN)
+      );
+    }
+  } catch {
+    // Gunakan cache memori
+  }
+}
+
+registerCacheResetter(() => {
+  pengeluaranHydrated = false;
+  lastHydratedAt = 0;
+  pengeluaranHydrationPromise = null;
+  cacheWarmed = false;
+  cachedPengeluaranList = isSupabaseConfigured() ? EMPTY_PENGELUARAN : INITIAL_PENGELUARAN;
+  cachedKategoriList = isSupabaseConfigured()
+    ? EMPTY_KATEGORI
+    : INITIAL_KATEGORI_PENGELUARAN;
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.removeItem(KEY_PENGELUARAN);
+      localStorage.removeItem(KEY_KATEGORI_PENGELUARAN);
+    } catch {
+      // ignore
+    }
+  }
+});
 
 function formatWaktuSekarang(): string {
   const now = new Date();
@@ -114,14 +164,17 @@ export async function ensurePengeluaranHydrated(force = false): Promise<boolean>
     return false;
   }
 
-  if (pengeluaranHydrated && !force) return true;
-  if (pengeluaranHydrationPromise && !force) return pengeluaranHydrationPromise;
+  if (!force && pengeluaranHydrated && Date.now() - lastHydratedAt < PENGELUARAN_TTL_MS) {
+    return true;
+  }
+  if (!force && pengeluaranHydrationPromise) return pengeluaranHydrationPromise;
 
   pengeluaranHydrationPromise = (async () => {
     try {
       const payload = await fetchAllPengeluaranFromSupabase();
       if (!payload) return false;
       pengeluaranHydrated = true;
+      lastHydratedAt = Date.now();
       commitKategori(payload.kategori);
       commitPengeluaran(payload.pengeluaran);
       return true;
@@ -142,39 +195,14 @@ export function getStoredPengeluaran(): PengeluaranRecord[] {
   if (typeof window === "undefined") {
     return isSupabaseConfigured() ? EMPTY_PENGELUARAN : INITIAL_PENGELUARAN;
   }
+  warmPengeluaranFromLocalStorage();
   if (isSupabaseConfigured()) {
-    if (!pengeluaranHydrated) {
+    if (!pengeluaranHydrated || Date.now() - lastHydratedAt >= PENGELUARAN_TTL_MS) {
       void ensurePengeluaranHydrated();
-      return cachedPengeluaranList;
-    }
-    try {
-      const raw = localStorage.getItem(KEY_PENGELUARAN);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          cachedPengeluaranList = parsed;
-          return cachedPengeluaranList;
-        }
-      }
-    } catch {
-      // Gunakan cache memori
     }
     return cachedPengeluaranList;
   }
-
-  try {
-    const raw = localStorage.getItem(KEY_PENGELUARAN);
-    if (!raw) {
-      localStorage.setItem(KEY_PENGELUARAN, JSON.stringify(INITIAL_PENGELUARAN));
-      cachedPengeluaranList = INITIAL_PENGELUARAN;
-      return cachedPengeluaranList;
-    }
-    const parsed: PengeluaranRecord[] = JSON.parse(raw);
-    cachedPengeluaranList = Array.isArray(parsed) ? parsed : INITIAL_PENGELUARAN;
-    return cachedPengeluaranList;
-  } catch {
-    return INITIAL_PENGELUARAN;
-  }
+  return cachedPengeluaranList;
 }
 
 export function subscribePengeluaran(callback: () => void): () => void {
@@ -301,10 +329,15 @@ export async function saveOrUpdatePengeluaranAsync(
   }
 
   const saved = await syncSavePengeluaranToSupabase(payload);
-  await ensurePengeluaranHydrated(true);
-  const refreshed = getStoredPengeluaran();
-  const matched = refreshed.find((p) => p.id === saved.id) || saved;
-  return { record: matched, list: refreshed };
+  const current = getStoredPengeluaran();
+  const idx = current.findIndex((p) => p.id === saved.id);
+  const nextList =
+    idx >= 0
+      ? current.map((p, i) => (i === idx ? saved : p))
+      : [saved, ...current].sort((a, b) => b.tanggal.localeCompare(a.tanggal));
+  const committed = commitPengeluaran(nextList);
+  void ensurePengeluaranHydrated(true);
+  return { record: saved, list: committed };
 }
 
 export function toggleStatusBayarPengeluaran(
@@ -391,7 +424,19 @@ export async function toggleStatusBayarPengeluaranAsync(
       resolvedMetode || defaultMetode,
       resolvedTglBayar
     );
-    await ensurePengeluaranHydrated(true);
+    commitPengeluaran(
+      current.map((p) =>
+        p.id === id
+          ? {
+              ...p,
+              statusBayar: nextStatus,
+              metode: nextStatus === "sudah_dibayar" ? resolvedMetode || defaultMetode : p.metode,
+              tglBayar: resolvedTglBayar,
+            }
+          : p
+      )
+    );
+    void ensurePengeluaranHydrated(true);
     return { ok: true };
   } catch (err) {
     return {
@@ -435,7 +480,8 @@ export async function deletePengeluaranAsync(id: string): Promise<{
   }
   try {
     await syncSoftDeletePengeluaranInSupabase(id);
-    await ensurePengeluaranHydrated(true);
+    commitPengeluaran(current.filter((p) => p.id !== id));
+    void ensurePengeluaranHydrated(true);
     return { ok: true, deleted: target };
   } catch (err) {
     return {
@@ -472,7 +518,11 @@ export async function restorePengeluaranAsync(
   }
   try {
     await syncRestorePengeluaranInSupabase(record.id);
-    await ensurePengeluaranHydrated(true);
+    const current = getStoredPengeluaran();
+    if (!current.some((p) => p.id === record.id)) {
+      commitPengeluaran([record, ...current].sort((a, b) => b.tanggal.localeCompare(a.tanggal)));
+    }
+    void ensurePengeluaranHydrated(true);
     return { ok: true };
   } catch (err) {
     return {
@@ -488,42 +538,14 @@ export function getStoredKategoriPengeluaran(): KategoriPengeluaran[] {
   if (typeof window === "undefined") {
     return isSupabaseConfigured() ? EMPTY_KATEGORI : INITIAL_KATEGORI_PENGELUARAN;
   }
+  warmPengeluaranFromLocalStorage();
   if (isSupabaseConfigured()) {
-    if (!pengeluaranHydrated) {
+    if (!pengeluaranHydrated || Date.now() - lastHydratedAt >= PENGELUARAN_TTL_MS) {
       void ensurePengeluaranHydrated();
-      return cachedKategoriList;
-    }
-    try {
-      const raw = localStorage.getItem(KEY_KATEGORI_PENGELUARAN);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          cachedKategoriList = parsed;
-          return cachedKategoriList;
-        }
-      }
-    } catch {
-      // Gunakan cache memori
     }
     return cachedKategoriList;
   }
-
-  try {
-    const raw = localStorage.getItem(KEY_KATEGORI_PENGELUARAN);
-    if (!raw) {
-      localStorage.setItem(
-        KEY_KATEGORI_PENGELUARAN,
-        JSON.stringify(INITIAL_KATEGORI_PENGELUARAN)
-      );
-      cachedKategoriList = INITIAL_KATEGORI_PENGELUARAN;
-      return cachedKategoriList;
-    }
-    const parsed: KategoriPengeluaran[] = JSON.parse(raw);
-    cachedKategoriList = Array.isArray(parsed) ? parsed : INITIAL_KATEGORI_PENGELUARAN;
-    return cachedKategoriList;
-  } catch {
-    return INITIAL_KATEGORI_PENGELUARAN;
-  }
+  return cachedKategoriList;
 }
 
 export function subscribeKategoriPengeluaran(callback: () => void): () => void {
@@ -590,8 +612,12 @@ export async function addKategoriPengeluaranAsync(nama: string): Promise<{
   if (!res.ok) {
     return { ok: false, error: res.error, list: getStoredKategoriPengeluaran() };
   }
-  await ensurePengeluaranHydrated(true);
-  return { ok: true, list: getStoredKategoriPengeluaran() };
+  const current = getStoredKategoriPengeluaran();
+  const nextList = res.record && !current.some((k) => k.id === res.record!.id)
+    ? commitKategori([...current, res.record])
+    : current;
+  void ensurePengeluaranHydrated(true);
+  return { ok: true, list: nextList };
 }
 
 export function renameKategoriPengeluaran(
@@ -635,7 +661,12 @@ export async function renameKategoriPengeluaranAsync(
   }
   const res = await syncRenameKategoriPengeluaranInSupabase(id, newName);
   if (res.ok) {
-    await ensurePengeluaranHydrated(true);
+    const trimmed = newName.trim();
+    commitKategori(getStoredKategoriPengeluaran().map((k) => (k.id === id ? { ...k, nama: trimmed } : k)));
+    commitPengeluaran(
+      getStoredPengeluaran().map((p) => (p.kategoriId === id ? { ...p, kategoriNama: trimmed } : p))
+    );
+    void ensurePengeluaranHydrated(true);
   }
   return res;
 }
@@ -672,7 +703,8 @@ export async function toggleAktifKategoriPengeluaranAsync(
 
   try {
     await syncToggleAktifKategoriPengeluaranInSupabase(id, nextAktif);
-    await ensurePengeluaranHydrated(true);
+    commitKategori(current.map((k) => (k.id === id ? { ...k, aktif: nextAktif } : k)));
+    void ensurePengeluaranHydrated(true);
     return { ok: true };
   } catch (err) {
     return {
@@ -726,7 +758,8 @@ export async function deleteKategoriPengeluaranAsync(id: string): Promise<{
   if (!res.ok) {
     return { ok: false, error: res.error, deleted: null };
   }
-  await ensurePengeluaranHydrated(true);
+  commitKategori(current.filter((k) => k.id !== id));
+  void ensurePengeluaranHydrated(true);
   return { ok: true, deleted: target };
 }
 
@@ -755,7 +788,11 @@ export async function restoreKategoriPengeluaranAsync(
   }
   try {
     await syncRestoreKategoriPengeluaranInSupabase(item.id);
-    await ensurePengeluaranHydrated(true);
+    const current = getStoredKategoriPengeluaran();
+    if (!current.some((k) => k.id === item.id)) {
+      commitKategori([...current, item]);
+    }
+    void ensurePengeluaranHydrated(true);
     return { ok: true };
   } catch (err) {
     return {
