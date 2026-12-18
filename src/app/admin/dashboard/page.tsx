@@ -164,14 +164,6 @@ export default function DashboardAdminPage() {
             Ringkasan operasional langsung dari data toko · jam operasional 08.00–21.00 WIB
           </p>
         </div>
-        <div className="hero-actions">
-          <Link href="/admin/stok" className="btn-hero-sec">
-            Cek ketersediaan
-          </Link>
-          <Link href="/admin/booking/baru" className="btn-hero-pri">
-            + Booking baru
-          </Link>
-        </div>
         <svg
           className="hero-ridge"
           viewBox="0 0 520 170"
@@ -198,6 +190,19 @@ export default function DashboardAdminPage() {
           />
         </svg>
       </section>
+
+      {/* ─── Quick Actions ─── */}
+      <div className="dashboard-actions">
+        <Link href="/admin/stok" className="btn-dash-sec">
+          Cek ketersediaan
+        </Link>
+        <Link href="/admin/booking/baru" className="btn-dash-acc">
+          + Booking baru
+        </Link>
+        <Link href="/admin/transaksi/sewa/baru" className="btn-dash-pri">
+          + Transaksi langsung
+        </Link>
+      </div>
 
       {/* ─── 4 KPI Metrics ─── */}
       <section className="kpi-grid">
