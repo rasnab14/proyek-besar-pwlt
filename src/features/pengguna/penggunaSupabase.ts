@@ -1,4 +1,8 @@
-import { createClient, isSupabaseConfigured } from "@/lib/supabase/browser";
+import {
+  createClient,
+  getBrowserSessionUser,
+  isSupabaseConfigured,
+} from "@/lib/supabase/browser";
 import { isNumericDbId } from "@/features/barang/barangSupabase";
 import { resolveCurrentStaffActor } from "@/features/pengeluaran/pengeluaranSupabase";
 import type {
@@ -64,8 +68,8 @@ export async function fetchAllPenggunaFromSupabase(): Promise<PenggunaRecord[] |
   const client = createClient();
   if (!client) return null;
 
-  const { data: authData } = await client.auth.getUser();
-  if (!authData?.user) return null;
+  const user = await getBrowserSessionUser(client);
+  if (!user) return null;
 
   const [userRes, izinRes, riwRes] = await Promise.all([
     client.from("pengguna").select("*").order("id", { ascending: true }),
@@ -327,8 +331,8 @@ export async function fetchMatriksAksesFromSupabase(): Promise<Partial<MatriksAk
   const client = createClient();
   if (!client) return null;
 
-  const { data: authData } = await client.auth.getUser();
-  if (!authData?.user) return null;
+  const user = await getBrowserSessionUser(client);
+  if (!user) return null;
 
   const { data, error } = await client
     .from("pengaturan")

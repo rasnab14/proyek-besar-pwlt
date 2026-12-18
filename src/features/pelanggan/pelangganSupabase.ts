@@ -1,4 +1,9 @@
-import { createClient, isSupabaseConfigured } from "@/lib/supabase/browser";
+import {
+  createClient,
+  getBrowserSessionUser,
+  getCachedStaffDirectory,
+  isSupabaseConfigured,
+} from "@/lib/supabase/browser";
 import { isNumericDbId } from "@/features/barang/barangSupabase";
 import type { PelangganRecord, RiwayatTransaksiPelanggan } from "./types";
 
@@ -20,10 +25,10 @@ export async function fetchAllPelangganFromSupabase(): Promise<
   const supabase = createClient();
   if (!supabase) return null;
 
-  const { data: authData } = await supabase.auth.getUser();
-  if (!authData?.user) return null;
+  const user = await getBrowserSessionUser(supabase);
+  if (!user) return null;
 
-  const [plgRes, sewaRes, jualRes, payRes, userRes] = await Promise.all([
+  const [plgRes, sewaRes, jualRes, payRes, staffDir] = await Promise.all([
     supabase
       .from("pelanggan")
       .select("id, kode, nama, telepon, alamat, instansi, catatan, dibuat_pada")
@@ -45,7 +50,7 @@ export async function fetchAllPelangganFromSupabase(): Promise<
       .from("pembayaran")
       .select("sewa_id, jual_id, jenis, metode, nominal")
       .order("id", { ascending: true }),
-    supabase.rpc("get_staff_directory"),
+    getCachedStaffDirectory(supabase),
   ]);
 
   if (plgRes.error || sewaRes.error || jualRes.error) {
@@ -57,7 +62,7 @@ export async function fetchAllPelangganFromSupabase(): Promise<
   }
 
   const userMap = new Map<string, string>();
-  ((userRes.data ?? []) as Array<{ id: number; nama_lengkap: string }>).forEach((u) => {
+  staffDir.forEach((u) => {
     userMap.set(String(u.id), u.nama_lengkap);
   });
 

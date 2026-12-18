@@ -20,17 +20,9 @@ export default async function AdminLayout({
     if (data?.user) {
       const account = await resolveAuthAccount(supabase, data.user);
       effectiveRole = account.role === "owner" ? "owner" : "admin";
-      if (account.penggunaId) {
-        const { data: pRow } = await supabase
-          .from("pengguna")
-          .select("nama_lengkap")
-          .eq("id", account.penggunaId)
-          .maybeSingle<{ nama_lengkap: string }>();
-        if (pRow?.nama_lengkap) {
-          userName = pRow.nama_lengkap;
-        }
-      }
-      if (!userName && typeof data.user.user_metadata?.nama_lengkap === "string") {
+      if (account.namaLengkap) {
+        userName = account.namaLengkap;
+      } else if (typeof data.user.user_metadata?.nama_lengkap === "string") {
         userName = data.user.user_metadata.nama_lengkap;
       }
     }

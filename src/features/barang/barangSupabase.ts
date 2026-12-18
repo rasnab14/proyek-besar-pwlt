@@ -1,5 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { createClient, isSupabaseConfigured } from "@/lib/supabase/browser";
+import {
+  createClient,
+  getBrowserSessionUser,
+  getCachedStaffActor,
+  getCachedStaffDirectory,
+  isSupabaseConfigured,
+} from "@/lib/supabase/browser";
 import type {
   BarangRecord,
   KategoriRecord,
@@ -147,33 +153,7 @@ function classifyUkuranOrKapasitas(raw: string): {
 async function getCurrentPenggunaInfo(
   supabase: SupabaseClient
 ): Promise<{ id: number | null; nama: string }> {
-  try {
-    const { data: userData } = await supabase.auth.getUser();
-    const user = userData?.user;
-    if (!user) return { id: null, nama: "Staf Toko" };
-
-    const { data: byId } = await supabase
-      .from("pengguna")
-      .select("id, nama_lengkap")
-      .eq("auth_user_id", user.id)
-      .maybeSingle<{ id: number | string; nama_lengkap: string }>();
-    if (byId) {
-      return { id: Number(byId.id), nama: byId.nama_lengkap };
-    }
-    if (user.email) {
-      const { data: byEmail } = await supabase
-        .from("pengguna")
-        .select("id, nama_lengkap")
-        .eq("email", user.email)
-        .maybeSingle<{ id: number | string; nama_lengkap: string }>();
-      if (byEmail) {
-        return { id: Number(byEmail.id), nama: byEmail.nama_lengkap };
-      }
-    }
-  } catch {
-    // Abaikan jika gagal resolve pengguna
-  }
-  return { id: null, nama: "Staf Toko" };
+  return getCachedStaffActor(supabase, "Staf Toko");
 }
 
 export async function uploadImageDataUrlWithStatus(
@@ -255,8 +235,8 @@ export async function fetchAllMasterFromSupabase(): Promise<MasterHydrationPaylo
   const supabase = createClient();
   if (!supabase) return null;
 
-  const { data: authData } = await supabase.auth.getUser();
-  if (!authData?.user) return null;
+  const user = await getBrowserSessionUser(supabase);
+  if (!user) return null;
 
   const [
     katRes,
@@ -267,7 +247,7 @@ export async function fetchAllMasterFromSupabase(): Promise<MasterHydrationPaylo
     unitRes,
     paketRes,
     paketIsiRes,
-    penggunaRes,
+    staffDir,
     riwayatStokRes,
     riwayatKondisiRes,
     sewaItemLinkRes,
@@ -310,7 +290,7 @@ export async function fetchAllMasterFromSupabase(): Promise<MasterHydrationPaylo
       .select("id, kode, nama, foto, deskripsi, harga_sewa, aktif")
       .order("id", { ascending: true }),
     supabase.from("paket_isi").select("paket_id, variasi_id, jumlah"),
-    supabase.rpc("get_staff_directory"),
+    getCachedStaffDirectory(supabase),
     supabase
       .from("riwayat_stok")
       .select(
@@ -346,7 +326,7 @@ export async function fetchAllMasterFromSupabase(): Promise<MasterHydrationPaylo
   const unitRows = unitRes.data ?? [];
   const paketRows = paketRes.data ?? [];
   const paketIsiRows = paketIsiRes.data ?? [];
-  const penggunaRows = (penggunaRes.data ?? []) as Array<{ id: number; nama_lengkap: string }>;
+  const penggunaRows = staffDir as Array<{ id: number; nama_lengkap: string }>;
 
   const penggunaMap = new Map<string, string>();
   penggunaRows.forEach((p) => {
@@ -999,17 +979,66 @@ export async function syncSaveBarangToSupabase(
     }
   }
 
-  // 4. Resolve merek map
-  const { data: allMerek } = await supabase.from("merek").select("id, nama");
+  // 4 & 5. Pre-fetch merek, existing variasi by SKU, dan existing unit_barang secara batch
+  const variasiList = item.variasi ?? [];
+  const candidateSkus = Array.from(
+    new Set(
+      variasiList.map((v, idx) =>
+        (
+          v.kodeVariasi ||
+          v.sku ||
+          `${item.kode.trim().toUpperCase()}-V${String(idx + 1).padStart(2, "0")}`
+        )
+          .trim()
+          .toUpperCase()
+      )
+    )
+  );
+  const existingNumericVarIds = variasiList
+    .filter((v) => isNumericDbId(v.id))
+    .map((v) => Number(v.id));
+
+  const [{ data: allMerek }, existingBySkuRes, existingUnitsRes] = await Promise.all([
+    supabase.from("merek").select("id, nama"),
+    candidateSkus.length > 0
+      ? supabase.from("variasi_barang").select("id, kode_variasi").in("kode_variasi", candidateSkus)
+      : Promise.resolve({ data: [] as Array<{ id: number; kode_variasi: string }> }),
+    item.jenis === "sewa" && existingNumericVarIds.length > 0
+      ? supabase
+          .from("unit_barang")
+          .select("id, variasi_id, kondisi")
+          .in("variasi_id", existingNumericVarIds)
+          .order("id", { ascending: false })
+      : Promise.resolve({ data: [] as Array<{ id: number; variasi_id: number; kondisi: string }>, error: null }),
+  ]);
+
   const merekByName = new Map<string, number>();
   (allMerek ?? []).forEach((m) => {
     merekByName.set(String(m.nama).trim().toLowerCase(), Number(m.id));
   });
 
-  // 5. Upsert setiap variasi
+  const existingVarIdBySku = new Map<string, number>();
+  (existingBySkuRes.data ?? []).forEach((ev) => {
+    existingVarIdBySku.set(String(ev.kode_variasi).trim().toUpperCase(), Number(ev.id));
+  });
+
+  const unitsByExistingVar = new Map<number, Array<{ id: number; kondisi: string }>>();
+  if (existingUnitsRes.error) {
+    return { ok: false, error: existingUnitsRes.error.message };
+  }
+  ((existingUnitsRes.data ?? []) as Array<{ id: number; variasi_id: number; kondisi: string }>).forEach(
+    (u) => {
+      const vId = Number(u.variasi_id);
+      const list = unitsByExistingVar.get(vId) ?? [];
+      list.push({ id: Number(u.id), kondisi: u.kondisi });
+      unitsByExistingVar.set(vId, list);
+    }
+  );
+
+  // Upsert setiap variasi
   const savedVarIds = new Set<number>();
-  for (let idx = 0; idx < (item.variasi ?? []).length; idx++) {
-    const v = item.variasi[idx];
+  for (let idx = 0; idx < variasiList.length; idx++) {
+    const v = variasiList[idx];
     const merekId = isNumericDbId(v.merekId)
       ? Number(v.merekId)
       : v.merek
@@ -1059,20 +1088,15 @@ export async function syncSaveBarangToSupabase(
       resolvedVarDbId = varDbId;
       savedVarIds.add(varDbId);
     } else {
-      const { data: existingVar } = await supabase
-        .from("variasi_barang")
-        .select("id")
-        .eq("kode_variasi", skuVar)
-        .maybeSingle();
-      if (existingVar) {
-        const varDbId = Number(existingVar.id);
+      const matchedExistingId = existingVarIdBySku.get(skuVar);
+      if (matchedExistingId) {
         const { error: vUpdErr } = await supabase
           .from("variasi_barang")
           .update(payload)
-          .eq("id", varDbId);
+          .eq("id", matchedExistingId);
         if (vUpdErr) return { ok: false, error: vUpdErr.message };
-        resolvedVarDbId = varDbId;
-        savedVarIds.add(varDbId);
+        resolvedVarDbId = matchedExistingId;
+        savedVarIds.add(matchedExistingId);
       } else {
         const { data: insVar, error: vInsErr } = await supabase
           .from("variasi_barang")
@@ -1109,14 +1133,21 @@ export async function syncSaveBarangToSupabase(
           }
         }
       } else {
-        const { data: curUnits, error: curUnitErr } = await supabase
-          .from("unit_barang")
-          .select("id, kondisi")
-          .eq("variasi_id", resolvedVarDbId)
-          .order("id", { ascending: false });
-        if (curUnitErr) return { ok: false, error: curUnitErr.message };
+        let curUnits = unitsByExistingVar.get(resolvedVarDbId);
+        if (!curUnits) {
+          const { data: fetchedUnits, error: curUnitErr } = await supabase
+            .from("unit_barang")
+            .select("id, kondisi")
+            .eq("variasi_id", resolvedVarDbId)
+            .order("id", { ascending: false });
+          if (curUnitErr) return { ok: false, error: curUnitErr.message };
+          curUnits = (fetchedUnits ?? []).map((u) => ({
+            id: Number(u.id),
+            kondisi: u.kondisi,
+          }));
+        }
 
-        const existingCount = (curUnits ?? []).length;
+        const existingCount = curUnits.length;
         if (desiredUnits > existingCount) {
           const addRes = await syncAddUnitsToVariasiInSupabase(
             String(resolvedVarDbId),
@@ -1132,7 +1163,7 @@ export async function syncSaveBarangToSupabase(
           }
         } else if (desiredUnits < existingCount) {
           const removeCount = existingCount - desiredUnits;
-          const tersediaUnits = (curUnits ?? []).filter((u) => u.kondisi === "tersedia");
+          const tersediaUnits = curUnits.filter((u) => u.kondisi === "tersedia");
           if (tersediaUnits.length < removeCount) {
             return {
               ok: false,

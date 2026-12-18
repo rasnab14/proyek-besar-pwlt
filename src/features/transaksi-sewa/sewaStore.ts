@@ -6,6 +6,7 @@
  */
 
 import { isSupabaseConfigured } from "@/lib/supabase/browser";
+import { registerCacheResetter } from "@/lib/cache-reset";
 import { ensureBarangHydrated } from "@/features/barang/barangStore";
 import { TransaksiSewaRecord, SewaItem, MetodePembayaran } from "./types";
 import { INITIAL_TRANSAKSI_SEWA } from "./mockData";
@@ -26,14 +27,55 @@ import {
 
 const STORAGE_KEY = "summit_transaksi_sewa_data";
 const EVENT_TRANSAKSI_UPDATED = "summit_transaksi_updated";
+const SEWA_TTL_MS = 30_000;
 
 let sewaHydrated = false;
+let lastHydratedAt = 0;
 let sewaHydrationPromise: Promise<boolean> | null = null;
+let cacheWarmed = false;
 let cachedSewaList: TransaksiSewaRecord[] = isSupabaseConfigured()
   ? []
   : INITIAL_TRANSAKSI_SEWA;
 
+function warmSewaFromLocalStorage(): void {
+  if (cacheWarmed || typeof window === "undefined") return;
+  cacheWarmed = true;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        cachedSewaList = parsed;
+        return;
+      }
+    }
+    if (!isSupabaseConfigured()) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(INITIAL_TRANSAKSI_SEWA));
+      cachedSewaList = INITIAL_TRANSAKSI_SEWA;
+    }
+  } catch {
+    // Gunakan cache memori
+  }
+}
+
+registerCacheResetter(() => {
+  sewaHydrated = false;
+  lastHydratedAt = 0;
+  sewaHydrationPromise = null;
+  cacheWarmed = false;
+  cachedSewaList = isSupabaseConfigured() ? [] : INITIAL_TRANSAKSI_SEWA;
+  syncedBookingIdsInSession.clear();
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }
+});
+
 function commitSewaList(updated: TransaksiSewaRecord[]): TransaksiSewaRecord[] {
+  cacheWarmed = true;
   cachedSewaList = updated;
   if (typeof window !== "undefined") {
     try {
@@ -53,21 +95,23 @@ export function hasSewaHydrated(): boolean {
 export async function ensureSewaHydrated(force = false): Promise<boolean> {
   if (typeof window === "undefined") return false;
 
-  await ensureBarangHydrated(force);
-
   if (!isSupabaseConfigured()) {
+    warmSewaFromLocalStorage();
     sewaHydrated = true;
     return false;
   }
 
-  if (sewaHydrated && !force) return true;
-  if (sewaHydrationPromise && !force) return sewaHydrationPromise;
+  if (!force && sewaHydrated && Date.now() - lastHydratedAt < SEWA_TTL_MS) {
+    return true;
+  }
+  if (!force && sewaHydrationPromise) return sewaHydrationPromise;
 
   sewaHydrationPromise = (async () => {
     try {
       const rows = await fetchAllTransaksiSewaFromSupabase();
       if (!rows) return false;
       sewaHydrated = true;
+      lastHydratedAt = Date.now();
       commitSewaList(rows);
       return true;
     } catch (err) {
@@ -86,37 +130,16 @@ export function getStoredTransaksiSewa(): TransaksiSewaRecord[] {
     return isSupabaseConfigured() ? [] : INITIAL_TRANSAKSI_SEWA;
   }
 
+  warmSewaFromLocalStorage();
+
   if (isSupabaseConfigured()) {
-    if (!sewaHydrated) {
+    if (!sewaHydrated || Date.now() - lastHydratedAt >= SEWA_TTL_MS) {
       void ensureSewaHydrated();
-      return cachedSewaList;
-    }
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          cachedSewaList = parsed;
-          return cachedSewaList;
-        }
-      }
-    } catch {
-      // Gunakan cache memori
     }
     return cachedSewaList;
   }
 
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(INITIAL_TRANSAKSI_SEWA));
-      return INITIAL_TRANSAKSI_SEWA;
-    }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_TRANSAKSI_SEWA;
-  } catch {
-    return INITIAL_TRANSAKSI_SEWA;
-  }
+  return cachedSewaList.length > 0 ? cachedSewaList : INITIAL_TRANSAKSI_SEWA;
 }
 
 export function getTransaksiByIdOrKode(idOrKode: string): TransaksiSewaRecord | undefined {
@@ -238,6 +261,7 @@ export async function updateExistingTransaksiSewaAsync(
     return updateExistingTransaksiSewa(tx, syncWithOriginBooking);
   }
   await syncUpdateTransaksiSewaToSupabase(tx);
+  saveOrUpdateTransaksiSewa(tx);
   if (syncWithOriginBooking && tx.tipeAsal === "booking" && tx.bookingId) {
     const bookings = getStoredBookings();
     const originBooking = bookings.find(
@@ -270,8 +294,10 @@ export async function updateExistingTransaksiSewaAsync(
       await saveOrUpdateBookingAsync(originBooking);
     }
   }
-  await ensureSewaHydrated(true);
-  await ensureBookingHydrated(true);
+  void ensureSewaHydrated(true);
+  if (syncWithOriginBooking) {
+    void ensureBookingHydrated(true);
+  }
   return { success: true };
 }
 
@@ -343,7 +369,14 @@ export async function deleteTransaksiSewaAsync(
     };
   }
   await syncDeleteTransaksiSewaInSupabase(tx.id);
-  await Promise.all([ensureSewaHydrated(true), ensureBookingHydrated(true)]);
+  commitSewaList(
+    list.filter((t) => t.id !== tx.id && t.kode.toLowerCase() !== tx.kode.toLowerCase())
+  );
+  void ensureSewaHydrated(true);
+  void ensureBookingHydrated(true);
+  if (tx.assignedUnits && tx.assignedUnits.length > 0) {
+    void ensureBarangHydrated(true);
+  }
   return { success: true };
 }
 
@@ -564,12 +597,13 @@ export async function createTransaksiFromBookingAsync(
     ? Math.max(0, booking.totalBiaya - draftTx.dpNominal)
     : 0;
   const saved = await syncCreateTransaksiSewaToSupabase(draftTx, pelunasan);
-  await Promise.all([
-    ensureSewaHydrated(true),
-    ensureBookingHydrated(true),
-    ensureBarangHydrated(true),
-  ]);
-  return getTransaksiByIdOrKode(saved.id) || saved;
+  saveOrUpdateTransaksiSewa(saved);
+  void ensureSewaHydrated(true);
+  if (sudahDiambil) {
+    void ensureBookingHydrated(true);
+    void ensureBarangHydrated(true);
+  }
+  return saved;
 }
 
 let pendingBookingSyncPromise: Promise<number> | null = null;
@@ -770,8 +804,12 @@ export async function createTransaksiLangsungAsync(data: {
   };
 
   const saved = await syncCreateTransaksiSewaToSupabase(draftTx, bayarSekarang);
-  await Promise.all([ensureSewaHydrated(true), ensureBarangHydrated(true)]);
-  return getTransaksiByIdOrKode(saved.id) || saved;
+  saveOrUpdateTransaksiSewa(saved);
+  void ensureSewaHydrated(true);
+  if (isSudahDiambil) {
+    void ensureBarangHydrated(true);
+  }
+  return saved;
 }
 
 export async function handoverTransaksiSewaAsync(
@@ -783,12 +821,11 @@ export async function handoverTransaksiSewaAsync(
     return tx;
   }
   await syncHandoverTransaksiSewaToSupabase(tx, pelunasanNominal);
-  await Promise.all([
-    ensureSewaHydrated(true),
-    ensureBookingHydrated(true),
-    ensureBarangHydrated(true),
-  ]);
-  return getTransaksiByIdOrKode(tx.id) || tx;
+  saveOrUpdateTransaksiSewa(tx);
+  void ensureSewaHydrated(true);
+  void ensureBookingHydrated(true);
+  void ensureBarangHydrated(true);
+  return tx;
 }
 
 function formatShortDate(dateStr: string): string {

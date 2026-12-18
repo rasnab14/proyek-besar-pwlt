@@ -8,6 +8,13 @@ import { isSupabaseConfigured } from "@/lib/supabase/browser";
 import { handoverTransaksiSewaAsync } from "./sewaStore";
 import { getStoredBookings, saveOrUpdateBooking } from "@/features/booking/bookingStore";
 
+const JAKARTA_ISO_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Jakarta",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 interface HandoverModalProps {
   isOpen: boolean;
   record: TransaksiSewaRecord | null;
@@ -25,6 +32,8 @@ export function HandoverModal({
   const [metodePelunasan, setMetodePelunasan] = useState<MetodePembayaran>("tunai");
   const [nominalDiterima, setNominalDiterima] = useState<number>(0);
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
+  const [confirmEarlyHandover, setConfirmEarlyHandover] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -34,6 +43,7 @@ export function HandoverModal({
       setMetodePelunasan(record.metodePelunasan || "tunai");
       setNominalDiterima(record.sisaTagihan || 0);
       setIsConfirmOpen(false);
+      setConfirmEarlyHandover(false);
       setErrorMsg(null);
     }, 0);
     return () => window.clearTimeout(timer);
@@ -41,12 +51,30 @@ export function HandoverModal({
 
   if (!isOpen || !record) return null;
 
+  const todayWibIso = JAKARTA_ISO_FORMATTER.format(new Date());
+  const scheduledStartIso = (record.tglMulai || "").slice(0, 10);
+  const hasValidScheduledStart = /^\d{4}-\d{2}-\d{2}$/.test(scheduledStartIso);
+  const earlyDays = hasValidScheduledStart
+    ? Math.round(
+        (new Date(`${scheduledStartIso}T00:00:00Z`).getTime() -
+          new Date(`${todayWibIso}T00:00:00Z`).getTime()) /
+          86400000
+      )
+    : 0;
+  const isEarlyHandover = earlyDays > 0;
+
   const sisa = record.sisaTagihan || 0;
   const kembalian = Math.max(0, nominalDiterima - sisa);
 
   const handleOpenConfirmation = () => {
     if (record.statusPengambilan === "sudah_diambil") {
       setErrorMsg("Transaksi ini sudah melakukan serah terima sebelumnya. Proses serah terima hanya dapat dilakukan satu kali.");
+      return;
+    }
+    if (isEarlyHandover && !confirmEarlyHandover) {
+      setErrorMsg(
+        `Jadwal mulai sewa tercatat ${earlyDays} hari lagi (${scheduledStartIso}). Centang kotak konfirmasi pengambilan lebih awal untuk melanjutkan.`
+      );
       return;
     }
     if (!jaminanFisik.trim()) {
@@ -62,11 +90,14 @@ export function HandoverModal({
   };
 
   const handleExecuteHandover = async () => {
+    if (isSubmitting) return;
     if (record.statusPengambilan === "sudah_diambil") {
       setErrorMsg("Transaksi ini sudah pernah diserahterimakan.");
       setIsConfirmOpen(false);
       return;
     }
+
+    setIsSubmitting(true);
 
     const now = new Date();
     const nowStr = now.toISOString().replace("T", " ").substring(0, 16);
@@ -124,6 +155,8 @@ export function HandoverModal({
     } catch (err: unknown) {
       setIsConfirmOpen(false);
       setErrorMsg(err instanceof Error ? err.message : "Gagal memproses serah terima ke database.");
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -173,6 +206,49 @@ export function HandoverModal({
 
           {/* Body */}
           <div style={{ padding: "18px 24px", display: "flex", flexDirection: "column", gap: "16px", maxHeight: "75vh", overflowY: "auto" }}>
+            {isEarlyHandover && (
+              <div
+                style={{
+                  background: "#FFFBEB",
+                  border: "1.5px solid #FDE68A",
+                  borderRadius: "8px",
+                  padding: "12px 14px",
+                  color: "#92400E",
+                  fontSize: "12.5px",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "8px",
+                }}
+              >
+                <div style={{ fontWeight: 700, display: "flex", alignItems: "center", gap: "6px" }}>
+                  <span>⚠ Pengambilan Lebih Awal ({earlyDays} hari sebelum jadwal sewa)</span>
+                </div>
+                <p style={{ margin: 0, lineHeight: 1.45 }}>
+                  Jadwal sewa <b>{record.kode}</b> baru dimulai pada <b>{scheduledStartIso}</b> ({record.periodeDisplay}), sedangkan hari ini tanggal <b>{todayWibIso}</b>. Pastikan stok unit fisik tersedia di toko dan tidak berbenturan dengan jadwal pelanggan lain.
+                </p>
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    color: "#78350F",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={confirmEarlyHandover}
+                    onChange={(e) => {
+                      setConfirmEarlyHandover(e.target.checked);
+                      if (e.target.checked) setErrorMsg(null);
+                    }}
+                  />
+                  <span>Ya, saya konfirmasi barang diserahkan lebih awal hari ini.</span>
+                </label>
+              </div>
+            )}
+
             {/* Info Periode & Barang */}
             <div style={{ background: "#F8FAFC", padding: "12px 14px", borderRadius: "8px", border: "1px solid #E2E8F0", fontSize: "12.5px" }}>
               <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px" }}>
@@ -362,6 +438,12 @@ export function HandoverModal({
               <br />
               Pelunasan: <b>{formatRupiah(sisa)} ({metodePelunasan.toUpperCase()})</b>
               <br />
+              {isEarlyHandover && (
+                <>
+                  Jadwal Awal: <b style={{ color: "#B45309" }}>{earlyDays} hari lebih awal ({scheduledStartIso})</b>
+                  <br />
+                </>
+              )}
               Status akan diperbarui menjadi <b>Sudah diambil</b> dan <b>Lunas</b>.
             </p>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
@@ -376,10 +458,11 @@ export function HandoverModal({
               <button
                 type="button"
                 className="tx-btn-primary"
-                style={{ padding: "7px 14px", fontSize: "12.5px", background: "#D97706", borderColor: "#D97706" }}
+                disabled={isSubmitting}
+                style={{ padding: "7px 14px", fontSize: "12.5px", background: "#D97706", borderColor: "#D97706", opacity: isSubmitting ? 0.7 : 1 }}
                 onClick={handleExecuteHandover}
               >
-                Ya, Serahkan
+                {isSubmitting ? "Memproses..." : "Ya, Serahkan"}
               </button>
             </div>
           </div>

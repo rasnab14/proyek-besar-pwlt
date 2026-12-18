@@ -6,7 +6,6 @@ import {
   getStoredBarang,
   getStoredStockHistory,
   getStoredUnitConditionHistory,
-  hasBarangHydrated,
 } from "@/features/barang/barangStore";
 import { INITIAL_BARANG } from "@/features/barang/mockData";
 import type { UnitBarangDBRecord } from "@/features/barang/barangSupabase";
@@ -14,7 +13,6 @@ import { BarangRecord } from "@/features/barang/types";
 import {
   ensureBookingHydrated,
   getStoredBookings,
-  hasBookingHydrated,
 } from "@/features/booking/bookingStore";
 import { INITIAL_BOOKINGS } from "@/features/booking/mockData";
 import { BookingRecord } from "@/features/booking/types";
@@ -22,14 +20,12 @@ import { INITIAL_RIWAYAT_AKTIVITAS } from "@/features/riwayat/mockData";
 import {
   ensureRiwayatHydrated,
   getStoredRiwayat,
-  hasRiwayatHydrated,
 } from "@/features/riwayat/riwayatStore";
 import { RiwayatAktivitasRecord } from "@/features/riwayat/types";
 import { INITIAL_TRANSAKSI_SEWA } from "@/features/transaksi-sewa/mockData";
 import {
   ensureSewaHydrated,
   getStoredTransaksiSewa,
-  hasSewaHydrated,
 } from "@/features/transaksi-sewa/sewaStore";
 import { TransaksiSewaRecord } from "@/features/transaksi-sewa/types";
 import { formatTanggalSingkat, parseDateToIso } from "./keuanganEngine";
@@ -69,7 +65,6 @@ const SERVER_STOK_SOURCES: StokSources = isSupabaseConfigured()
       riwayat: INITIAL_RIWAYAT_AKTIVITAS,
     };
 
-let cachedStokSig: string | undefined = undefined;
 let cachedStokSources: StokSources = SERVER_STOK_SOURCES;
 
 const BASELINE_PERGERAKAN_STOK: PergerakanStokItem[] = [
@@ -131,39 +126,23 @@ export function subscribeStokSources(callback: () => void): () => void {
 export function getStokSourcesSnapshot(): StokSources {
   if (typeof window === "undefined") return SERVER_STOK_SOURCES;
   try {
-    const barReady = !isSupabaseConfigured() || hasBarangHydrated();
-    const bookReady = !isSupabaseConfigured() || hasBookingHydrated();
-    const sewaReady = !isSupabaseConfigured() || hasSewaHydrated();
-    const riwReady = !isSupabaseConfigured() || hasRiwayatHydrated();
+    const barang = getStoredBarang();
+    const bookings = getStoredBookings();
+    const sewa = getStoredTransaksiSewa();
+    const riwayat = getStoredRiwayat();
+    const unitsMap = getAllUnitsMap();
 
-    const sig = [
-      barReady ? "1" : "0",
-      bookReady ? "1" : "0",
-      sewaReady ? "1" : "0",
-      riwReady ? "1" : "0",
-      localStorage.getItem("summit_data_barang") ?? "",
-      localStorage.getItem("summit_data_units_map") ?? "",
-      localStorage.getItem("summit_data_stock_history") ?? "",
-      localStorage.getItem("summit_data_unit_history") ?? "",
-      localStorage.getItem("summit_bookings_data") ?? "",
-      localStorage.getItem("summit_transaksi_sewa_data") ?? "",
-      localStorage.getItem("summit_riwayat_aktivitas") ?? "",
-    ].join("||");
-
-    if (cachedStokSig !== undefined && sig === cachedStokSig) {
+    if (
+      cachedStokSources.barang === barang &&
+      cachedStokSources.bookings === bookings &&
+      cachedStokSources.sewa === sewa &&
+      cachedStokSources.riwayat === riwayat &&
+      cachedStokSources.unitsMap === unitsMap
+    ) {
       return cachedStokSources;
     }
 
-    const next: StokSources = {
-      barang: barReady ? getStoredBarang() : [],
-      bookings: bookReady ? getStoredBookings() : [],
-      sewa: sewaReady ? getStoredTransaksiSewa() : [],
-      riwayat: riwReady ? getStoredRiwayat() : [],
-      unitsMap: barReady ? getAllUnitsMap() : {},
-    };
-
-    cachedStokSig = sig;
-    cachedStokSources = next;
+    cachedStokSources = { barang, bookings, sewa, riwayat, unitsMap };
     return cachedStokSources;
   } catch {
     return cachedStokSources;

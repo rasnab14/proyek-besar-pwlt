@@ -9,12 +9,15 @@ import {
   INITIAL_BOOKINGS,
   ensureBookingHydrated,
   getStoredBookings,
+  hasBookingHydrated,
   saveOrUpdateBooking,
   cancelBookingAsync,
   BookingPageHeader,
   BookingSummaryCards,
   BookingSearchFilters,
   BookingDataTable,
+  buildLinkedSewaByBookingMap,
+  resolveLinkedBookingSewa,
   BookingPagination,
   BookingEmptyState,
   BookingDetailModal,
@@ -24,6 +27,7 @@ import {
   ensureSewaHydrated,
   getStoredTransaksiSewa,
   deleteTransaksiSewaAsync,
+  type TransaksiSewaRecord,
 } from "@/features/transaksi-sewa";
 import { isSupabaseConfigured } from "@/lib/supabase/browser";
 
@@ -32,22 +36,41 @@ export default function OwnerBookingMonitoringPage() {
   const [bookings, setBookings] = useState<BookingRecord[]>(
     isSupabaseConfigured() ? [] : INITIAL_BOOKINGS
   );
+  const [sewaRecords, setSewaRecords] = useState<TransaksiSewaRecord[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(isSupabaseConfigured());
 
   useEffect(() => {
     let active = true;
     const handleUpdate = () => {
-      if (active) setBookings(getStoredBookings());
+      if (active) {
+        const nextBookings = getStoredBookings();
+        setBookings(nextBookings);
+        setSewaRecords(getStoredTransaksiSewa());
+        if (nextBookings.length > 0 || hasBookingHydrated()) {
+          setIsLoading(false);
+        }
+      }
     };
+    handleUpdate();
     window.addEventListener("summit_bookings_updated", handleUpdate);
-    void ensureBookingHydrated().then(() => {
-      if (active) handleUpdate();
+    window.addEventListener("summit_transaksi_updated", handleUpdate);
+    void Promise.all([ensureBookingHydrated(), ensureSewaHydrated()]).then(() => {
+      if (active) {
+        handleUpdate();
+        setIsLoading(false);
+      }
     });
-    void ensureSewaHydrated();
     return () => {
       active = false;
       window.removeEventListener("summit_bookings_updated", handleUpdate);
+      window.removeEventListener("summit_transaksi_updated", handleUpdate);
     };
   }, []);
+
+  const sewaByBookingMap = useMemo(
+    () => buildLinkedSewaByBookingMap(sewaRecords),
+    [sewaRecords]
+  );
 
   // ─── Filter State ───
   const [filters, setFilters] = useState<BookingFilterState>({
@@ -248,13 +271,18 @@ export default function OwnerBookingMonitoringPage() {
             </div>
           </div>
 
-          {filteredBookings.length === 0 ? (
+          {isLoading && bookings.length === 0 ? (
+            <div style={{ padding: "32px 16px", textAlign: "center", color: "#64748B", fontSize: "13.5px" }}>
+              Memuat data booking...
+            </div>
+          ) : filteredBookings.length === 0 ? (
             <BookingEmptyState onResetFilters={handleResetFilters} />
           ) : (
             <>
               <BookingDataTable
                 role="owner"
                 bookings={paginatedBookings}
+                sewaByBookingMap={sewaByBookingMap}
                 onViewDetail={handleOpenDetail}
               />
               <BookingPagination
@@ -274,6 +302,9 @@ export default function OwnerBookingMonitoringPage() {
       <BookingDetailModal
         role="owner"
         booking={selectedBooking}
+        linkedSewa={
+          selectedBooking ? resolveLinkedBookingSewa(selectedBooking, sewaByBookingMap) : undefined
+        }
         isOpen={isDetailOpen}
         onClose={() => {
           setIsDetailOpen(false);

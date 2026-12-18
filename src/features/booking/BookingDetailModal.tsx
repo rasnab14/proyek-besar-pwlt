@@ -5,11 +5,17 @@ import React from "react";
 import Link from "next/link";
 import { BookingRecord } from "./types";
 import { BookingStatusBadge, DPStatusBadge } from "./BookingStatusBadge";
+import {
+  BookingHandoverSubBadge,
+  isBookingHandedOver,
+  type LinkedBookingSewaInfo,
+} from "./BookingDataTable";
 import { formatRupiah, formatTanggal } from "@/lib/format";
 
 interface BookingDetailModalProps {
   role: "admin" | "owner";
   booking: BookingRecord | null;
+  linkedSewa?: LinkedBookingSewaInfo;
   isOpen: boolean;
   onClose: () => void;
   onEditBooking?: (booking: BookingRecord) => void;
@@ -22,6 +28,7 @@ interface BookingDetailModalProps {
 export function BookingDetailModal({
   role,
   booking,
+  linkedSewa,
   isOpen,
   onClose,
   onEditBooking,
@@ -31,6 +38,8 @@ export function BookingDetailModal({
   canCancelBooking = true,
 }: BookingDetailModalProps) {
   if (!isOpen || !booking) return null;
+
+  const handedOver = isBookingHandedOver(linkedSewa);
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -49,6 +58,7 @@ export function BookingDetailModal({
             </h2>
             <BookingStatusBadge status={booking.status} />
             <DPStatusBadge status={booking.dpStatus} />
+            <BookingHandoverSubBadge bookingStatus={booking.status} linkedSewa={linkedSewa} />
           </div>
           <button
             type="button"
@@ -65,6 +75,12 @@ export function BookingDetailModal({
 
         {/* Modal Body */}
         <div className="modal-body">
+          {handedOver && linkedSewa && (
+            <div className="note in" style={{ fontSize: "12.5px" }}>
+              Barang fisik untuk booking ini sudah diserahterimakan melalui transaksi{" "}
+              <b>{linkedSewa.kode}</b>, sehingga data booking dan status pembatalan dikunci.
+            </div>
+          )}
           {/* Cancellation Banner if cancelled */}
           {booking.status === "dibatalkan" && (
             <div className="note er" style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
@@ -362,7 +378,7 @@ export function BookingDetailModal({
                 </>
               )}
 
-              {booking.status === "selesai" && canCancelBooking && (
+              {booking.status === "selesai" && canCancelBooking && !handedOver && (
                 <button
                   type="button"
                   onClick={() => {
@@ -380,7 +396,7 @@ export function BookingDetailModal({
           {/* Role: OWNER Action Buttons (Strictly Monitoring - Only Cancellation with Reason if allowed) */}
           {role === "owner" && (
             <>
-              {booking.status === "selesai" && (
+              {booking.status === "selesai" && !handedOver && (
                 <button
                   type="button"
                   onClick={() => {

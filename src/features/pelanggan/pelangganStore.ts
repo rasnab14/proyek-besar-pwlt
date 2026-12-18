@@ -1,5 +1,6 @@
 // components/pelanggan/pelangganStore.ts
 import { isSupabaseConfigured } from "@/lib/supabase/browser";
+import { registerCacheResetter } from "@/lib/cache-reset";
 import { PelangganRecord } from "./types";
 import { INITIAL_PELANGGAN } from "./mockData";
 import {
@@ -14,12 +15,49 @@ const KEY_PELANGGAN_HYDRATED = "summit_pelanggan_supabase_hydrated";
 const EMPTY_PELANGGAN: PelangganRecord[] = [];
 const isRemoteMode = () => isSupabaseConfigured();
 
+const PELANGGAN_TTL_MS = 60_000;
+
 let cachedRaw: string | null | undefined = undefined;
 let cachedList: PelangganRecord[] = isRemoteMode() ? EMPTY_PELANGGAN : INITIAL_PELANGGAN;
 
+let cacheWarmed = false;
 let memoryHydrated = false;
 let inFlightHydration: Promise<boolean> | null = null;
 let lastHydratedAt = 0;
+
+function warmPelangganFromLocalStorage(): void {
+  if (cacheWarmed || typeof window === "undefined") return;
+  cacheWarmed = true;
+  try {
+    const raw = localStorage.getItem(KEY_PELANGGAN);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        cachedRaw = raw;
+        cachedList = parsed;
+      }
+    }
+  } catch {
+    // Gunakan cache memori
+  }
+}
+
+registerCacheResetter(() => {
+  cacheWarmed = false;
+  memoryHydrated = false;
+  inFlightHydration = null;
+  lastHydratedAt = 0;
+  cachedRaw = undefined;
+  cachedList = isRemoteMode() ? EMPTY_PELANGGAN : INITIAL_PELANGGAN;
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.removeItem(KEY_PELANGGAN);
+      sessionStorage.removeItem(KEY_PELANGGAN_HYDRATED);
+    } catch {
+      // ignore
+    }
+  }
+});
 
 export function hasPelangganHydrated(): boolean {
   if (memoryHydrated) return true;
@@ -41,7 +79,7 @@ export function ensurePelangganHydrated(force = false): Promise<boolean> {
   if (typeof window === "undefined" || !isSupabaseConfigured()) {
     return Promise.resolve(false);
   }
-  if (!force && memoryHydrated && Date.now() - lastHydratedAt < 4000) {
+  if (!force && memoryHydrated && Date.now() - lastHydratedAt < PELANGGAN_TTL_MS) {
     return Promise.resolve(true);
   }
   if (!force && inFlightHydration) {
@@ -53,13 +91,15 @@ export function ensurePelangganHydrated(force = false): Promise<boolean> {
       const list = await fetchAllPelangganFromSupabase();
       if (!list) return false;
 
-      localStorage.setItem(KEY_PELANGGAN, JSON.stringify(list));
+      const json = JSON.stringify(list);
+      localStorage.setItem(KEY_PELANGGAN, json);
       try {
         sessionStorage.setItem(KEY_PELANGGAN_HYDRATED, "1");
       } catch {
         // ignore
       }
-      cachedRaw = localStorage.getItem(KEY_PELANGGAN);
+      cacheWarmed = true;
+      cachedRaw = json;
       cachedList = list;
       memoryHydrated = true;
       lastHydratedAt = Date.now();
@@ -114,24 +154,23 @@ export function getStoredPelanggan(): PelangganRecord[] {
   if (typeof window === "undefined") {
     return isRemoteMode() ? EMPTY_PELANGGAN : INITIAL_PELANGGAN;
   }
-  if (!memoryHydrated && isSupabaseConfigured()) {
+  warmPelangganFromLocalStorage();
+  if ((!memoryHydrated || Date.now() - lastHydratedAt >= PELANGGAN_TTL_MS) && isSupabaseConfigured()) {
     void ensurePelangganHydrated();
+  }
+  if (isSupabaseConfigured() || hasPelangganHydrated()) {
+    return cachedList;
   }
   try {
     const raw = localStorage.getItem(KEY_PELANGGAN);
     if (!raw) {
-      if (isSupabaseConfigured()) return EMPTY_PELANGGAN;
       localStorage.setItem(KEY_PELANGGAN, JSON.stringify(INITIAL_PELANGGAN));
+      cachedList = INITIAL_PELANGGAN;
       return INITIAL_PELANGGAN;
     }
     const parsed: PelangganRecord[] = JSON.parse(raw);
     if (!Array.isArray(parsed)) {
-      return isSupabaseConfigured() ? EMPTY_PELANGGAN : INITIAL_PELANGGAN;
-    }
-
-    // Jika mode Supabase aktif (terhubung DB), jangan campur mock data
-    if (isSupabaseConfigured() || hasPelangganHydrated()) {
-      return parsed;
+      return INITIAL_PELANGGAN;
     }
 
     let hasUpdated = false;
@@ -364,7 +403,16 @@ export async function saveOrUpdatePelangganAsync(
       return { ok: false, error: res.error };
     }
     recordToSync = { ...recordToSync, id: res.id, kode: res.kode };
-    await ensurePelangganHydrated(true);
+    const updated =
+      idx >= 0
+        ? current.map((p, i) => (i === idx ? recordToSync : p))
+        : [recordToSync, ...current];
+    const json = JSON.stringify(updated);
+    localStorage.setItem(KEY_PELANGGAN, json);
+    cachedRaw = json;
+    cachedList = updated;
+    notifyPelangganUpdated();
+    void ensurePelangganHydrated(true);
     return { ok: true, record: recordToSync };
   }
 
@@ -446,7 +494,14 @@ export async function deletePelangganAsync(
     if (!res.ok) {
       return { ok: false, error: res.error };
     }
-    await ensurePelangganHydrated(true);
+    const current = getStoredPelanggan();
+    const updated = current.filter((p) => p.id !== id && p.kode !== id);
+    const json = JSON.stringify(updated);
+    localStorage.setItem(KEY_PELANGGAN, json);
+    cachedRaw = json;
+    cachedList = updated;
+    notifyPelangganUpdated();
+    void ensurePelangganHydrated(true);
     return { ok: true };
   }
 

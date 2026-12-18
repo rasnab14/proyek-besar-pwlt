@@ -4,7 +4,8 @@
 import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/browser";
+import { clearSupabaseClientCaches, createClient } from "@/lib/supabase/browser";
+import { clearAllStoreCaches } from "@/lib/cache-reset";
 import { type Role } from "@/lib/nav-config";
 import {
   getCurrentPermissionsServerSnapshot,
@@ -31,6 +32,8 @@ export default function MobileMenuPage({ role }: Props) {
   const handleLogout = async () => {
     try {
       document.cookie = "summit_user_role=; path=/; max-age=0; samesite=lax";
+      clearAllStoreCaches();
+      clearSupabaseClientCaches();
       const supabase = createClient();
       if (supabase) {
         await supabase.auth.signOut();

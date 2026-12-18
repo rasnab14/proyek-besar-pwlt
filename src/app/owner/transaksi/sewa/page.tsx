@@ -3,14 +3,17 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import "@/features/transaksi-sewa/transaksi.css";
+import { isSupabaseConfigured } from "@/lib/supabase/browser";
 import {
   TransaksiSewaRecord,
   SewaFilterState,
   ensureSewaHydrated,
   getStoredTransaksiSewa,
+  hasSewaHydrated,
   SewaHeader,
   SewaSummaryCards,
   SewaFilterBar,
+  matchesSewaDateFilter,
   SewaTableOwner,
   SewaDetailModal,
   PrintReceiptModal,
@@ -18,10 +21,14 @@ import {
 
 export default function OwnerTransaksiSewaPage() {
   const [records, setRecords] = useState<TransaksiSewaRecord[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(isSupabaseConfigured());
   const [filters, setFilters] = useState<SewaFilterState>({
     searchQuery: "",
     status: "semua",
-    dateRange: "1 – 30 Nov 2026",
+    dateRange: "Semua tanggal",
+    datePreset: "semua",
+    startDate: "",
+    endDate: "",
   });
 
   // Modal states (Owner can view detail & receipt, but cannot create or alter operational data)
@@ -33,12 +40,22 @@ export default function OwnerTransaksiSewaPage() {
   useEffect(() => {
     let active = true;
     const handleUpdate = () => {
-      if (active) setRecords(getStoredTransaksiSewa());
+      if (active) {
+        const next = getStoredTransaksiSewa();
+        setRecords(next);
+        if (next.length > 0 || hasSewaHydrated()) {
+          setIsLoading(false);
+        }
+      }
     };
+    handleUpdate();
     window.addEventListener("summit_transaksi_updated", handleUpdate);
     window.addEventListener("storage", handleUpdate);
     void ensureSewaHydrated().then(() => {
-      if (active) handleUpdate();
+      if (active) {
+        handleUpdate();
+        setIsLoading(false);
+      }
     });
     return () => {
       active = false;
@@ -64,6 +81,11 @@ export default function OwnerTransaksiSewaPage() {
         const isLunas = r.status === "lunas" || r.sisaTagihan === 0;
         if (filters.status === "lunas" && !isLunas) return false;
         if (filters.status === "belum_lunas" && isLunas) return false;
+      }
+
+      // Tanggal
+      if (!matchesSewaDateFilter(r.tglMulai, filters)) {
+        return false;
       }
 
       return true;
@@ -97,10 +119,16 @@ export default function OwnerTransaksiSewaPage() {
         />
 
         {/* Owner Data Table (Specific columns matching reference screenshot) */}
-        <SewaTableOwner
-          records={filteredRecords}
-          onSelectRecord={handleOpenDetail}
-        />
+        {isLoading && records.length === 0 ? (
+          <div style={{ padding: "32px 16px", textAlign: "center", color: "#64748B", fontSize: "13.5px", background: "#FFFFFF", borderRadius: "12px", border: "1px solid #E2E8F0" }}>
+            Memuat data transaksi penyewaan...
+          </div>
+        ) : (
+          <SewaTableOwner
+            records={filteredRecords}
+            onSelectRecord={handleOpenDetail}
+          />
+        )}
       </div>
 
       {/* Detail Modal (Read-only for Owner) */}

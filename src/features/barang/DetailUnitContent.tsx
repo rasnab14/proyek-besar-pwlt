@@ -51,6 +51,7 @@ export interface PhysicalUnit {
   kodeUnit: string;
   kondisi: UnitCondition;
   alokasi: string;
+  alokasiBerikutnya?: string;
   diperbarui: string;
   catatan?: string;
   isDibooking?: boolean;
@@ -109,6 +110,7 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
   const [isSavingAction, setIsSavingAction] = useState<boolean>(false);
   const [allocTick, setAllocTick] = useState<number>(0);
+  const [bookingDemandCount, setBookingDemandCount] = useState<number>(0);
 
   // State khusus Detail Stok Barang Jual (tanpa unit individual)
   const [jualList, setJualList] = useState<TransaksiJualRecord[]>([]);
@@ -154,29 +156,57 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
         setBarang(null);
         setVariasi(null);
       }
+      setAllocTick((t) => t + 1);
+    };
+
+    let lastRefreshAt = Date.now();
+    const forceHydrateStores = () => {
+      void ensureBarangHydrated(true);
+      void ensureBookingHydrated(true);
+      void ensureSewaHydrated(true);
+      void ensureJualHydrated(true);
     };
 
     syncProductAndVar();
-    void ensureBarangHydrated();
-    void ensureBookingHydrated();
-    void ensureSewaHydrated();
-    void ensureJualHydrated();
+    forceHydrateStores();
 
     const bumpAlloc = () => {
       setJualList(getStoredTransaksiJual());
       setAllocTick((t) => t + 1);
     };
+    const handleVisibilityOrFocus = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (now - lastRefreshAt < 2000) {
+        bumpAlloc();
+        return;
+      }
+      lastRefreshAt = now;
+      forceHydrateStores();
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key && e.key.startsWith("summit_data_")) {
+        syncProductAndVar();
+      }
+    };
+
     window.addEventListener("summit_barang_updated", syncProductAndVar);
     window.addEventListener("summit_paket_updated", bumpAlloc);
     window.addEventListener("summit_bookings_updated", bumpAlloc);
     window.addEventListener("summit_transaksi_updated", bumpAlloc);
     window.addEventListener("summit_transaksijual_updated", bumpAlloc);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    window.addEventListener("storage", handleStorage);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
     return () => {
       window.removeEventListener("summit_barang_updated", syncProductAndVar);
       window.removeEventListener("summit_paket_updated", bumpAlloc);
       window.removeEventListener("summit_bookings_updated", bumpAlloc);
       window.removeEventListener("summit_transaksi_updated", bumpAlloc);
       window.removeEventListener("summit_transaksijual_updated", bumpAlloc);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      window.removeEventListener("storage", handleStorage);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
     };
   }, [kode, unitParam, decodedUnitParam]);
 
@@ -226,6 +256,25 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
           catatan: u.catatan || "",
         };
       });
+
+      // Jika unit fisik "Tersedia" habis tetapi masih ada antrean booking aktif,
+      // alokasikan antrean berikutnya ke unit operasional (Dicuci -> Persiapan -> Disewa).
+      if (bookingIdx < bookingSlots.length) {
+        const queueOrder: UnitCondition[] = ["Dicuci", "Persiapan", "Disewa"];
+        for (const targetCondition of queueOrder) {
+          if (bookingIdx >= bookingSlots.length) break;
+          for (const unit of mappedUnits) {
+            if (bookingIdx >= bookingSlots.length) break;
+            if (unit.kondisi === targetCondition && !unit.isDibooking) {
+              unit.isDibooking = true;
+              unit.alokasiBerikutnya = `Jadwal berikutnya: ${bookingSlots[bookingIdx].label}`;
+              bookingIdx += 1;
+            }
+          }
+        }
+      }
+
+      setBookingDemandCount(bookingSlots.length);
       setUnits(mappedUnits);
 
       const condLogs: UnitHistoryLog[] = getStoredUnitConditionHistory()
@@ -1475,7 +1524,10 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
                     Unit dialokasikan booking
                   </span>
                   <span style={{ fontSize: "13px", fontWeight: 700, color: "#0284C7" }}>
-                    {units.filter((u) => u.alokasi.toLowerCase().includes("booking")).length} unit
+                    {conditionCounts.Dibooking} unit
+                    {bookingDemandCount > conditionCounts.Dibooking
+                      ? ` (permintaan ${bookingDemandCount} unit)`
+                      : ""}
                   </span>
                 </div>
               </div>
@@ -1657,10 +1709,12 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
                   </tr>
                 ) : (
                   filteredUnits.map((u, idx) => {
-                    const styleConf = u.isDibooking
+                    const showDirectBookingBadge = Boolean(u.isDibooking && u.kondisi === "Tersedia");
+                    const showQueuedBookingBadge = Boolean(u.isDibooking && u.kondisi !== "Tersedia");
+                    const styleConf = showDirectBookingBadge
                       ? DIBOOKING_STYLE
                       : CONDITION_COLORS[u.kondisi] || CONDITION_COLORS.Tersedia;
-                    const displayConditionLabel = u.isDibooking ? "Dibooking" : u.kondisi;
+                    const displayConditionLabel = showDirectBookingBadge ? "Dibooking" : u.kondisi;
 
                     return (
                       <tr
@@ -1677,40 +1731,75 @@ export function DetailUnitContent({ kode, unitParam, role }: DetailUnitContentPr
 
                         {/* Kondisi Badge */}
                         <td style={{ padding: "12px 16px" }}>
-                          <span
-                            title={
-                              u.isDibooking
-                                ? "Kondisi fisik: Tersedia (siap di toko), dialokasikan untuk booking"
-                                : undefined
-                            }
-                            style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: "6px",
-                              padding: "3px 10px",
-                              borderRadius: "20px",
-                              fontSize: "11.5px",
-                              fontWeight: 600,
-                              background: styleConf.bg,
-                              color: styleConf.text,
-                              border: `1px solid ${styleConf.border}`,
-                            }}
-                          >
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
                             <span
+                              title={
+                                showDirectBookingBadge
+                                  ? "Kondisi fisik: Tersedia (siap di toko), dialokasikan untuk booking"
+                                  : undefined
+                              }
                               style={{
-                                width: "6px",
-                                height: "6px",
-                                borderRadius: "50%",
-                                background: styleConf.dot,
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "6px",
+                                padding: "3px 10px",
+                                borderRadius: "20px",
+                                fontSize: "11.5px",
+                                fontWeight: 600,
+                                background: styleConf.bg,
+                                color: styleConf.text,
+                                border: `1px solid ${styleConf.border}`,
                               }}
-                            />
-                            {displayConditionLabel}
-                          </span>
+                            >
+                              <span
+                                style={{
+                                  width: "6px",
+                                  height: "6px",
+                                  borderRadius: "50%",
+                                  background: styleConf.dot,
+                                }}
+                              />
+                              {displayConditionLabel}
+                            </span>
+
+                            {showQueuedBookingBadge && (
+                              <span
+                                title="Unit memiliki jadwal antrean booking berikutnya"
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "5px",
+                                  padding: "3px 9px",
+                                  borderRadius: "20px",
+                                  fontSize: "11px",
+                                  fontWeight: 600,
+                                  background: DIBOOKING_STYLE.bg,
+                                  color: DIBOOKING_STYLE.text,
+                                  border: `1px solid ${DIBOOKING_STYLE.border}`,
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    width: "5px",
+                                    height: "5px",
+                                    borderRadius: "50%",
+                                    background: DIBOOKING_STYLE.dot,
+                                  }}
+                                />
+                                Dibooking
+                              </span>
+                            )}
+                          </div>
                         </td>
 
                         {/* Alokasi */}
                         <td style={{ padding: "12px 16px", color: u.alokasi.startsWith("Belum") ? "#94A3B8" : "#0F172A", fontWeight: u.alokasi.startsWith("Belum") ? 400 : 500 }}>
-                          {u.alokasi}
+                          <div>{u.alokasi}</div>
+                          {u.alokasiBerikutnya && (
+                            <div style={{ fontSize: "11.5px", color: "#7E22CE", marginTop: "3px", fontWeight: 600 }}>
+                              {u.alokasiBerikutnya}
+                            </div>
+                          )}
                         </td>
 
                         {/* Diperbarui */}

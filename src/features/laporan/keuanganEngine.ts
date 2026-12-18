@@ -3,7 +3,6 @@ import { isSupabaseConfigured } from "@/lib/supabase/browser";
 import {
   ensureBookingHydrated,
   getStoredBookings,
-  hasBookingHydrated,
 } from "@/features/booking/bookingStore";
 import { INITIAL_BOOKINGS } from "@/features/booking/mockData";
 import { BookingRecord } from "@/features/booking/types";
@@ -11,21 +10,18 @@ import { INITIAL_PENGELUARAN } from "@/features/pengeluaran/mockData";
 import {
   ensurePengeluaranHydrated,
   getStoredPengeluaran,
-  hasPengeluaranHydrated,
 } from "@/features/pengeluaran/pengeluaranStore";
 import { PengeluaranRecord } from "@/features/pengeluaran/types";
 import { INITIAL_TRANSAKSI_JUAL } from "@/features/transaksi-jual/mockData";
 import {
   ensureJualHydrated,
   getStoredTransaksiJual,
-  hasJualHydrated,
 } from "@/features/transaksi-jual/jualStore";
 import { TransaksiJualRecord } from "@/features/transaksi-jual/types";
 import { INITIAL_TRANSAKSI_SEWA } from "@/features/transaksi-sewa/mockData";
 import {
   ensureSewaHydrated,
   getStoredTransaksiSewa,
-  hasSewaHydrated,
 } from "@/features/transaksi-sewa/sewaStore";
 import { TransaksiSewaRecord } from "@/features/transaksi-sewa/types";
 import {
@@ -59,7 +55,6 @@ const SERVER_SOURCES: KeuanganSources = isSupabaseConfigured()
       pengeluaran: INITIAL_PENGELUARAN,
     };
 
-let cachedSignature: string | undefined = undefined;
 let cachedSources: KeuanganSources = SERVER_SOURCES;
 
 const BULAN_PANJANG = [
@@ -118,6 +113,13 @@ const BULAN_MAP_FLEX: Record<string, string> = {
   desember: "12",
 };
 
+const JAKARTA_ISO_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Jakarta",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 /**
  * Mengonversi format tanggal ISO ("2026-11-02", ISO timestamp UTC/WIB) maupun tampilan Indonesia
  * ("12 – 15 Nov 2026", "16 Des 2026, 14:20 WIB", "16 Des, 14.20") menjadi "YYYY-MM-DD".
@@ -130,12 +132,7 @@ export function parseDateToIso(raw: string | undefined): string {
   if (/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}.*(?:Z|[+-]\d{2}:?\d{2}))$/i.test(trimmed)) {
     const dt = new Date(trimmed);
     if (!Number.isNaN(dt.getTime())) {
-      return new Intl.DateTimeFormat("en-CA", {
-        timeZone: "Asia/Jakarta",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-      }).format(dt);
+      return JAKARTA_ISO_FORMATTER.format(dt);
     }
   }
 
@@ -167,12 +164,7 @@ export function parseDateToIso(raw: string | undefined): string {
 }
 
 export function getTodayIso(): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Jakarta",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
+  return JAKARTA_ISO_FORMATTER.format(new Date());
 }
 
 export function getCurrentMonthIso(): string {
@@ -325,35 +317,21 @@ export function subscribeKeuanganSources(callback: () => void): () => void {
 export function getKeuanganSourcesSnapshot(): KeuanganSources {
   if (typeof window === "undefined") return SERVER_SOURCES;
   try {
-    const sewaReady = !isSupabaseConfigured() || hasSewaHydrated();
-    const jualReady = !isSupabaseConfigured() || hasJualHydrated();
-    const bookReady = !isSupabaseConfigured() || hasBookingHydrated();
-    const pglReady = !isSupabaseConfigured() || hasPengeluaranHydrated();
+    const sewa = getStoredTransaksiSewa();
+    const jual = getStoredTransaksiJual();
+    const bookings = getStoredBookings();
+    const pengeluaran = getStoredPengeluaran();
 
-    const sig = [
-      sewaReady ? "1" : "0",
-      jualReady ? "1" : "0",
-      bookReady ? "1" : "0",
-      pglReady ? "1" : "0",
-      localStorage.getItem("summit_transaksi_sewa_data") ?? "",
-      localStorage.getItem("summit_transaksi_jual_data") ?? "",
-      localStorage.getItem("summit_bookings_data") ?? "",
-      localStorage.getItem("summit_data_pengeluaran") ?? "",
-    ].join("||");
-
-    if (cachedSignature !== undefined && sig === cachedSignature) {
+    if (
+      cachedSources.sewa === sewa &&
+      cachedSources.jual === jual &&
+      cachedSources.bookings === bookings &&
+      cachedSources.pengeluaran === pengeluaran
+    ) {
       return cachedSources;
     }
 
-    const next: KeuanganSources = {
-      sewa: sewaReady ? getStoredTransaksiSewa() : [],
-      jual: jualReady ? getStoredTransaksiJual() : [],
-      bookings: bookReady ? getStoredBookings() : [],
-      pengeluaran: pglReady ? getStoredPengeluaran() : [],
-    };
-
-    cachedSignature = sig;
-    cachedSources = next;
+    cachedSources = { sewa, jual, bookings, pengeluaran };
     return cachedSources;
   } catch {
     return cachedSources;

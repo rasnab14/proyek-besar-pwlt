@@ -1,4 +1,9 @@
-import { createClient, isSupabaseConfigured } from "@/lib/supabase/browser";
+import {
+  createClient,
+  getBrowserSessionUser,
+  getCachedStaffDirectory,
+  isSupabaseConfigured,
+} from "@/lib/supabase/browser";
 import { resolveCurrentStaffActor } from "@/features/pengeluaran/pengeluaranSupabase";
 import type {
   EntitasAktivitas,
@@ -130,17 +135,17 @@ export async function fetchAllRiwayatFromSupabase(): Promise<RiwayatAktivitasRec
   const client = createClient();
   if (!client) return null;
 
-  const { data: authData } = await client.auth.getUser();
-  if (!authData?.user) return null;
+  const user = await getBrowserSessionUser(client);
+  if (!user) return null;
 
-  const [riwayatRes, userRes, stokRes, kondisiRes] = await Promise.all([
+  const [riwayatRes, staffDir, stokRes, kondisiRes] = await Promise.all([
     client
       .from("riwayat_aktivitas")
       .select("*")
       .order("waktu", { ascending: false })
       .order("id", { ascending: false })
       .limit(200),
-    client.rpc("get_staff_directory"),
+    getCachedStaffDirectory(client),
     client
       .from("riwayat_stok")
       .select("id, variasi_id, jenis, jumlah, alasan, keterangan, pengguna_id, waktu, variasi_barang(kode_variasi, spesifikasi, barang(nama))")
@@ -158,7 +163,7 @@ export async function fetchAllRiwayatFromSupabase(): Promise<RiwayatAktivitasRec
   }
 
   const userMap = new Map<number, { nama: string; peran: "admin" | "owner" }>();
-  ((userRes.data || []) as DbPenggunaSimple[]).forEach((u) => {
+  (staffDir as DbPenggunaSimple[]).forEach((u) => {
     userMap.set(Number(u.id), {
       nama: u.nama_lengkap,
       peran: String(u.peran).toLowerCase() === "owner" ? "owner" : "admin",

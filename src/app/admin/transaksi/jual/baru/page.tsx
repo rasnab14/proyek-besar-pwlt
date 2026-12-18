@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import "@/features/transaksi-sewa/transaksi.css";
 import "@/features/booking/booking.css";
 import "@/features/booking/create/booking-create.css";
+import { ensureBarangHydrated } from "@/features/barang/barangStore";
 import {
   ProdukJualItem,
   TransaksiJualRecord,
@@ -197,7 +198,7 @@ function TransaksiJualFormInner() {
     };
 
     syncInitialData();
-    void ensureJualHydrated();
+    void Promise.all([ensureJualHydrated(), ensureBarangHydrated()]);
     window.addEventListener("summit_transaksijual_updated", syncInitialData);
     return () => {
       window.removeEventListener("summit_transaksijual_updated", syncInitialData);

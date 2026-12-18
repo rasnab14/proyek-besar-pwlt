@@ -156,6 +156,7 @@ function DirectRentalFormInner() {
   const [successTx, setSuccessTx] = useState<TransaksiSewaRecord | null>(null);
   const [isReceiptOpen, setIsReceiptOpen] = useState(false);
   const [isConfirmSewaOpen, setIsConfirmSewaOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [toastError, setToastError] = useState<string | null>(null);
 
   // Auto generate Next Code or Load Existing Transaction
@@ -407,9 +408,11 @@ function DirectRentalFormInner() {
   };
 
   const executeProcessTransaksiLangsung = async () => {
+    if (isSubmitting) return;
     setIsConfirmSewaOpen(false);
     if (!selectedCustomer) return;
 
+    setIsSubmitting(true);
     try {
       const mappedItems: SewaItem[] = cart.map((it) => ({
         id: it.id,
@@ -481,6 +484,8 @@ function DirectRentalFormInner() {
       setSuccessTx(created);
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : "Gagal memproses transaksi langsung.");
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -960,10 +965,11 @@ function DirectRentalFormInner() {
               <button
                 type="button"
                 className="tx-btn-primary"
-                style={{ padding: "7px 14px", fontSize: "12.5px" }}
+                disabled={isSubmitting}
+                style={{ padding: "7px 14px", fontSize: "12.5px", opacity: isSubmitting ? 0.7 : 1 }}
                 onClick={executeProcessTransaksiLangsung}
               >
-                {isEditMode ? "Ya, Simpan Perubahan" : "Ya, Serahkan"}
+                {isSubmitting ? "Memproses..." : isEditMode ? "Ya, Simpan Perubahan" : "Ya, Serahkan"}
               </button>
             </div>
           </div>
