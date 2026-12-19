@@ -258,7 +258,10 @@ export default function DashboardAdminPage() {
           + Booking baru
         </Link>
         <Link href="/admin/transaksi/sewa/baru" className="btn-dash-pri">
-          + Transaksi langsung
+          + Transaksi sewa
+        </Link>
+        <Link href="/admin/transaksi/jual/baru" className="btn-dash-pri">
+          + Transaksi jual
         </Link>
       </div>
 
