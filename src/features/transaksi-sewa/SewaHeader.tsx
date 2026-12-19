@@ -52,7 +52,7 @@ export function SewaHeader({
             className="tx-btn-secondary"
             onClick={onOpenSelectBooking}
           >
-            Dari booking
+            Proses booking
           </button>
         ) : (
           <Link
