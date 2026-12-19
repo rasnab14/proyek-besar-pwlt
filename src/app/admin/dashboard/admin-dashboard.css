@@ -1,20 +1,5 @@
 /* ─── Admin Dashboard Styles ─── */
 
-.main-content {
-  padding: 24px 32px 48px;
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
-  background-color: #f3f8fb;
-  background-image: radial-gradient(rgba(14, 165, 233, 0.12) 1px, transparent 1px);
-  background-size: 22px 22px;
-  min-height: 100vh;
-  font-family: Inter, system-ui, -apple-system, sans-serif;
-  color: #0f172a;
-  box-sizing: border-box;
-  position: relative;
-}
-
 /* ─── Hero Banner ─── */
 .head-hero {
   background-color: #0d1117;
@@ -941,9 +926,6 @@
 
 /* Desktop & Laptop (1024px – 1439px) */
 @media (max-width: 1439px) and (min-width: 1024px) {
-  .main-content {
-    padding: 24px 28px 40px;
-  }
   .kpi-grid {
     grid-template-columns: repeat(2, 1fr);
     gap: 16px;
@@ -952,10 +934,6 @@
 
 /* Tablet (768px – 1023px) */
 @media (max-width: 1023px) and (min-width: 768px) {
-  .main-content {
-    padding: 20px 20px 36px;
-    gap: 18px;
-  }
   .btn-dash-sec,
   .btn-dash-acc,
   .btn-dash-pri {
@@ -984,11 +962,6 @@
 
 /* Mobile (480px – 767px) */
 @media (max-width: 767px) {
-  .main-content {
-    padding: 16px 14px 32px;
-    gap: 16px;
-  }
-
   /* Hero Section */
   .head-hero {
     flex-direction: column !important;
@@ -1323,10 +1296,6 @@
 }
 
 @media (max-width: 375px) {
-  .main-content {
-    padding: 12px 10px 24px !important;
-    gap: 12px !important;
-  }
   .kpi-grid {
     gap: 8px !important;
   }

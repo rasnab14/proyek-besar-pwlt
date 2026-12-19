@@ -462,7 +462,7 @@ export default function OwnerDashboardPage() {
     : liveData.txPool.slice(0, 6);
 
   return (
-    <div className="main-content">
+    <div className="main">
       {/* ─── Floating Toast Notification ─── */}
       {toastMessage && (
         <div className="toast-container">
