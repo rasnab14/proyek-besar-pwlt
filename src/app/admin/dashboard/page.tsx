@@ -167,19 +167,6 @@ export default function DashboardAdminPage() {
         <div className="hero-ridge" aria-hidden="true" />
       </section>
 
-      {/* ─── Quick Actions ─── */}
-      <div className="dashboard-actions">
-        <Link href="/admin/stok" className="btn-dash-sec">
-          Cek ketersediaan
-        </Link>
-        <Link href="/admin/booking/baru" className="btn-dash-acc">
-          + Booking baru
-        </Link>
-        <Link href="/admin/transaksi/sewa/baru" className="btn-dash-pri">
-          + Transaksi langsung
-        </Link>
-      </div>
-
       {/* ─── 4 KPI Metrics ─── */}
       <section className="kpi-grid">
         <div className="kpi-card kpi-dark">
@@ -261,6 +248,19 @@ export default function DashboardAdminPage() {
           </div>
         </div>
       </section>
+
+      {/* ─── Quick Actions ─── */}
+      <div className="dashboard-actions">
+        <Link href="/admin/stok" className="btn-dash-sec">
+          Cek ketersediaan
+        </Link>
+        <Link href="/admin/booking/baru" className="btn-dash-acc">
+          + Booking baru
+        </Link>
+        <Link href="/admin/transaksi/sewa/baru" className="btn-dash-pri">
+          + Transaksi langsung
+        </Link>
+      </div>
 
       {/* ─── Kondisi Stok Unit ─── */}
       <section className="content-card">
