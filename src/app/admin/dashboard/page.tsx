@@ -268,13 +268,10 @@ export default function DashboardAdminPage() {
       {/* ─── Kondisi Stok Unit ─── */}
       <section className="content-card">
         <div className="card-header">
-          <div>
-            <h2 className="card-title">
-              <span className="card-dot" />
-              Kondisi stok unit
-            </h2>
-            <p className="card-subtitle">Barang sewa berdasarkan kondisi fisik unit (sinkron dengan stok &amp; transaksi)</p>
-          </div>
+          <h2 className="card-title">
+            <span className="card-dot" />
+            Kondisi stok unit
+          </h2>
           <Link href="/admin/stok" className="pill-link">
             Lihat stok
           </Link>
