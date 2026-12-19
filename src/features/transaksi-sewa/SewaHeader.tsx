@@ -59,7 +59,7 @@ export function SewaHeader({
             href="/admin/booking"
             className="tx-btn-secondary"
           >
-            Dari booking
+            Proses booking
           </Link>
         )}
         {onOpenDirectRental ? (
